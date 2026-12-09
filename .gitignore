@@ -8,12 +8,18 @@ dist/
 *.runtimeconfig.json
 
 # 临时/日志
+tools/_scratch/
 tools/*.log
 tools/*.tmp
 *.tmp
 *.log
 *.bak
 release/
+
+# 本机代理/记忆目录（不入库）
+.agent-teams/
+.memsearch/
+.dsh/
 
 # IDE
 .vs/
