@@ -29,6 +29,8 @@ public class TaskItem : INotifyPropertyChanged
     }
 
     public DateTime? DoneAt { get; set; }
+    /// <summary>最近一次提醒的时刻（M5 提醒去重：同一任务同一时间只弹一次）。</summary>
+    public DateTime? RemindedAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.Now;
 
     public List<Subtask> Subtasks { get; } = new();

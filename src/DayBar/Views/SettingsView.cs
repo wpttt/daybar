@@ -126,16 +126,87 @@ public static class SettingsView
         };
         root.Children.Add(Card("常驻条位置", "锁定后不可拖动/缩放。解锁后可按住顶栏拖动、拖右下角改变大小；点左下角小锁也能切换。常驻条压在桌面最底层，不会盖住其他窗口。", locked));
 
+        // M5/M6：提醒 + 开机自启 + 日历导出
+        var remind = new CheckBox { Content = Ui.Txt("任务到期时在右下角弹提醒卡（可设 10 分钟后再提醒）", 12), IsChecked = vm.Settings.RemindEnabled };
+        remind.IsCheckedChanged += (_, _) =>
+        {
+            vm.Settings.RemindEnabled = remind.IsChecked == true;
+            vm.SaveSettings();
+        };
+
+        var autoStart = new CheckBox { Content = Ui.Txt("开机自动启动 DayBar（登录后常驻条自动出现）", 12), IsChecked = Startup.IsEnabled };
+        autoStart.IsCheckedChanged += (_, _) =>
+        {
+            if (!Startup.SetEnabled(autoStart.IsChecked == true))
+                autoStart.IsChecked = Startup.IsEnabled;
+        };
+
+        var icsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var icsHint = Ui.Txt("", 10.5, Palette.Green);
+        var icsBtn = Ui.Btn("导出日历 .ics（给 Outlook / 系统日历）", () => { }, false, 11.5);
+        icsBtn.Click += async (_, _) =>
+        {
+            try
+            {
+                var top = TopLevel.GetTopLevel(icsRow);
+                if (top == null) return;
+                var file = await top.StorageProvider.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions
+                {
+                    Title = "导出 DayBar 日历",
+                    SuggestedFileName = $"DayBar-{DateTime.Now:yyyyMMdd}.ics",
+                    FileTypeChoices = new[]
+                    {
+                        new Avalonia.Platform.Storage.FilePickerFileType("iCalendar") { Patterns = new[] { "*.ics" } },
+                    },
+                });
+                if (file == null) return;
+                await using var stream = await file.OpenWriteAsync();
+                using var writer = new System.IO.StreamWriter(stream, new System.Text.UTF8Encoding(false));
+                writer.Write(Ics.Build(vm.Tasks));
+                icsHint.Text = "已导出：双击该 .ics 可导入 Outlook，或让系统日历订阅它。";
+            }
+            catch (Exception ex) { Log.Err("Ics", ex); icsHint.Text = "导出失败，详见 error.log"; }
+        };
+        icsRow.Children.Add(icsBtn);
+        var syncBody = new StackPanel { Spacing = 8 };
+        syncBody.Children.Add(remind);
+        syncBody.Children.Add(autoStart);
+        syncBody.Children.Add(icsRow);
+        syncBody.Children.Add(Ui.Txt("Outlook 用法：文件 → 打开 → 导入 .ics；想双向同步就用「添加到日历」订阅该文件（导出一次，之后再用本页重新导出覆盖即可）。", 10.5, Palette.Text3));
+        syncBody.Children.Add(icsHint);
+        root.Children.Add(Card("提醒与日历共享", "本地提醒默认开启；需要和 Outlook/手机日历时，导出 .ics 导入或订阅即可。", syncBody));
+
         var dataRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var backupHint = Ui.Txt("", 10.5, Palette.Green);
         var open = Ui.Btn("打开数据目录", () =>
         {
             try { Process.Start(new ProcessStartInfo("explorer.exe", vm.Store.DataDir) { UseShellExecute = true }); }
             catch { }
         }, false, 11.5);
+        var backup = Ui.Btn("备份数据（生成快照）", () =>
+        {
+            try
+            {
+                var file = System.IO.Path.Combine(vm.Store.DataDir, $"backup-{DateTime.Now:yyyyMMdd-HHmm}.db");
+                vm.Store.Backup(file);
+                backupHint.Text = "已备份：" + file;
+            }
+            catch (Exception ex) { Log.Err("Backup", ex); backupHint.Text = "备份失败，详见 error.log"; }
+        }, false, 11.5);
         var quit = Ui.Btn("退出 DayBar", () => vm.Quit?.Invoke(), false, 11.5);
         dataRow.Children.Add(open);
+        dataRow.Children.Add(backup);
         dataRow.Children.Add(quit);
-        root.Children.Add(Card("数据与退出", "本地 SQLite 数据库，离线可用；退出后常驻条也会关闭。", dataRow));
+        var dataBody = new StackPanel { Spacing = 8 };
+        dataBody.Children.Add(dataRow);
+        dataBody.Children.Add(Ui.Txt("恢复：退出 DayBar 后用备份文件覆盖数据目录里的 daybar.db，再重新打开即可。", 10.5, Palette.Text3));
+        dataBody.Children.Add(backupHint);
+        root.Children.Add(Card("数据与退出", "本地 SQLite 数据库，离线可用；退出后常驻条也会关闭。", dataBody));
+
+        var ver = typeof(App).Assembly.GetName().Version;
+        var verText = Ui.Txt($"DayBar v{ver?.Major}.{ver?.Minor}.{ver?.Build} · 本地 SQLite · 任务不丢", 10.5, Palette.Text3);
+        verText.HorizontalAlignment = HorizontalAlignment.Center;
+        root.Children.Add(verText);
 
         return new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     }

@@ -70,6 +70,35 @@ public partial class App : Application
                 vm.RevealMain = () => RevealMain("日历");
                 vm.RevealSettings = () => RevealMain("设置");
 
+                // 快速录入窗：全局热键 / 托盘入口共用；单实例，关闭后置空。
+                QuickAddWindow? quick = null;
+                void OpenQuickAdd()
+                {
+                    try
+                    {
+                        if (quick != null && quick.IsVisible) { quick.Activate(); return; }
+                        quick = new QuickAddWindow(vm);
+                        quick.Closed += (_, _) => quick = null;
+                        quick.Show();
+                        quick.Activate();
+                    }
+                    catch (Exception ex) { Log.Err("QuickAdd", ex); }
+                }
+
+                // 全局热键 Ctrl+Alt+D
+                GlobalKeyHook? hotkey = null;
+                try
+                {
+                    hotkey = new GlobalKeyHook(0x44);
+                    hotkey.Triggered += () => Avalonia.Threading.Dispatcher.UIThread.Post(OpenQuickAdd);
+                }
+                catch (Exception ex) { Log.Err("Hotkey", ex); }
+
+                // 任务提醒（到期弹右下角小卡）
+                ReminderService? reminder = null;
+                try { reminder = new ReminderService(vm); }
+                catch (Exception ex) { Log.Err("Reminder", ex); }
+
                 // 系统托盘：常驻条「关闭桌面常驻」后仍可从托盘图标重新启用。
                 try
                 {
@@ -78,9 +107,12 @@ public partial class App : Application
                     openItem.Click += (_, _) => RevealMain("日历");
                     var showBar = new NativeMenuItem("启用桌面常驻");
                     showBar.Click += (_, _) => bar.BarShow();
+                    var quickItem = new NativeMenuItem("快速录入");
+                    quickItem.Click += (_, _) => OpenQuickAdd();
                     var quitItem = new NativeMenuItem("退出 DayBar");
                     quitItem.Click += (_, _) => vm.Quit?.Invoke();
                     trayMenu.Add(openItem);
+                    trayMenu.Add(quickItem);
                     trayMenu.Add(showBar);
                     trayMenu.Add(new NativeMenuItemSeparator());
                     trayMenu.Add(quitItem);
@@ -98,6 +130,15 @@ public partial class App : Application
                 desktop.MainWindow = main;
                 main.Show();
                 bar.Show();
+
+                if (Environment.GetEnvironmentVariable("DAYBAR_QUICKADD") == "1")
+                    Avalonia.Threading.Dispatcher.UIThread.Post(OpenQuickAdd);
+
+                desktop.ShutdownRequested += (_, _) =>
+                {
+                    try { hotkey?.Dispose(); } catch { }
+                    try { reminder?.Dispose(); } catch { }
+                };
             }
             catch (Exception ex)
             {

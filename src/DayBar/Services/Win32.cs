@@ -261,3 +261,73 @@ public sealed class GlobalMouseHook : IDisposable
         _handle = IntPtr.Zero;
     }
 }
+
+/// <summary>全局热键：Ctrl + Alt + &lt;key&gt;（低级键盘钩子实现，不占用系统 RegisterHotKey 名额）。</summary>
+public sealed class GlobalKeyHook : IDisposable
+{
+    private const int WH_KEYBOARD_LL = 13;
+    private const int WM_KEYDOWN = 0x0100;
+    private const int WM_SYSKEYDOWN = 0x0104;
+    private const int VK_CONTROL = 0x11;
+    private const int VK_MENU = 0x12;
+
+    private delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SetWindowsHookEx(int idHook, HookProc lpfn, IntPtr hMod, uint dwThreadId);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr GetModuleHandle(string? name);
+
+    private readonly HookProc _proc;
+    private readonly int _vk;
+    private IntPtr _handle;
+    private DateTime _lastFire = DateTime.MinValue;
+
+    public event Action? Triggered;
+
+    public GlobalKeyHook(int virtualKey)
+    {
+        _vk = virtualKey;
+        _proc = Callback;
+        _handle = SetWindowsHookEx(WH_KEYBOARD_LL, _proc, GetModuleHandle(null), 0);
+        if (_handle == IntPtr.Zero)
+            throw new InvalidOperationException("SetWindowsHookEx(WH_KEYBOARD_LL) failed: " + Marshal.GetLastWin32Error());
+    }
+
+    private IntPtr Callback(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode >= 0 && (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN))
+        {
+            try
+            {
+                int vk = Marshal.ReadInt32(lParam);
+                bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+                bool alt = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+                if (vk == _vk && ctrl && alt && (DateTime.Now - _lastFire).TotalMilliseconds > 500)
+                {
+                    _lastFire = DateTime.Now;
+                    Triggered?.Invoke();
+                }
+            }
+            catch { }
+        }
+        return CallNextHookEx(_handle, nCode, wParam, lParam);
+    }
+
+    public void Dispose()
+    {
+        if (_handle == IntPtr.Zero) return;
+        try { UnhookWindowsHookEx(_handle); } catch { }
+        _handle = IntPtr.Zero;
+    }
+}

@@ -60,6 +60,15 @@ public class Store
             );
             """;
         cmd.ExecuteNonQuery();
+
+        // M5：提醒去重时间（旧库升级时新增列；已存在会抛错，忽略即可）
+        try
+        {
+            using var alter = c.CreateCommand();
+            alter.CommandText = "ALTER TABLE tasks ADD COLUMN reminded_at TEXT";
+            alter.ExecuteNonQuery();
+        }
+        catch { }
     }
 
     public List<TaskItem> LoadTasks()
@@ -69,7 +78,7 @@ public class Store
 
         using (var cmd = c.CreateCommand())
         {
-            cmd.CommandText = "SELECT id,title,notes,category,priority,project,has_deadline,start_at,due_at,soft_due,repeat_rule,is_done,done_at,created_at FROM tasks ORDER BY is_done, priority, due_at";
+            cmd.CommandText = "SELECT id,title,notes,category,priority,project,has_deadline,start_at,due_at,soft_due,repeat_rule,is_done,done_at,created_at,reminded_at FROM tasks ORDER BY is_done, priority, due_at";
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {
@@ -88,6 +97,7 @@ public class Store
                     RepeatRule = r.IsDBNull(10) ? null : r.GetString(10),
                     IsDone = r.GetInt32(11) != 0,
                     DoneAt = ParseDate(r, 12),
+                    RemindedAt = ParseDate(r, 14),
                     CreatedAt = ParseDate(r, 13) ?? DateTime.Now,
                 });
             }
@@ -122,8 +132,8 @@ public class Store
         using var c = Open();
         using var cmd = c.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO tasks(title,notes,category,priority,project,has_deadline,start_at,due_at,soft_due,repeat_rule,is_done,done_at,created_at)
-            VALUES($t,$n,$c,$p,$pr,$h,$s,$d,$sd,$rr,$dn,$da,$ca);
+            INSERT INTO tasks(title,notes,category,priority,project,has_deadline,start_at,due_at,soft_due,repeat_rule,is_done,done_at,created_at,reminded_at)
+            VALUES($t,$n,$c,$p,$pr,$h,$s,$d,$sd,$rr,$dn,$da,$ca,$ra);
             SELECT last_insert_rowid();
             """;
         AddParams(cmd, t);
@@ -139,7 +149,7 @@ public class Store
         cmd.CommandText = """
             UPDATE tasks SET title=$t,notes=$n,category=$c,priority=$p,project=$pr,
               has_deadline=$h,start_at=$s,due_at=$d,soft_due=$sd,repeat_rule=$rr,
-              is_done=$dn,done_at=$da WHERE id=$id
+              is_done=$dn,done_at=$da,reminded_at=$ra WHERE id=$id
             """;
         AddParams(cmd, t);
         cmd.Parameters.AddWithValue("$id", t.Id);
@@ -181,8 +191,7 @@ public class Store
         cmd.ExecuteNonQuery();
     }
 
-    public void DeleteTask(long id)
-    {
+    public void DeleteTask(long id)    {
         using var c = Open();
         using var cmd = c.CreateCommand();
         cmd.CommandText = "DELETE FROM tasks WHERE id=$id; DELETE FROM subtasks WHERE task_id=$id;";
@@ -225,5 +234,15 @@ public class Store
         cmd.Parameters.AddWithValue("$dn", t.IsDone ? 1 : 0);
         cmd.Parameters.AddWithValue("$da", (object?)t.DoneAt?.ToString("o") ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$ca", t.CreatedAt.ToString("o"));
+        cmd.Parameters.AddWithValue("$ra", (object?)t.RemindedAt?.ToString("o") ?? DBNull.Value);
+    }
+
+    /// <summary>M7 备份：用 VACUUM INTO 生成一致快照（运行中也安全）。</summary>
+    public void Backup(string targetPath)
+    {
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "VACUUM INTO '" + targetPath.Replace("'", "''") + "';";
+        cmd.ExecuteNonQuery();
     }
 }

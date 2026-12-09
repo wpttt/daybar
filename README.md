@@ -6,7 +6,7 @@
 > 背景：便笺纸容易脱落、无法做阶段性整理；Win11 移除「日历」App 后只能在 Outlook 里查看，
 > 打开慢、不便。Windows 自带能力与 Outlook 都不支持「桌面常驻 + 日历回看」，因此自研此工具。
 
-## 功能（v3.3）
+## 功能（v3.7）
 
 ### 常驻条（贴边，默认贴屏幕右侧、垂直居中）
 
@@ -25,6 +25,25 @@
 - **右键菜单**（Win11 风浮层）：新建任务 / 打开工作台 / 设置… / 锁定·解锁 / 关闭常驻条
 - 顶栏只有「待办」+ 新建按钮，不显示软件名与设置按钮
 
+### 快速录入（M5，Ctrl+Alt+D 随时唤起）
+
+- **一句话建任务**：「明天 10:00 预算评审 90分钟 工作 高」→ 标题=预算评审、开始=明天 10:00、
+  结束=11:30、分类=工作、优先级=高，回车即保存，Esc 取消
+- 支持写法：今天/明天/后天/大后天、3/5 或 12月10日、周一到周日（本周/下周）、10:00 / 10点 / 10点半 /
+  10点一刻 / 10点20分、2小时 / 90分钟、分类与优先级词（工作/学习/生活/个人、高/中/低）、`#项目名`
+- 输入框下方**实时显示解析结果**（无期限任务显示「无期限」），粘错可当场看清再回车
+- 全局热键 **Ctrl+Alt+D** 从任何程序唤起（输入框自动聚焦）；托盘菜单与常驻条右键也能打开
+
+### 提醒与日历共享（M5/M6）
+
+- **到点提醒**：任务到结束时间时，屏幕右下角弹出提醒卡（标题 + 「HH:mm 到期 · 分类」+ 忽略 /
+  10 分钟后再提醒 / 完成），12 秒自动消失；同一条只提醒一次（`reminded_at` 去重）
+- **开机自启**：设置里勾选即写入 `HKCU\...\Run`，登录后常驻条自动出现
+- **导出日历 .ics**（M6）：设置页一键导出全部任务为 iCalendar；Outlook 用「文件 → 打开 → 导入 .ics」
+  一次性导入，或「添加到日历」订阅同一文件、每次覆盖导出即可同步
+- **备份**：设置页「备份数据（生成快照）」用 SQLite `VACUUM INTO` 生成 `backup-日期-时间.db`，
+  运行中也能安全备份；恢复=退出后用备份文件覆盖 `daybar.db`
+
 ### 工作台（主窗口）
 
 - **日历**：月视图（`Views/MonthCalendar.cs` 自绘），字号与常驻条同档（1.2 倍放大）；跨天任务是一条连续彩条，
@@ -37,7 +56,7 @@
   完成时自动推算父任务进度
 - 常驻条「已完成」分组按**完成时刻倒序**（最近做完的在最前），便于阶段性回看
 - **设置**：主题（浅色/深色，同步到常驻条）、字体大小、常驻条不透明度、模糊度（0–100，默认 55）、
-  8 种字体颜色、锁定开关、数据目录、退出
+  8 种字体颜色、锁定开关、到期提醒开关、开机自启、导出 .ics、数据目录、备份、退出；页脚显示 `DayBar v3.7.0`
 - 左侧导航可收起（按钮在**侧栏底部**，不在 logo 旁）
 
 ### 任务编辑窗
@@ -84,6 +103,14 @@
 |---|---|
 | ![编辑](docs/mockups/live/editor.png) | ![子任务](docs/mockups/live/editor-subtasks.png) |
 
+| 快速录入 | 到点提醒 |
+|---|---|
+| ![快速录入](docs/mockups/live/quickadd.png) | ![提醒](docs/mockups/live/toast.png) |
+
+| 设置（v3.7） |
+|---|
+| ![设置](docs/mockups/live/settings-v37.png) |
+
 ## 运行 / 构建
 
 需要 **.NET 8 SDK**（开发）或 **.NET 8 Desktop Runtime**（只运行）。
@@ -100,6 +127,7 @@ dotnet publish src/DayBar -c Release -o dist
 ```
 
 已发布的程序：`dist/DayBar.exe`（同目录 dll 为运行库，需整体拷贝）。
+v3.7 打包产物：`release/DayBar-3.7-win64.zip`（解压即用，同目录带 README/使用说明）。
 
 > 不要用 `-p:PublishSingleFile=true` 打包：当前 XAML 资源在单文件模式下会报
 > `No precompiled XAML found for DayBar.App`，启动即崩。
@@ -111,6 +139,8 @@ dotnet publish src/DayBar -c Release -o dist
 | `DAYBAR_VIEW` | 启动时的视图：`日历` / `甘特` / `回顾` / `全部` / `设置` |
 | `DAYBAR_THEME=dark\|light` | 强制主题（不改配置） |
 | `DAYBAR_DEBUG=1` | 输出调色板/常驻条调试信息到 error.log |
+| `DAYBAR_QUICKADD=1` | 启动即打开快速录入窗（验收用） |
+| `DAYBAR_TOAST_SEC=90` | 提醒卡自动关闭秒数（默认 12，调试可加长） |
 
 ## 数据位置
 
@@ -122,12 +152,16 @@ dotnet publish src/DayBar -c Release -o dist
 src/DayBar/
   Program.cs            应用入口
   App.axaml(.cs)        Avalonia 应用与启动、全局异常捕获
-  Models/TaskItem.cs    任务 / 子任务模型（跨天区间 SpanFrom/SpanTo）
-  Services/Store.cs     SQLite 数据层
+  Models/TaskItem.cs    任务 / 子任务模型（跨天区间 SpanFrom/SpanTo、RemindedAt 提醒去重）
+  Services/Store.cs     SQLite 数据层（含 Backup 快照）
   Services/Backdrop.cs  壁纸采样 + 高斯模糊（常驻条毛玻璃底）
-  Services/AppSettings.cs  设置项（主题/字号/透明度/模糊/颜色/锁定/尺寸）
+  Services/QuickParse.cs  自然语言解析（日期/时间/时长/分类/优先级/项目）
+  Services/ReminderService.cs  20 秒轮询到期任务并弹提醒卡
+  Services/Ics.cs       iCalendar 导出（全天/定时事件、优先级、完成状态）
+  Services/Startup.cs   开机自启（HKCU Run）
+  Services/AppSettings.cs  设置项（主题/字号/透明度/模糊/颜色/锁定/尺寸/提醒）
   Services/Palette.cs   主题与调色板
-  Services/Win32.cs     沉底、非激活窗口、圆角等原生调用
+  Services/Win32.cs     沉底、非激活窗口、圆角、全局热键钩子（GlobalKeyHook）等原生调用
   Services/MainViewModel.cs  任务集合与分组
   Views/Ui.cs           控件工厂（文字、按钮、勾选框、图标）
   Views/MonthCalendar.cs     月历控件（工作台视图，跨天连条、跨周分行自绘）
@@ -135,6 +169,8 @@ src/DayBar/
   Views/MainWindow.cs        工作台四视图 + 侧栏
   Views/SettingsView.cs      设置页
   Views/TaskEditorWindow.cs  任务编辑窗
+  Views/QuickAddWindow.cs    快速录入窗（M5）
+  Views/ReminderToast.cs     右下角提醒卡（M5）
   Views/Charts.cs            甘特图 / 柱状图（自绘）
 docs/
   开发计划.md            调研结论、选型、里程碑
@@ -152,8 +188,8 @@ tools/
 
 ## 后续规划
 
-- M5：自然语言快捷录入 + 全局热键 + 提醒
-- 已完成任务「按周/按项目」归档视图（阶段性总结）
-- M6：Outlook 日历同步（可选开关，独立「DayBar」日历，不污染主日历）
-- M7：打包安装、开机自启、自动更新
+- M5（已完成 v3.7）：自然语言快捷录入 + 全局热键 + 到点提醒
+- M6（已完成 v3.7）：`.ics` 导出（Outlook / 系统日历可导入或订阅）
+- M7（已完成 v3.7）：版本号与页脚、开机自启、数据备份、便携版 zip 打包
+- 后续可做：真正的自动更新（需发布渠道/签名）、已完成任务按周/按项目归档视图、Outlook 双向同步
 - macOS 适配（Avalonia 已留余地，当前无需求）

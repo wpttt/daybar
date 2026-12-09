@@ -25,6 +25,7 @@ public class AppSettings
     public int SidebarTintMode { get; set; }
     /// <summary>常驻条任务列表的行间距（0–12 逻辑像素，默认 6）。</summary>
     public double SidebarRowGap { get; set; } = 6;
+    public bool RemindEnabled { get; set; } = true;
     public int SidebarX { get; set; } = -1;
     public int SidebarY { get; set; } = -1;
 
@@ -45,6 +46,7 @@ public class AppSettings
         SidebarBlur = GetD(d, "sidebarBlur", SidebarBlur);
         SidebarTintMode = GetI(d, "sidebarTintMode", SidebarTintMode);
         SidebarRowGap = Math.Clamp(GetD(d, "sidebarRowGap", SidebarRowGap), 0, 12);
+        RemindEnabled = GetB(d, "remindEnabled", RemindEnabled);
         SidebarX = GetI(d, "sidebarX", SidebarX);
         SidebarY = GetI(d, "sidebarY", SidebarY);
     }
@@ -65,6 +67,7 @@ public class AppSettings
         store.SaveSetting("sidebarBlur", SidebarBlur.ToString("0", CultureInfo.InvariantCulture));
         store.SaveSetting("sidebarTintMode", SidebarTintMode.ToString(CultureInfo.InvariantCulture));
         store.SaveSetting("sidebarRowGap", SidebarRowGap.ToString("0.##", CultureInfo.InvariantCulture));
+        store.SaveSetting("remindEnabled", RemindEnabled ? "1" : "0");
         store.SaveSetting("sidebarX", SidebarX.ToString(CultureInfo.InvariantCulture));
         store.SaveSetting("sidebarY", SidebarY.ToString(CultureInfo.InvariantCulture));
     }
