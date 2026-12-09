@@ -1,0 +1,22 @@
+# 构建产物
+bin/
+obj/
+dist/
+*.exe
+*.pdb
+*.deps.json
+*.runtimeconfig.json
+
+# 临时/日志
+tools/*.log
+tools/*.tmp
+*.tmp
+*.log
+*.bak
+release/
+
+# IDE
+.vs/
+.idea/
+*.user
+*.suo

@@ -1,0 +1,111 @@
+using System;
+using System.Runtime.InteropServices;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Markup.Xaml;
+using Avalonia.Threading;
+using DayBar.Services;
+using DayBar.Views;
+
+namespace DayBar;
+
+public partial class App : Application
+{
+    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            if (e.ExceptionObject is Exception ex) Log.Err("AppDomain", ex);
+        };
+        System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            Log.Err("Task", e.Exception);
+            e.SetObserved();
+        };
+        // UI 线程上的异常一律记录后吞掉：之前从常驻条右键菜单打开工作台/设置会出现整体退出
+        Dispatcher.UIThread.UnhandledException += (_, e) =>
+        {
+            Log.Err("UI", e.Exception);
+            e.Handled = true;
+        };
+
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            desktop.ShutdownMode = Avalonia.Controls.ShutdownMode.OnExplicitShutdown;
+            try
+            {
+                var store = new Store();
+                var vm = new MainViewModel(store);
+                if (Environment.GetEnvironmentVariable("DAYBAR_THEME") == "dark") vm.Settings.DarkTheme = true;
+                if (Environment.GetEnvironmentVariable("DAYBAR_THEME") == "light") vm.Settings.DarkTheme = false;
+                vm.Settings.Apply();
+
+                if (Environment.GetEnvironmentVariable("DAYBAR_SIDEBAR_CAL") == "1") vm.Settings.SidebarCalendarMode = true;
+
+                var main = new MainWindow(vm);
+                var bar = new SidebarWindow(vm);
+
+                // 常驻条菜单与托盘的统一入口：从「已关闭（Hide）」或「已最小化」状态恢复工作台。
+                void RevealMain(string? view)
+                {
+                    try
+                    {
+                        if (view != null) main.GoTo(view);
+                        if (!main.IsVisible) main.Show();
+                        if (main.WindowState == Avalonia.Controls.WindowState.Minimized)
+                            main.WindowState = Avalonia.Controls.WindowState.Normal;
+                        main.Activate();
+                    }
+                    catch (Exception ex) { Log.Err("RevealMain", ex); }
+                }
+
+                vm.Quit = () =>
+                {
+                    try { main.RequestQuit(); } catch (Exception ex) { Log.Err("Quit", ex); }
+                    desktop.Shutdown();
+                };
+                vm.RevealMain = () => RevealMain("日历");
+                vm.RevealSettings = () => RevealMain("设置");
+
+                // 系统托盘：常驻条「关闭桌面常驻」后仍可从托盘图标重新启用。
+                try
+                {
+                    var trayMenu = new NativeMenu();
+                    var openItem = new NativeMenuItem("打开工作台");
+                    openItem.Click += (_, _) => RevealMain("日历");
+                    var showBar = new NativeMenuItem("启用桌面常驻");
+                    showBar.Click += (_, _) => bar.BarShow();
+                    var quitItem = new NativeMenuItem("退出 DayBar");
+                    quitItem.Click += (_, _) => vm.Quit?.Invoke();
+                    trayMenu.Add(openItem);
+                    trayMenu.Add(showBar);
+                    trayMenu.Add(new NativeMenuItemSeparator());
+                    trayMenu.Add(quitItem);
+                    var tray = new TrayIcon
+                    {
+                        Icon = Logo.Icon,
+                        ToolTipText = "DayBar 桌面日历",
+                        Menu = trayMenu,
+                    };
+                    tray.Clicked += (_, _) => RevealMain(null);
+                    TrayIcon.SetIcons(this, new TrayIcons { tray });
+                }
+                catch (Exception ex) { Log.Err("Tray", ex); }
+
+                desktop.MainWindow = main;
+                main.Show();
+                bar.Show();
+            }
+            catch (Exception ex)
+            {
+                Log.Err("Startup", ex);
+                throw;
+            }
+        }
+
+        base.OnFrameworkInitializationCompleted();
+    }
+}

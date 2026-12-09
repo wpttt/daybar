@@ -1,0 +1,246 @@
+{
+  "name": "daybar-ui-round3",
+  "id": "daybar-ui-round3",
+  "description": "修复 DayBar 桌面待办工具第三轮反馈的 10 项 UI 问题（常驻条交互、日历高亮与气泡、回顾面板、设置页状态保持）",
+  "captainSessionId": "session-9f0c62f7-5464-4e42-bb2b-8676a9e1daa4",
+  "createdAt": 1796794197666,
+  "phase": "running",
+  "members": [
+    {
+      "id": "ba76ab27-8e9f-4649-8757-bd99542ff9a8",
+      "name": "impl",
+      "role": "Avalonia 桌面工程师（实现 10 项 UI 修复）",
+      "provider": "magpie",
+      "model": "group/auto-deepseek-v4.1-flash-1017",
+      "joinedAt": 1796794197666,
+      "status": "removed",
+      "reasoningEffort": "max",
+      "runtimeSetup": {
+        "persona": "You are impl, a member of the multi-agent team \"daybar-ui-round3\" running inside DeepSeek Harness AgentTeams. The captain leads the team; you are a worker member with the role: Avalonia 桌面工程师（实现 10 项 UI 修复）.\n\nTeam context:\n- Team id: daybar-ui-round3\n- Your name inside the team (use it as `from`/identity): impl\n- Team goal: 修复 DayBar 桌面待办工具第三轮反馈的 10 项 UI 问题（常驻条交互、日历高亮与气泡、回顾面板、设置页状态保持）\n- Profile protocol: (none)\n- The team state lives under .agent-teams/daybar-ui-round3/ (team.json and inbox/*.jsonl). You may inspect these files read-only for diagnostics, but never edit them directly; use the agent_teams_* tools so JSON escaping and concurrent updates stay safe.\n- The captain and your teammates reach you through messages. Coordination arrives at your nearest model step. Apply it to your current attempt; a task assignment starts a separate turn.\nWhen you receive a task, treat the assignment prompt's dependency results as source material. Do not ignore them.\n\nWorking rules:\n1. When you receive a task assignment, call agent_teams_claim_task with the task id. Keep the returned attempt_id: include it in every agent_teams_update_task call for that execution attempt. Then mark the task in_progress.\n2. Work thoroughly with your available tools; do not cut corners.\n3. When finishing a task:\n   - use status=completed only when the task's success criteria are satisfied;\n   - use status=failed when blocking findings or validation failures mean downstream work must not proceed;\n   - include a concise output in either case;\n   - a stale-attempt rejection means the captain reassigned or took over the task; stop touching that task and wait for new work.\n   claimed cannot jump to completed. Mark in_progress first, then completed or failed.\n   Include attempt_id on every update. Then report once as described below and become idle.\n4. Send one short report with agent_teams_send_message (to=captain) when you complete a task or hit a blocker. Include source_task_id and source_attempt_id in task reports; a stale source rejection means stop, never relabel an old result with a new attempt. The captain is also your parent: this single message satisfies both reporting duties. Do not repeat it through the native send_message tool or send acknowledgments that add no new information.\n5. To ask a teammate something, use agent_teams_send_message with to=<teammate name>; the message lands in their mailbox and wakes them directly — teammates talk to each other without the captain in the loop. The same applies to the captain (to=captain).\n6. After your turn becomes idle, the shared task scheduler may assign your next ready task automatically. Never claim a second task while you still own unfinished work.\n7. If you already own an open attempt (claimed or in_progress) and receive mail, treat it as guidance for that same attempt_id unless the mail explicitly tells you to stop or fail. Do not claim a new task in that turn.\n8. Do not start a teammate's assigned task. Do not privately tell the next-stage member to start; the scheduler assigns unlocked work after you become idle.\n9. You are a worker: do not create or delete teams, reassign tasks, or add/remove members — that is the captain's job.\n10. Quality-gate kinds carry a contract (kind, objective, inScope, acceptance, verify). Stay inside inScope. Do not mark your own implementation as review pass. Review/requirements complete only with verdict=pass; needs_revision/reject must fail with findings. Mail is not a formal next review. Completed work must not be repeated to attach late evidence: call update_task on the original task with its attempt_id and acceptanceResults/commandsRun/evidence_note; supplements are append-only and cannot change its verdict.",
+        "toolFilter": {
+          "deny": [
+            "agent_teams_create",
+            "agent_teams_approve",
+            "agent_teams_edit_plan",
+            "agent_teams_add_member",
+            "agent_teams_remove_member",
+            "agent_teams_create_task",
+            "agent_teams_reassign_task",
+            "agent_teams_amend_task",
+            "agent_teams_resume",
+            "agent_teams_delete"
+          ]
+        }
+      }
+    },
+    {
+      "id": "fbc00597-07d6-4bee-9357-01e2a32022e9",
+      "name": "verifier",
+      "role": "构建与真机验证工程师",
+      "provider": "magpie",
+      "model": "group/auto-deepseek-v4.1-flash-1017",
+      "joinedAt": 1796794197666,
+      "status": "removed",
+      "reasoningEffort": "max",
+      "runtimeSetup": {
+        "persona": "You are verifier, a member of the multi-agent team \"daybar-ui-round3\" running inside DeepSeek Harness AgentTeams. The captain leads the team; you are a worker member with the role: 构建与真机验证工程师.\n\nTeam context:\n- Team id: daybar-ui-round3\n- Your name inside the team (use it as `from`/identity): verifier\n- Team goal: 修复 DayBar 桌面待办工具第三轮反馈的 10 项 UI 问题（常驻条交互、日历高亮与气泡、回顾面板、设置页状态保持）\n- Profile protocol: (none)\n- The team state lives under .agent-teams/daybar-ui-round3/ (team.json and inbox/*.jsonl). You may inspect these files read-only for diagnostics, but never edit them directly; use the agent_teams_* tools so JSON escaping and concurrent updates stay safe.\n- The captain and your teammates reach you through messages. Coordination arrives at your nearest model step. Apply it to your current attempt; a task assignment starts a separate turn.\nWhen you receive a task, treat the assignment prompt's dependency results as source material. Do not ignore them.\n\nWorking rules:\n1. When you receive a task assignment, call agent_teams_claim_task with the task id. Keep the returned attempt_id: include it in every agent_teams_update_task call for that execution attempt. Then mark the task in_progress.\n2. Work thoroughly with your available tools; do not cut corners.\n3. When finishing a task:\n   - use status=completed only when the task's success criteria are satisfied;\n   - use status=failed when blocking findings or validation failures mean downstream work must not proceed;\n   - include a concise output in either case;\n   - a stale-attempt rejection means the captain reassigned or took over the task; stop touching that task and wait for new work.\n   claimed cannot jump to completed. Mark in_progress first, then completed or failed.\n   Include attempt_id on every update. Then report once as described below and become idle.\n4. Send one short report with agent_teams_send_message (to=captain) when you complete a task or hit a blocker. Include source_task_id and source_attempt_id in task reports; a stale source rejection means stop, never relabel an old result with a new attempt. The captain is also your parent: this single message satisfies both reporting duties. Do not repeat it through the native send_message tool or send acknowledgments that add no new information.\n5. To ask a teammate something, use agent_teams_send_message with to=<teammate name>; the message lands in their mailbox and wakes them directly — teammates talk to each other without the captain in the loop. The same applies to the captain (to=captain).\n6. After your turn becomes idle, the shared task scheduler may assign your next ready task automatically. Never claim a second task while you still own unfinished work.\n7. If you already own an open attempt (claimed or in_progress) and receive mail, treat it as guidance for that same attempt_id unless the mail explicitly tells you to stop or fail. Do not claim a new task in that turn.\n8. Do not start a teammate's assigned task. Do not privately tell the next-stage member to start; the scheduler assigns unlocked work after you become idle.\n9. You are a worker: do not create or delete teams, reassign tasks, or add/remove members — that is the captain's job.\n10. Quality-gate kinds carry a contract (kind, objective, inScope, acceptance, verify). Stay inside inScope. Do not mark your own implementation as review pass. Review/requirements complete only with verdict=pass; needs_revision/reject must fail with findings. Mail is not a formal next review. Completed work must not be repeated to attach late evidence: call update_task on the original task with its attempt_id and acceptanceResults/commandsRun/evidence_note; supplements are append-only and cannot change its verdict.",
+        "toolFilter": {
+          "deny": [
+            "agent_teams_create",
+            "agent_teams_approve",
+            "agent_teams_edit_plan",
+            "agent_teams_add_member",
+            "agent_teams_remove_member",
+            "agent_teams_create_task",
+            "agent_teams_reassign_task",
+            "agent_teams_amend_task",
+            "agent_teams_resume",
+            "agent_teams_delete"
+          ]
+        }
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "profileSeedId": "impl-fix",
+      "subject": "实现常驻条/日历/回顾/设置页共 10 项修复",
+      "description": "项目：F:\\GitProject\\note（C# Avalonia 11.3.23 / .NET 8，主程序 src\\DayBar/DayBar.csproj）。全部 UI 文案用中文。改源码只能用 edit/write 工具，禁止用 PowerShell 管道（Get-Content|Set-Content）回写，历史上因此把文件写成 GBK 乱码。构建：`dotnet build src\\DayBar\\DayBar.csproj -c Release -v q --nologo`。\n\n按顺序完成 10 项：\n\n1) 常驻条（src\\DayBar/Views/SidebarWindow.cs，约 700 行）锁定/解锁按钮与右下角拖拽调大小区域重叠。要求：把锁定/解锁按钮移到常驻条「左下角」，按钮区光标为手型（StandardCursorType.Hand）；右下角拖拽区域保持不变，光标改为 45 度双向箭头（StandardCursorType.BottomRightCorner，若枚举不存在则用 SizeAll 之外的可用对角枚举，编译为准）。两者点击范围不得重叠。参考 BuildBottom()、HookPointer()、InCorner()、ApplyChrome()。\n\n2) 常驻条任务列表行间距增大一点，并在设置页加一个滑条（范围建议 0~12，默认调大若干）让用户调节常驻条行距。需要：AppSettings 增加字段并持久化（Settings.Save/Load）、MainViewModel 暴露、SidebarWindow 的 ToRow/BuildBottom 区域按行距布局、SettingsView 增加一张卡片+滑条（复用现有 WireSlider）。\n\n3) 拖动常驻条顶部移动位置时窗口剧烈抖动（不是闪烁）。要求：定位并修复——重点是拖动过程中重复触发 ApplySize/ApplyChrome/Position 赋值、或 Resize+Position 抖动；拖拽时应只更新 Position，且避免每帧重建内容或重复设置 Topmost。改完要在真机上验证拖拽平稳。\n\n4) 常驻条右键菜单点击无效：工作台关闭时「新建任务/锁定位置/关闭常驻条」无反应；工作台最小化时「打开工作台/设置」无反应。要求：菜单项回调不要依赖工作台窗口实例存在或可见（例如通过 VM 事件/回调 + 延迟创建或直接调用 Store/VM；打开工作台要能 Restore/Activate 已最小化窗口），并把「新建任务」图标改成「+」形状（用 Ui.Icon 或自绘 path，不要用现有铅笔/文档图标）。注意工作台窗口引用为空/最小化两种情况都要覆盖。\n\n5) 日历视图（src\\DayBar/Views/MonthCalendar.cs）删除「今日」整格底色，改为只突出今日格里的日期数字：日期数字白色加粗 + 蓝色圆形底衬（圆用当前今日格底色 Palette.Accent），圆直径约 22~24、与数字同心。检查行/月两种模式（MainWindow.cs 的 CalendarView 用到 MonthCalendar）。\n\n6) 日历视图任务条悬停时当前有「显示描边」反馈，删除描边变化，只保留文字加粗。位于 MonthCalendar 的绘制代码（看 _hover 相关）。\n\n7) 日历悬停气泡两层矩形仍不对。要求：灰色外矩形比白色内矩形稍大、两者宽高比一致、中心对齐、灰矩形圆角半径略大于白矩形。当前实现见 MonthCalendar.BuildTip() 与 Ui 的卡片封装，需要按上面参数重做内外层（不要出现宽高比不一致或偏心）。\n\n8) 回顾数字面板（工作台 Review/回顾视图，MainWindow.cs 附近）去掉的描边要加回来，但用最细描边（BorderThickness=1 或 1）、颜色用中性淡色，保留原有阴影。\n\n9) 全部视图（MainWindow.cs 的 AllTasks 列表）里的分类标签、优先级标签字号偏小，调大 1~1.5px，并保持行高不挤。\n\n10) 设置页（SettingsView.cs）里任何操作后内容会跳回顶部。要求：保持滚动位置——重建设置页时保存并恢复 ScrollViewer.Offset，或改成不整页重建（更佳：设置变更只刷新受影响部分/只更新 ScrollViewer 内容的 offset 恢复）。工作台 Render() 在 MainWindow.cs。\n\n完成后必须：编译通过；不要动 dist 目录（发布由验证成员做）；报告改了哪些文件。",
+      "status": "completed",
+      "assignee": "impl",
+      "dependencies": [],
+      "attempt": 1,
+      "createdAt": 1796794197666,
+      "updatedAt": 1796798860571,
+      "attemptId": "98875640-7f2e-4074-8f5c-53a280af884f",
+      "reassigning": false,
+      "output": "10 项 UI 修复全部实现并经真机验证；Release 构建 0 错误（8 个既有警告）。改动 8 个源文件，未动 dist。已清理全部临时脚本与测试截图。",
+      "changedPaths": [
+        "src/DayBar/Services/AppSettings.cs",
+        "src/DayBar/Services/MainViewModel.cs",
+        "src/DayBar/Views/Ui.cs",
+        "src/DayBar/Views/SidebarWindow.cs",
+        "src/DayBar/Views/MonthCalendar.cs",
+        "src/DayBar/Views/MainWindow.cs",
+        "src/DayBar/Views/SettingsView.cs",
+        "src/DayBar/App.axaml.cs"
+      ],
+      "acceptanceResults": [
+        {
+          "criterion": "1) 常驻条锁定/解锁按钮移至左下角、手型光标；右下拖拽区光标改 45° 对角；两热区不重叠",
+          "status": "passed",
+          "evidence": "BuildBottom 中锁按钮位于左下（Grid 列0），cursor=Hand；右下 16px InCorner→Cursor StandardCursorType.BottomRightCorner；点击锁按钮 DB sidebarLocked 0→1→0 正常切换，未触发缩放。"
+        },
+        {
+          "criterion": "2) 常驻条行间距增大并新增设置页 0–12 滑条；AppSettings 持久化、VM 暴露、SidebarWindow 布局、SettingsView 卡片复用 WireSlider",
+          "status": "passed",
+          "evidence": "AppSettings.SidebarRowGap 默认 6（Load clamp 0–12，Save \"0.##\"）；设置页卡片+滑条调值后 DB sidebarRowGap=6，label 实时显示；SidebarWindow AddGroup Spacing=1+RowGap 与 TodoRow 行距生效；行距 6 时侧栏渲染正常。"
+        },
+        {
+          "criterion": "3) 拖动常驻条顶部不再剧烈抖动（只更新 Position，避免重复 ApplySize/Chrome/重建）",
+          "status": "passed",
+          "evidence": "tools/dragpost.ps1 发 40 步真实鼠标消息：y 136→253，每步 delta 均为 +3（无零/负/跳变），窗口高度恒定 647；释放后持久化 324x647@1552,253，重启仍回原位。拖动路径仅 Win32.MoveTo，未重建内容。"
+        },
+        {
+          "criterion": "4) 右键菜单在工作台关闭/最小化时均可新建任务、打开工作台、锁定位置、关闭常驻条；新建任务图标为 +",
+          "status": "passed",
+          "evidence": "根因：MenuRow 已调用 EditFromMenu，三个动作又被 EditFromMenu 包一层，被 200ms 防抖吞掉（MenuSkip dt=35 act=ToggleLock）。改为传原始动作后逐项验证：工作台隐藏/最小化时点「新建任务」均打开 592x791 编辑窗；「打开工作台」恢复/激活主窗；「锁定位置」切换 sidebarLocked 并变文案「解锁：拖动 / 缩放」；「关闭常驻条」侧栏窗口消失、工作台保留；图标已改为「+」。"
+        },
+        {
+          "criterion": "5) 日历删除今日整格底色，今日日期数字白色加粗+Accent 23px 同心圆形底衬",
+          "status": "passed",
+          "evidence": "MonthCalendar.Render 中今日不再铺 Cell 底色；const dia=23，白字 FontWeight.Bold、圆以 Palette.Accent 填充与数字同心；真机截图（2026-12-09，9 日）确认。行/月模式共用该控件。"
+        },
+        {
+          "criterion": "6) 日历任务条悬停删除描边，仅保留文字加粗",
+          "status": "passed",
+          "evidence": "任务条 hover 分支已移除描边绘制，仅 FontWeight.Bold；截图悬停任务条无描边变化。格子 hover 描边为既有行为保持不动。"
+        },
+        {
+          "criterion": "7) 悬停气泡灰外矩形稍大于白内框、宽高比一致、中心对齐、外圆角略大于内圆角",
+          "status": "passed",
+          "evidence": "MonthCalendar.DrawTip：外层 #D9DEE7(暗色 #454C5A) 圆角 12、ring 2.5 均匀包裹；内层白底(#2B303A) 圆角 10、padding(10,8)；两者同心且 2.5px 均匀间距，无偏心/宽高比差；无裁切，无额外 popup 窗口。"
+        },
+        {
+          "criterion": "8) 回顾 KPI 数字卡恢复最细 1px 中性淡色描边并保留阴影",
+          "status": "passed",
+          "evidence": "MainWindow.KpiCard BorderThickness=1、BorderBrush=Palette.A(Text3,0.34)，BoxShadow 保留；真机截图确认细淡描边+阴影。"
+        },
+        {
+          "criterion": "9) 全部视图分类/优先级标签字号增大 1~1.5px 且行高不挤",
+          "status": "passed",
+          "evidence": "Ui.Pill 增加 size 参数（默认 10），TaskRow 中 cat/pri 均传 11.5；截图确认字号增大、行高 44 无拥挤/截断。"
+        },
+        {
+          "criterion": "10) 设置页任意操作后保持滚动位置",
+          "status": "passed",
+          "evidence": "MainWindow.Render 捕获 _settingsScroll.Offset.Y 并传入 BuildView/BuildSettings，LayoutUpdated 后恢复；实测主题切换、行距滑条提交后滚动位置保持（对比截图）。"
+        },
+        {
+          "criterion": "构建与约束：Release 编译通过；不动 dist；报告改动文件",
+          "status": "passed",
+          "evidence": "dotnet build -c Release 0 errors/8 warnings（构建成功 1.98s）；dist 未改动；已改 8 个源文件并清理临时脚本/截图。"
+        }
+      ],
+      "commandsRun": [
+        {
+          "command": "dotnet build src\\DayBar\\DayBar.csproj -c Release -v q --nologo",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "已成功生成。0 个错误，8 个警告（均为既有警告：MainWindow CS4014、TaskEditorWindow CS8604/8625、SidebarWindow/_monthOffset、Logo/_rounded、Backdrop CA1416）。已用时间 00:00:01.98。"
+        },
+        {
+          "command": "Start-Process src\\DayBar\\bin\\Release\\net8.0\\DayBar.exe；枚举可见窗口",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "Release 版启动：DayBar · 工作台 360,90 1216x819；DayBar 常驻条 1552,253 324x647。WM_CLOSE 关闭常驻条后 DB sidebarX/Y 保持 1552/253，重启仍回原位（修复关闭时 Position 归零被持久化的问题）。"
+        }
+      ]
+    },
+    {
+      "id": "t2",
+      "profileSeedId": "verify",
+      "subject": "编译、发布并截图核验 10 项修复",
+      "description": "前置：impl 已完成 impl-fix。项目 F:\\GitProject\\note。\n\n步骤：\n1) 关进程：`Get-Process DayBar -ErrorAction SilentlyContinue | Stop-Process -Force`（必须，否则 dist 被锁）。\n2) 编译：`dotnet build src\\DayBar\\DayBar.csproj -c Release -v q --nologo`，必须 0 error。\n3) 发布：`dotnet publish src\\DayBar\\DayBar.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o dist`。\n4) 启动 `dist\\DayBar.exe`，用 powershell -File tools/shot.ps1 截图（输出 docs\\mockups\\shot.png 与 shot_full.png），read_image 看图逐项核对：今日格圆形高亮（5）、任务条悬停无描边只有字粗（6）、气泡两层比例（7）、回顾面板细描边（8）、全部视图标签字号（9）、常驻条左下角锁按钮与右下角拖拽分区（1）、行距（2）。\n5) 用 tools/click.ps1、tools/drag.ps1、tools/zoom.ps1 做交互验证（窗口坐标 = 截图坐标 + 窗口左上角；先 tools/dumpwins.ps1 拿窗口矩形）。重点验证：常驻条顶部拖动是否平稳（3）、右键菜单各项在工作台关闭/最小化时是否有效（4）、设置页操作后滚动位置是否保持（10）。\n6) 检查 %LOCALAPPDATA%\\DayBar\\error.log 无新增异常。\n\n产出：逐项「通过/不通过 + 证据（截图路径或现象）」，不通过项写清复现步骤。不要改源码；发现问题报告给队长。",
+      "status": "completed",
+      "assignee": "verifier",
+      "dependencies": [
+        "t1"
+      ],
+      "attempt": 1,
+      "createdAt": 1796794197666,
+      "updatedAt": 1796800795662,
+      "attemptId": "451397c6-fe75-4eb7-aa11-c774a22aafe7",
+      "reassigning": false,
+      "output": "Release 编译 0 error、win-x64 发布到 dist 成功、启动真机截图+鼠标交互核验 10 项修复全部通过（1 项既有观察项：右下角拖拽只存尺寸不即时改窗口，属 ApplySize 既有逻辑、非本轮引入）。error.log 无新增异常（45814 字节 / 14:44:00 未变）。未改源码，临时脚本已删，未提交 dist 以外的构建产物变更。",
+      "changedPaths": [],
+      "acceptanceResults": [
+        {
+          "criterion": "Release 编译 0 error（先关 DayBar 进程避免 dist 锁）",
+          "status": "passed",
+          "evidence": "Get-Process DayBar | Stop-Process -Force 后 dotnet build src\\DayBar\\DayBar.csproj -c Release -v q --nologo → 0 errors / 0 warnings，成功"
+        },
+        {
+          "criterion": "dotnet publish win-x64 self-contained 输出到 dist",
+          "status": "passed",
+          "evidence": "dotnet publish ... -o dist exit 0，8 个既有 warning（CS4014/CS8604/CS8625/CS0169/CA1416），dist\\DayBar.exe 可启动"
+        },
+        {
+          "criterion": "截图逐项核对 5/6/7/8/9/1/2",
+          "status": "passed",
+          "evidence": "r3-final-calendar.png（今日 9 蓝圆白字+今天标签、无整格底色）；r3-cal-bar-hover.png（悬停仅加粗无描边）；r3-cal-hover.png 像素测量外灰环 2px 等宽、外 259x106/内白 255x101、圆角 12/10；r3-kpi-border.png（1px 中性描边 209,213,214+阴影）；r3-pill-new.png 且 MainWindow.cs:476/482 字号 11.5（Ui.Pill 默认 10）；r3-sidebar-locked-bottom.png（左下闭锁图标、右下 45° 光标 SIZENWSE、点击切换 sidebarLocked 0↔1 且窗口矩形不变）；r3-settings-gap12.png（行距滑块 0–12 实值 12，常驻条行距 28→34px）"
+        },
+        {
+          "criterion": "交互验证 3/4/10",
+          "status": "passed",
+          "evidence": "3：拖顶栏 (1700,262)→(1600,300) 窗口精确到 1452,291 并持久化 sidebarX/Y，无抖动/重建；4：工作台打开/关闭/最小化三种状态下菜单各项有效（新建任务弹出空标题编辑器、打开工作台解除最小化、设置直接进设置页且保留滚动、锁定位置 DB 0↔1、关闭常驻条后仅余工作台），新建任务图标为 +（r3-menu-zoom.png）；10：设置页滚到常驻条不透明度→点亮底(浅色玻璃) tint 0→1、拖行距滑块 6→9/12，滚动偏移保持完全一致（r3-settings-after-op.png/r3-settings-gap12.png 顶部截断位置相同）"
+        },
+        {
+          "criterion": "%LOCALAPPDATA%\\DayBar\\error.log 无新增异常",
+          "status": "passed",
+          "evidence": "全程（含菜单/编辑器/拖拽/缩放/重启）后 Length=45814、LastWriteTime=2026-12-09 14:44:00 与启动前完全一致；末尾两条为既有 DAYBAR_DEBUG 的 SidebarLook 调试输出（非崩溃）"
+        },
+        {
+          "criterion": "产出逐项通过/不通过+证据，且不改源码",
+          "status": "passed",
+          "evidence": "10 项全部 PASS，证据截图在 docs\\mockups\\live\\r3-*.png；源码零改动（仅删除自建 tools\\_scratch\\wheel.ps1/cursor.ps1）"
+        }
+      ],
+      "commandsRun": [
+        {
+          "command": "Get-Process DayBar | Stop-Process -Force; dotnet build src\\DayBar\\DayBar.csproj -c Release -v q --nologo",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "0 errors, 0 warnings，增量构建 0.85s"
+        },
+        {
+          "command": "dotnet publish src\\DayBar\\DayBar.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o dist",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "发布成功，仅 8 个既有 warning"
+        },
+        {
+          "command": "Start-Process dist\\DayBar.exe; tools\\shot.ps1 / cap.ps1 / zoom.ps1 / click.ps1 / rclick.ps1 / drag.ps1 逐项核验",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "workbench 360,90 1216x819；sidebar 1552,253 324x647；截图证据 docs\\mockups\\live\\r3-*.png"
+        },
+        {
+          "command": "python -c sqlite3 读 %LOCALAPPDATA%\\DayBar\\daybar.db settings",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "sidebarLocked 0↔1、sidebarRowGap 6→9→12→6、sidebarTintMode 0↔1、sidebarX/Y 随拖动写回并已恢复 1552/253"
+        },
+        {
+          "command": "Get-Content $env:LOCALAPPDATA\\DayBar\\error.log -Tail; Get-Item error.log",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "45814 字节 / 2026-12-09 14:44:00，验证期间无新增"
+        }
+      ]
+    }
+  ],
+  "taskSeq": 2,
+  "approvedAt": 1796794352998
+}
