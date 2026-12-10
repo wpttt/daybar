@@ -86,8 +86,10 @@ public class QuickAddWindow : Window
         _input.TextChanged += (_, _) => UpdatePreview();
         _input.KeyDown += (_, e) =>
         {
-            if (e.Key == Key.Enter) { Save(); e.Handled = true; }
-            else if (e.Key == Key.Escape) Close();
+            if (e.Key == Key.Enter)
+            { Save(); e.Handled = true; }
+            else if (e.Key == Key.Escape)
+                Close();
         };
         Opened += (_, _) => _input.Focus();
     }
@@ -95,6 +97,12 @@ public class QuickAddWindow : Window
     private void UpdatePreview()
     {
         var r = QuickParse.Parse(_input.Text);
+        if (r.Error != null)
+        {
+            _preview.Text = r.Error;
+            _preview.Foreground = Palette.B(Palette.Red);
+            return;
+        }
         _preview.Text = r.Title.Length == 0 ? "（标题为空）" : $"{r.Title}   ·   {r.Summary}";
         _preview.Foreground = Palette.B(r.Title.Length == 0 ? Palette.Text3 : Palette.Accent);
     }
@@ -102,7 +110,10 @@ public class QuickAddWindow : Window
     private void Save()
     {
         var r = QuickParse.Parse(_input.Text);
-        if (r.Title.Length == 0) return;
+        if (r.Error != null)
+        { UpdatePreview(); _input.Focus(); return; }
+        if (r.Title.Length == 0)
+            return;
         var t = new TaskItem
         {
             Title = r.Title,
@@ -119,6 +130,11 @@ public class QuickAddWindow : Window
             _vm.Add(t);
             Close();
         }
-        catch (Exception ex) { Log.Err("QuickAdd", ex); }
+        catch (Exception ex)
+        {
+            Log.Err("QuickAdd", ex);
+            _preview.Text = "保存失败，输入内容已保留。请查看日志后重试。";
+            _preview.Foreground = Palette.B(Palette.Red);
+        }
     }
 }

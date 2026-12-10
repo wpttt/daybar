@@ -32,7 +32,8 @@ public static class SettingsView
         // 拖动即生效：拖动中只改内存值并预览常驻条，松手再落盘、重建页面。
         size.PropertyChanged += (_, e) =>
         {
-            if (e.Property != RangeBase.ValueProperty) return;
+            if (e.Property != RangeBase.ValueProperty)
+                return;
             vm.Settings.FontScale = Math.Round(size.Value, 2);
             sizeVal.Text = $"{vm.Settings.FontScale:0.00}×";
         };
@@ -46,7 +47,8 @@ public static class SettingsView
         var gap = new Slider { Minimum = 0, Maximum = 12, TickFrequency = 1, IsSnapToTickEnabled = true, Value = vm.Settings.SidebarRowGap, Width = 320 };
         gap.PropertyChanged += (_, e) =>
         {
-            if (e.Property != RangeBase.ValueProperty) return;
+            if (e.Property != RangeBase.ValueProperty)
+                return;
             vm.Settings.SidebarRowGap = Math.Round(gap.Value);
             gapVal.Text = $"{vm.Settings.SidebarRowGap:0}";
         };
@@ -60,7 +62,8 @@ public static class SettingsView
         var op = new Slider { Minimum = 0.10, Maximum = 1.0, TickFrequency = 0.01, IsSnapToTickEnabled = false, Value = vm.Settings.SidebarOpacity, Width = 320 };
         op.PropertyChanged += (_, e) =>
         {
-            if (e.Property != RangeBase.ValueProperty) return;
+            if (e.Property != RangeBase.ValueProperty)
+                return;
             vm.Settings.SidebarOpacity = Math.Round(op.Value, 2);
             opVal.Text = $"{vm.Settings.SidebarOpacity * 100:0}%";
         };
@@ -68,13 +71,14 @@ public static class SettingsView
         var opRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
         opRow.Children.Add(op);
         opRow.Children.Add(opVal);
-        root.Children.Add(Card("常驻条不透明度", "默认 67%，配合下方的模糊度可以做到「几乎看不见但随时能扫一眼」。", opRow));
+        root.Children.Add(Card("常驻条不透明度", "范围 10%–100%，默认 72%；配合下方的模糊度调整可读性。", opRow));
 
         var blurVal = Ui.Txt($"{vm.Settings.SidebarBlur:0}", 13, Palette.Accent, FontWeight.SemiBold);
         var blur = new Slider { Minimum = 0, Maximum = 100, TickFrequency = 1, IsSnapToTickEnabled = false, Value = vm.Settings.SidebarBlur, Width = 320 };
         blur.PropertyChanged += (_, e) =>
         {
-            if (e.Property != RangeBase.ValueProperty) return;
+            if (e.Property != RangeBase.ValueProperty)
+                return;
             vm.Settings.SidebarBlur = Math.Round(blur.Value);
             blurVal.Text = $"{vm.Settings.SidebarBlur:0}";
         };
@@ -149,7 +153,8 @@ public static class SettingsView
             try
             {
                 var top = TopLevel.GetTopLevel(icsRow);
-                if (top == null) return;
+                if (top == null)
+                    return;
                 var file = await top.StorageProvider.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions
                 {
                     Title = "导出 DayBar 日历",
@@ -159,8 +164,10 @@ public static class SettingsView
                         new Avalonia.Platform.Storage.FilePickerFileType("iCalendar") { Patterns = new[] { "*.ics" } },
                     },
                 });
-                if (file == null) return;
+                if (file == null)
+                    return;
                 await using var stream = await file.OpenWriteAsync();
+                stream.SetLength(0);
                 using var writer = new System.IO.StreamWriter(stream, new System.Text.UTF8Encoding(false));
                 writer.Write(Ics.Build(vm.Tasks));
                 icsHint.Text = "已导出：双击该 .ics 可导入 Outlook，或让系统日历订阅它。";
@@ -180,14 +187,15 @@ public static class SettingsView
         var backupHint = Ui.Txt("", 10.5, Palette.Green);
         var open = Ui.Btn("打开数据目录", () =>
         {
-            try { Process.Start(new ProcessStartInfo("explorer.exe", vm.Store.DataDir) { UseShellExecute = true }); }
-            catch { }
+            try
+            { Process.Start(new ProcessStartInfo("explorer.exe", vm.Store.DataDir) { UseShellExecute = true }); }
+            catch (Exception ex) { Log.Err("OpenDataDir", ex); }
         }, false, 11.5);
         var backup = Ui.Btn("备份数据（生成快照）", () =>
         {
             try
             {
-                var file = System.IO.Path.Combine(vm.Store.DataDir, $"backup-{DateTime.Now:yyyyMMdd-HHmm}.db");
+                var file = System.IO.Path.Combine(vm.Store.DataDir, $"backup-{DateTime.Now:yyyyMMdd-HHmmss-fff}.db");
                 vm.Store.Backup(file);
                 backupHint.Text = "已备份：" + file;
             }
@@ -200,6 +208,7 @@ public static class SettingsView
         var dataBody = new StackPanel { Spacing = 8 };
         dataBody.Children.Add(dataRow);
         dataBody.Children.Add(Ui.Txt("恢复：退出 DayBar 后用备份文件覆盖数据目录里的 daybar.db，再重新打开即可。", 10.5, Palette.Text3));
+        dataBody.Children.Add(Ui.Txt("隐私：纯本地存储，无账号、无后台上传；数据库与备份未加密，能读取这些文件的人也能读取任务内容。", 10.5, Palette.Text3));
         dataBody.Children.Add(backupHint);
         root.Children.Add(Card("数据与退出", "本地 SQLite 数据库，离线可用；退出后常驻条也会关闭。", dataBody));
 
@@ -215,8 +224,10 @@ public static class SettingsView
     {
         vm.Settings.DarkTheme = dark;
         var idx = vm.Settings.TextColorIndex;
-        if (dark && idx < 4) vm.Settings.TextColorIndex = idx + 4;
-        if (!dark && idx >= 4) vm.Settings.TextColorIndex = idx - 4;
+        if (dark && idx < 4)
+            vm.Settings.TextColorIndex = idx + 4;
+        if (!dark && idx >= 4)
+            vm.Settings.TextColorIndex = idx - 4;
         vm.SaveSettings();
         vm.Settings.Apply();
         vm.NotifySettings();
@@ -239,14 +250,16 @@ public static class SettingsView
         var armed = false;
         void Commit()
         {
-            if (!armed) return;
+            if (!armed)
+                return;
             armed = false;
             vm.SaveSettings();
         }
 
         s.PropertyChanged += (_, e) =>
         {
-            if (e.Property != RangeBase.ValueProperty) return;
+            if (e.Property != RangeBase.ValueProperty)
+                return;
             armed = true;
             vm.PreviewSettings();
         };

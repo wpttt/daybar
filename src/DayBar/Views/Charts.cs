@@ -42,10 +42,13 @@ public class GanttChart : Control
         ClipToBounds = true;
         VerticalAlignment = Avalonia.Layout.VerticalAlignment.Stretch;
         Cursor = new Cursor(StandardCursorType.SizeWestEast);
+        _vm.Changed += OnViewModelChanged;
+        DetachedFromVisualTree += (_, _) => _vm.Changed -= OnViewModelChanged;
 
         PointerPressed += (_, e) =>
         {
-            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+                return;
             _drag = true;
             _last = e.GetPosition(this);
             _dragDays = _offset;
@@ -75,7 +78,8 @@ public class GanttChart : Control
         DoubleTapped += (_, e) =>
         {
             var hit = HitTest(e.GetPosition(this));
-            if (hit == null) return;
+            if (hit == null)
+                return;
             e.Handled = true;
             TaskActivated?.Invoke(hit);
         };
@@ -87,15 +91,19 @@ public class GanttChart : Control
         };
     }
 
+    private void OnViewModelChanged() => InvalidateVisual();
+
     /// <summary>可视天数由宽度决定；过宽时按小数天数走，避免每跨一档尺寸就跳变。</summary>
     private static double VisibleDays(double w) => Math.Max(10, w / 46);
 
     public override void Render(DrawingContext ctx)
     {
         base.Render(ctx);
+        _hits.Clear();
         var w = Bounds.Width;
         var h = Bounds.Height;
-        if (w <= 20 || h <= 60) return;
+        if (w <= 20 || h <= 60)
+            return;
 
         var span = VisibleDays(w);
         var startX = DateTime.Today.AddDays(-7 + Math.Floor(_offset));
@@ -112,7 +120,8 @@ public class GanttChart : Control
         {
             var d = startX.AddDays(i);
             var x = PadL + i * pxPerDay;
-            if (x > w) break;
+            if (x > w)
+                break;
             var weekday = d.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
             ctx.DrawLine(new Pen(Palette.BA(weekday ? Palette.Text3 : Palette.Line, weekday ? 0.34 : 0.5), 1),
                 new Point(x, PadTop), new Point(x, axisY));
@@ -130,9 +139,12 @@ public class GanttChart : Control
         {
             var d = startX.AddDays(i);
             var x = PadL + i * pxPerDay;
-            if (x > w - 12) break;
-            if (d.Day == 1) continue;
-            if (d.Date == todayDate) continue;   // 今天由红色标注单独画，避免两行字叠在一起
+            if (x > w - 12)
+                break;
+            if (d.Day == 1)
+                continue;
+            if (d.Date == todayDate)
+                continue;   // 今天由红色标注单独画，避免两行字叠在一起
             var ft = Ft(d.ToString("M/d"), Palette.Text3, Palette.F(11));
             var lx = Math.Clamp(x - ft.Width / 2, 0, Math.Max(0, w - ft.Width));
             ctx.DrawText(ft, new Point(lx, axisY + 6));
@@ -171,7 +183,6 @@ public class GanttChart : Control
         var top = PadTop + 8;
         var rowH = Math.Min(36, Math.Max(20, (axisY - top - 2) / tasks.Count));
         var barH = Math.Max(15, rowH - 7);
-        _hits.Clear();
 
         for (int r = 0; r < tasks.Count; r++)
         {
@@ -235,7 +246,8 @@ public class GanttChart : Control
     private Models.TaskItem? HitTest(Point p)
     {
         for (int i = _hits.Count - 1; i >= 0; i--)
-            if (_hits[i].Rect.Contains(p)) return _hits[i].Task;
+            if (_hits[i].Rect.Contains(p))
+                return _hits[i].Task;
         return null;
     }
 
@@ -245,7 +257,8 @@ public class GanttChart : Control
         var hit = HitTest(p);
         if (ReferenceEquals(hit, _hover))
         {
-            if (_tipShown) InvalidateVisual(); // 气泡跟随指针
+            if (_tipShown)
+                InvalidateVisual(); // 气泡跟随指针
             return;
         }
         _hover = hit;
@@ -264,7 +277,8 @@ public class GanttChart : Control
     private void OnTipTick(object? sender, EventArgs e)
     {
         _tipTimer!.Stop();
-        if (_hover == null) return;
+        if (_hover == null)
+            return;
         _tipShown = true;
         InvalidateVisual();
     }
@@ -272,10 +286,12 @@ public class GanttChart : Control
     /// <summary>甘特图悬停气泡：与月历完全同款 —— 单层圆角、无描边、柔和投影、12 号字。</summary>
     private void DrawTip(DrawingContext ctx)
     {
-        if (!_tipShown || _hover is not { } t) return;
+        if (!_tipShown || _hover is not { } t)
+            return;
         var w = Bounds.Width;
         var h = Bounds.Height;
-        if (w < 60 || h < 60) return;
+        if (w < 60 || h < 60)
+            return;
 
         var lines = new List<(string Text, Color Color, FontWeight Weight)>
         {
@@ -311,9 +327,11 @@ public class GanttChart : Control
         var bw = contentW + padX * 2;
         var bh = contentH + padY * 2;
         var x = _pointer.X + 14;
-        if (x + bw > w - 4) x = _pointer.X - bw - 14;
+        if (x + bw > w - 4)
+            x = _pointer.X - bw - 14;
         var y = _pointer.Y + 18;
-        if (y + bh > h - 4) y = _pointer.Y - bh - 12;
+        if (y + bh > h - 4)
+            y = _pointer.Y - bh - 12;
         x = Math.Clamp(x, 4, Math.Max(4, w - bw - 4));
         y = Math.Clamp(y, 4, Math.Max(4, h - bh - 4));
 
@@ -362,7 +380,8 @@ public class BarChart : Control
         base.Render(ctx);
         var w = Bounds.Width;
         var h = Bounds.Height;
-        if (w <= 20 || h <= 40) return;
+        if (w <= 20 || h <= 40)
+            return;
 
         const int DayCount = 7;
         var list = Enumerable.Range(0, DayCount).Select(i => DateTime.Today.AddDays(-DayCount + 1 + i)).ToList();

@@ -18,7 +18,7 @@ public class AppSettings
     public double SidebarWidthCalendar { get; set; }
     public double SidebarHeightCalendar { get; set; }
 
-    /// <summary>常驻条背后模糊强度（0–30，Windows 亚克力模糊半径）。</summary>
+    /// <summary>常驻条背后模糊强度（0–100，0 为不模糊）。</summary>
     public double SidebarBlur { get; set; } = 0;
     /// <summary>用户手动拖出来的位置（-1 表示还没拖过，按默认右侧居中摆放）。</summary>
     /// <summary>常驻条卡片底色：0 = 跟随主题，1 = 亮底（浅色玻璃），2 = 暗底（深色玻璃）。</summary>
@@ -53,23 +53,26 @@ public class AppSettings
 
     public void Save(Store store)
     {
-        store.SaveSetting("fontScale", FontScale.ToString("0.##", CultureInfo.InvariantCulture));
-        store.SaveSetting("sidebarOpacity", SidebarOpacity.ToString("0.##", CultureInfo.InvariantCulture));
-        store.SaveSetting("sidebarLocked", SidebarLocked ? "1" : "0");
-        store.SaveSetting("textColorIndex", TextColorIndex.ToString());
-        store.SaveSetting("darkTheme", DarkTheme ? "1" : "0");
-        store.SaveSetting("sidebarCalendarMode", SidebarCalendarMode ? "1" : "0");
-        store.SaveSetting("leftNavCollapsed", LeftNavCollapsed ? "1" : "0");
-        store.SaveSetting("sidebarWidthTodo", SidebarWidthTodo.ToString("0", CultureInfo.InvariantCulture));
-        store.SaveSetting("sidebarHeightTodo", SidebarHeightTodo.ToString("0", CultureInfo.InvariantCulture));
-        store.SaveSetting("sidebarWidthCalendar", SidebarWidthCalendar.ToString("0", CultureInfo.InvariantCulture));
-        store.SaveSetting("sidebarHeightCalendar", SidebarHeightCalendar.ToString("0", CultureInfo.InvariantCulture));
-        store.SaveSetting("sidebarBlur", SidebarBlur.ToString("0", CultureInfo.InvariantCulture));
-        store.SaveSetting("sidebarTintMode", SidebarTintMode.ToString(CultureInfo.InvariantCulture));
-        store.SaveSetting("sidebarRowGap", SidebarRowGap.ToString("0.##", CultureInfo.InvariantCulture));
-        store.SaveSetting("remindEnabled", RemindEnabled ? "1" : "0");
-        store.SaveSetting("sidebarX", SidebarX.ToString(CultureInfo.InvariantCulture));
-        store.SaveSetting("sidebarY", SidebarY.ToString(CultureInfo.InvariantCulture));
+        store.SaveSettings(new Dictionary<string, string>
+        {
+            ["fontScale"] = FontScale.ToString("0.##", CultureInfo.InvariantCulture),
+            ["sidebarOpacity"] = SidebarOpacity.ToString("0.##", CultureInfo.InvariantCulture),
+            ["sidebarLocked"] = SidebarLocked ? "1" : "0",
+            ["textColorIndex"] = TextColorIndex.ToString(CultureInfo.InvariantCulture),
+            ["darkTheme"] = DarkTheme ? "1" : "0",
+            ["sidebarCalendarMode"] = SidebarCalendarMode ? "1" : "0",
+            ["leftNavCollapsed"] = LeftNavCollapsed ? "1" : "0",
+            ["sidebarWidthTodo"] = SidebarWidthTodo.ToString("0", CultureInfo.InvariantCulture),
+            ["sidebarHeightTodo"] = SidebarHeightTodo.ToString("0", CultureInfo.InvariantCulture),
+            ["sidebarWidthCalendar"] = SidebarWidthCalendar.ToString("0", CultureInfo.InvariantCulture),
+            ["sidebarHeightCalendar"] = SidebarHeightCalendar.ToString("0", CultureInfo.InvariantCulture),
+            ["sidebarBlur"] = SidebarBlur.ToString("0", CultureInfo.InvariantCulture),
+            ["sidebarTintMode"] = SidebarTintMode.ToString(CultureInfo.InvariantCulture),
+            ["sidebarRowGap"] = SidebarRowGap.ToString("0.##", CultureInfo.InvariantCulture),
+            ["remindEnabled"] = RemindEnabled ? "1" : "0",
+            ["sidebarX"] = SidebarX.ToString(CultureInfo.InvariantCulture),
+            ["sidebarY"] = SidebarY.ToString(CultureInfo.InvariantCulture),
+        });
     }
 
     /// <summary>把主题、字号、字体颜色套用到全局调色板（重建 UI 前调用）。</summary>
@@ -79,7 +82,8 @@ public class AppSettings
         Palette.ApplyTheme(DarkTheme);
         var idx = Math.Clamp(TextColorIndex, 0, Palette.TextChoices.Length - 1);
         // 深色主题下默认用白字，避免黑字看不见
-        if (DarkTheme && idx < 4) idx += 4;
+        if (DarkTheme && idx < 4)
+            idx += 4;
         Palette.ApplyTextColor(Palette.TextChoices[idx]);
     }
 

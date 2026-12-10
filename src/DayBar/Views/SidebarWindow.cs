@@ -36,7 +36,6 @@ public class SidebarWindow : Window
     private readonly Popup _menu;
     private readonly Image _bg;
     private readonly Border _tint;
-    private int _monthOffset;
     private bool _sinking;
 
     /// <summary>本次运行中用户拖过右下角缩放手柄：之后设置刷新不再用公式覆盖用户尺寸（重启才重算）。</summary>
@@ -123,7 +122,8 @@ public class SidebarWindow : Window
         // 圆角裁剪：壁纸与底色都是整块铺满的，不裁的话窗口四角会是直角
         void ClipCard()
         {
-            if (_card.Bounds.Width < 2 || _card.Bounds.Height < 2) return;
+            if (_card.Bounds.Width < 2 || _card.Bounds.Height < 2)
+                return;
             var r = Palette.F(12);
             _card.Clip = new RectangleGeometry(new Rect(0, 0, _card.Bounds.Width, _card.Bounds.Height), r, r);
         }
@@ -153,8 +153,10 @@ public class SidebarWindow : Window
         };
         PositionChanged += (_, _) =>
         {
-            if (_kind == PressKind.None && IsVisible) _lastGoodPos = Position;
-            if (_kind == PressKind.None) KeepDown();
+            if (_kind == PressKind.None && IsVisible)
+                _lastGoodPos = Position;
+            if (_kind == PressKind.None)
+                KeepDown();
         };
         Closed += (_, _) => { SaveSize(); RemoveMenuHook(); };
 
@@ -162,7 +164,8 @@ public class SidebarWindow : Window
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         timer.Tick += (_, _) =>
         {
-            if (!IsVisible || _kind != PressKind.None) return;   // 拖动/缩放中别去重新压底层，否则会卡顿
+            if (!IsVisible || _kind != PressKind.None)
+                return;   // 拖动/缩放中别去重新压底层，否则会卡顿
             KeepDown();
         };
         timer.Start();
@@ -176,13 +179,15 @@ public class SidebarWindow : Window
     /// <summary>常驻条压在桌面最底层（不遮挡任何窗口）——只在用户回到桌面时才露出来。</summary>
     private void KeepDown()
     {
-        if (_sinking) return;
+        if (_sinking)
+            return;
         _sinking = true;
         try
         {
             Dispatcher.UIThread.Post(() =>
             {
-                try { Win32.Sink(this); }
+                try
+                { Win32.Sink(this); }
                 catch { }
                 finally { _sinking = false; }
             }, DispatcherPriority.Background);
@@ -249,8 +254,10 @@ public class SidebarWindow : Window
         _card.BorderBrush = Brushes.Transparent;
         _card.BoxShadow = default;
         _card.CornerRadius = new CornerRadius(Palette.F(12));
-        if (Math.Abs(s.SidebarBlur) < 0.5) _bg.Source = null;
-        else UpdateBackdrop();
+        if (Math.Abs(s.SidebarBlur) < 0.5)
+            _bg.Source = null;
+        else
+            UpdateBackdrop();
     }
 
     /// <summary>文字颜色：用户选的色；若与卡片底色对比度太低（比如亮底选了浅色字）则自动取反，保证可读性。</summary>
@@ -324,14 +331,18 @@ public class SidebarWindow : Window
     private void SaveSize()
     {
         var s = _vm.Settings;
-        if (double.IsNaN(Width)) return;
+        if (double.IsNaN(Width))
+            return;
         var pos = Position;
         // 关闭时常驻条平台窗口已销毁，Position 会读成 0,0；沿用关闭前最后一次有效位置，避免下次启动跳到左上角。
-        if (pos.X == 0 && pos.Y == 0 && _lastGoodPos.X >= 0) pos = _lastGoodPos;
+        if (pos.X == 0 && pos.Y == 0 && _lastGoodPos.X >= 0)
+            pos = _lastGoodPos;
         s.SidebarX = pos.X;
         s.SidebarY = pos.Y;
-        if (s.SidebarCalendarMode) { s.SidebarWidthCalendar = Width; s.SidebarHeightCalendar = Height; }
-        else { s.SidebarWidthTodo = Width; s.SidebarHeightTodo = Height; }
+        if (s.SidebarCalendarMode)
+        { s.SidebarWidthCalendar = Width; s.SidebarHeightCalendar = Height; }
+        else
+        { s.SidebarWidthTodo = Width; s.SidebarHeightTodo = Height; }
         _vm.SaveSettings();
     }
 
@@ -428,7 +439,8 @@ public class SidebarWindow : Window
         var cur = src as StyledElement;
         while (cur != null)
         {
-            if (cur is Button) return true;
+            if (cur is Button)
+                return true;
             cur = cur.Parent;
         }
         return false;
@@ -436,13 +448,18 @@ public class SidebarWindow : Window
 
     private void OnBarPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
-        if (Locked) return;   // 锁定：不拖动、不缩放；左下角的小锁自己处理点击
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+            return;
+        if (Locked)
+            return;   // 锁定：不拖动、不缩放；左下角的小锁自己处理点击
 
         var p = e.GetPosition(this);
-        if (InCorner(p)) _kind = PressKind.Resize;
-        else if (p.Y <= TopBarH() + 4 && !IsButton(e.Source)) _kind = PressKind.Move;
-        else return;
+        if (InCorner(p))
+            _kind = PressKind.Resize;
+        else if (p.Y <= TopBarH() + 4 && !IsButton(e.Source))
+            _kind = PressKind.Move;
+        else
+            return;
 
         _pressAt = p;
         // 移动用「屏幕物理像素」做基准：Position 就是物理像素，和 Avalonia 的
@@ -466,7 +483,8 @@ public class SidebarWindow : Window
                 : InCorner(p) ? CurResize
                 : p.Y <= TopBarH() + 4 && !IsButton(e.Source) ? CurMove
                 : CurArrow;
-            if (!ReferenceEquals(Cursor, want)) Cursor = want;
+            if (!ReferenceEquals(Cursor, want))
+                Cursor = want;
             return;
         }
 
@@ -477,7 +495,8 @@ public class SidebarWindow : Window
             var ny = _posOrigin.Y + (now.Y - _pressScreen.Y);
             if (nx != _lastMove.X || ny != _lastMove.Y)
             {
-                if (Math.Abs(now.X - _pressScreen.X) > 2 || Math.Abs(now.Y - _pressScreen.Y) > 2) _moved = true;
+                if (Math.Abs(now.X - _pressScreen.X) > 2 || Math.Abs(now.Y - _pressScreen.Y) > 2)
+                    _moved = true;
                 _lastMove = new PixelPoint(nx, ny);
                 // 只推窗口位置；不重建内容、不重复设置 Topmost，避免拖动时整窗抖动。
                 Win32.MoveTo(this, nx, ny);
@@ -490,7 +509,8 @@ public class SidebarWindow : Window
         var p2 = e.GetPosition(this);
         var dx = p2.X - _pressAt.X;
         var dy = p2.Y - _pressAt.Y;
-        if (Math.Abs(dx) > 3 || Math.Abs(dy) > 3) _moved = true;
+        if (Math.Abs(dx) > 3 || Math.Abs(dy) > 3)
+            _moved = true;
         var scr = Screens.ScreenFromWindow(this) ?? Screens.Primary;
         var wa = scr?.WorkingArea ?? new PixelRect(0, 0, 1920, 1080);
         var scale = scr?.Scaling ?? 1.0;
@@ -507,20 +527,26 @@ public class SidebarWindow : Window
 
     private void OnBarReleased(object? sender, PointerReleasedEventArgs e)
     {
-        if (_kind == PressKind.None) return;
+        if (_kind == PressKind.None)
+            return;
         var kind = _kind;
         var moved = _moved;
         _kind = PressKind.None;
         _moved = false;
         Cursor = CurArrow;
-        try { e.Pointer.Capture(null); } catch { }
+        try
+        { e.Pointer.Capture(null); }
+        catch { }
         e.Handled = true;
 
         // 只是点了一下（没有拖动）：不保存、不重建，避免无意义的重排。
-        if (!moved) return;
+        if (!moved)
+            return;
 
-        if (kind == PressKind.Move) Position = _lastMove;   // 同步给 Avalonia 的位置状态
-        if (kind == PressKind.Resize) _userSized = true;    // 本次运行锁定用户尺寸
+        if (kind == PressKind.Move)
+            Position = _lastMove;   // 同步给 Avalonia 的位置状态
+        if (kind == PressKind.Resize)
+            _userSized = true;    // 本次运行锁定用户尺寸
         SaveSize();
         KeepDown();
         Dispatcher.UIThread.Post(() => { Rebuild(); UpdateBackdrop(); }, DispatcherPriority.Background);
@@ -543,14 +569,16 @@ public class SidebarWindow : Window
         AddGroup("今日到期", _vm.Today, Palette.Accent, "今天没有到期的任务");
         AddGroup("本周", _vm.ThisWeek, Palette.Orange, null);
         AddGroup("待安排（无期限）", _vm.Recent, Palette.Green, null);
-        if (_vm.Overdue.Any()) AddGroup("逾期", _vm.Overdue, Palette.Red, null);
+        if (_vm.Overdue.Any())
+            AddGroup("逾期", _vm.Overdue, Palette.Red, null);
         AddGroup("已完成", _vm.Done, Palette.Text3, null);
     }
 
     private void AddGroup(string title, IEnumerable<TaskItem> items, Color color, string? emptyHint)
     {
         var list = items.ToList();
-        if (list.Count == 0 && emptyHint == null) return;
+        if (list.Count == 0 && emptyHint == null)
+            return;
 
         var sp = new StackPanel { Spacing = 1 + RowGap };
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(2, 2, 0, 2) };
@@ -561,7 +589,8 @@ public class SidebarWindow : Window
         if (list.Count == 0 && emptyHint != null)
             sp.Children.Add(Ui.Flat(emptyHint, 10, Palette.SidebarText3));
 
-        foreach (var t in list) sp.Children.Add(TodoRow(t));
+        foreach (var t in list)
+            sp.Children.Add(TodoRow(t));
         _todoBody.Children.Add(sp);
     }
 
@@ -593,8 +622,10 @@ public class SidebarWindow : Window
     {
         var lines = new List<string> { t.Title, "时间：" + t.RangeText, "状态：" + t.StatusText };
         lines.Add($"优先级：{t.PriorityLabel}" + (string.IsNullOrWhiteSpace(t.Project) ? "" : $"　项目：{t.Project}"));
-        if (t.Subtasks.Count > 0) lines.Add($"子任务：{t.Subtasks.Count(s => s.IsDone)}/{t.Subtasks.Count} 完成");
-        if (!string.IsNullOrWhiteSpace(t.Notes)) lines.Add("备注：" + (t.Notes.Length > 60 ? t.Notes.Substring(0, 60) + "…" : t.Notes));
+        if (t.Subtasks.Count > 0)
+            lines.Add($"子任务：{t.Subtasks.Count(s => s.IsDone)}/{t.Subtasks.Count} 完成");
+        if (!string.IsNullOrWhiteSpace(t.Notes))
+            lines.Add("备注：" + (t.Notes.Length > 60 ? t.Notes.Substring(0, 60) + "…" : t.Notes));
         return string.Join("\n", lines);
     }
 
@@ -651,10 +682,13 @@ public class SidebarWindow : Window
             _menuHook = new GlobalMouseHook();
             _menuHook.Down += p =>
             {
-                if (MenuContains(p)) return;
+                if (MenuContains(p))
+                    return;
                 Dispatcher.UIThread.Post(() =>
                 {
-                    try { _menu.IsOpen = false; } catch { }
+                    try
+                    { _menu.IsOpen = false; }
+                    catch { }
                     RemoveMenuHook();
                 });
             };
@@ -664,7 +698,9 @@ public class SidebarWindow : Window
 
     private void RemoveMenuHook()
     {
-        try { _menuHook?.Dispose(); } catch { }
+        try
+        { _menuHook?.Dispose(); }
+        catch { }
         _menuHook = null;
     }
 
@@ -673,7 +709,8 @@ public class SidebarWindow : Window
     {
         try
         {
-            if (_menu.Host is not Visual host || !host.IsVisible) return false;
+            if (_menu.Host is not Visual host || !host.IsVisible)
+                return false;
             var origin = host.PointToScreen(new Point(0, 0));
             var scale = Screens.ScreenFromPoint(p)?.Scaling ?? Screens.Primary?.Scaling ?? 1.0;
             var w = host.Bounds.Width * scale;
@@ -686,7 +723,9 @@ public class SidebarWindow : Window
     /// <summary>关闭桌面常驻：只隐藏窗口（保留实例），托盘图标可随时重新「启用桌面常驻」。</summary>
     private void BarHide()
     {
-        try { _menu.IsOpen = false; } catch { }
+        try
+        { _menu.IsOpen = false; }
+        catch { }
         RemoveMenuHook();
         SaveSize();
         Hide();
@@ -711,11 +750,16 @@ public class SidebarWindow : Window
     private void EditFromMenu(Action act)
     {
         var now = DateTime.UtcNow;
-        if ((now - _menuActionAt).TotalMilliseconds < 200) return;
+        if ((now - _menuActionAt).TotalMilliseconds < 200)
+            return;
         _menuActionAt = now;
-        try { _menu.IsOpen = false; } catch { }
+        try
+        { _menu.IsOpen = false; }
+        catch { }
         // 常驻条是「不激活」窗口；执行菜单动作前临时恢复可激活，动作结束再恢复。
-        try { Win32.ClearNonActivating(this); } catch { }
+        try
+        { Win32.ClearNonActivating(this); }
+        catch { }
         Dispatcher.UIThread.Post(() =>
         {
             try
@@ -723,7 +767,9 @@ public class SidebarWindow : Window
                 act();
             }
             catch (Exception ex) { Log.Err("MenuAction", ex); }
-            try { Win32.MakeNonActivating(this); Win32.Sink(this); } catch { }
+            try
+            { Win32.MakeNonActivating(this); Win32.Sink(this); }
+            catch { }
         }, DispatcherPriority.Background);
     }
 
@@ -761,8 +807,10 @@ public class SidebarWindow : Window
         // Tapped 偶尔会被 Popup 的轻触关闭吞掉时兜底（同一轮只执行一次）
         row.PointerReleased += (_, e) =>
         {
-            if (!e.GetCurrentPoint(row).Properties.IsLeftButtonPressed) return;
-            if (Ui.WithinMs(row, 220)) return;
+            if (!e.GetCurrentPoint(row).Properties.IsLeftButtonPressed)
+                return;
+            if (Ui.WithinMs(row, 220))
+                return;
             e.Handled = true;
             EditFromMenu(act);
         };
@@ -773,13 +821,15 @@ public class SidebarWindow : Window
     // 工作台可能已被关闭（只是 Hide）或最小化。
     private void OpenMain()
     {
-        try { _vm.RevealMain?.Invoke(); }
+        try
+        { _vm.RevealMain?.Invoke(); }
         catch (Exception ex) { Log.Err("OpenMain", ex); }
     }
 
     private void OpenSettings()
     {
-        try { _vm.RevealSettings?.Invoke(); }
+        try
+        { _vm.RevealSettings?.Invoke(); }
         catch (Exception ex) { Log.Err("OpenSettings", ex); }
     }
 
@@ -805,7 +855,9 @@ public class SidebarWindow : Window
         catch (Exception ex) { Log.Err("EditDialog", ex); }
         finally
         {
-            try { Win32.MakeNonActivating(this); Win32.Sink(this); } catch { }
+            try
+            { Win32.MakeNonActivating(this); Win32.Sink(this); }
+            catch { }
         }
         Rebuild();
         KeepDown();
@@ -826,7 +878,8 @@ public class SidebarWindow : Window
     {
         try
         {
-            if (GetCursorPos(out var p)) return new PixelPoint(p.X, p.Y);
+            if (GetCursorPos(out var p))
+                return new PixelPoint(p.X, p.Y);
         }
         catch { }
         return default;

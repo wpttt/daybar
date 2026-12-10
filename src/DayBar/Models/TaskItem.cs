@@ -35,6 +35,41 @@ public class TaskItem : INotifyPropertyChanged
 
     public List<Subtask> Subtasks { get; } = new();
 
+    /// <summary>创建可独立修改的草稿，避免编辑或保存失败污染列表中的共享实例。</summary>
+    public TaskItem Clone()
+    {
+        var copy = new TaskItem
+        {
+            Id = Id,
+            Title = Title,
+            Notes = Notes,
+            Category = Category,
+            Priority = Priority,
+            Project = Project,
+            HasDeadline = HasDeadline,
+            StartAt = StartAt,
+            DueAt = DueAt,
+            SoftDue = SoftDue,
+            RepeatRule = RepeatRule,
+            IsDone = IsDone,
+            DoneAt = DoneAt,
+            RemindedAt = RemindedAt,
+            CreatedAt = CreatedAt,
+        };
+        foreach (var s in Subtasks)
+        {
+            copy.Subtasks.Add(new Subtask
+            {
+                Id = s.Id,
+                TaskId = s.TaskId,
+                Title = s.Title,
+                IsDone = s.IsDone,
+                DoneAt = s.DoneAt,
+            });
+        }
+        return copy;
+    }
+
     public int Progress
     {
         get
@@ -93,11 +128,14 @@ public class TaskItem : INotifyPropertyChanged
     {
         get
         {
-            if (BarFrom == null && BarTo == null) return "无期限";
-            if (!HasDeadline) return SoftDue.HasValue ? "软期限 · " + SoftDue.Value.ToString("M月d日 HH:mm") : "无期限";
+            if (BarFrom == null && BarTo == null)
+                return "无期限";
+            if (!HasDeadline)
+                return SoftDue.HasValue ? "软期限 · " + SoftDue.Value.ToString("M月d日 HH:mm") : "无期限";
             if (StartAt.HasValue && DueAt.HasValue && StartAt.Value.Date < DueAt.Value.Date)
                 return $"{StartAt.Value:M月d日} → {DueAt.Value:M月d日 HH:mm}";
-            if (DueAt.HasValue) return DueAt.Value.ToString(DueAt.Value.Date == DateTime.Today ? "今天 HH:mm" : "M月d日 HH:mm");
+            if (DueAt.HasValue)
+                return DueAt.Value.ToString(DueAt.Value.Date == DateTime.Today ? "今天 HH:mm" : "M月d日 HH:mm");
             return "无期限";
         }
     }

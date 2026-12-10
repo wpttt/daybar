@@ -66,7 +66,8 @@ public static class Win32
     /// <summary>常驻条用的句柄缓存，避免每次都反射取 Hwnd。</summary>
     private static IntPtr HandleOf(Window w)
     {
-        try { return w.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero; }
+        try
+        { return w.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero; }
         catch { return IntPtr.Zero; }
     }
 
@@ -74,7 +75,8 @@ public static class Win32
     public static void Sink(Window w)
     {
         var h = HandleOf(w);
-        if (h == IntPtr.Zero) return;
+        if (h == IntPtr.Zero)
+            return;
         try
         {
             SetWindowPos(h, HWND_BOTTOM, 0, 0, 0, 0,
@@ -89,7 +91,8 @@ public static class Win32
     public static void MoveTo(Window w, int x, int y)
     {
         var h = HandleOf(w);
-        if (h == IntPtr.Zero) return;
+        if (h == IntPtr.Zero)
+            return;
         try
         {
             SetWindowPos(h, IntPtr.Zero, x, y, 0, 0,
@@ -102,7 +105,8 @@ public static class Win32
     public static void ResizeTo(Window w, int pxWidth, int pxHeight)
     {
         var h = HandleOf(w);
-        if (h == IntPtr.Zero) return;
+        if (h == IntPtr.Zero)
+            return;
         try
         {
             SetWindowPos(h, IntPtr.Zero, 0, 0, Math.Max(80, pxWidth), Math.Max(80, pxHeight),
@@ -115,13 +119,16 @@ public static class Win32
     public static void MakeNonActivating(Window w)
     {
         var h = HandleOf(w);
-        if (h == IntPtr.Zero) return;
+        if (h == IntPtr.Zero)
+            return;
         try
         {
             long style = IntPtr.Size == 8 ? GetWindowLongPtr64(h, GWL_EXSTYLE).ToInt64() : GetWindowLong32(h, GWL_EXSTYLE);
             style |= WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
-            if (IntPtr.Size == 8) SetWindowLongPtr64(h, GWL_EXSTYLE, new IntPtr(style));
-            else SetWindowLong32(h, GWL_EXSTYLE, (int)style);
+            if (IntPtr.Size == 8)
+                SetWindowLongPtr64(h, GWL_EXSTYLE, new IntPtr(style));
+            else
+                SetWindowLong32(h, GWL_EXSTYLE, (int)style);
         }
         catch { }
     }
@@ -129,13 +136,16 @@ public static class Win32
     public static void ClearNonActivating(Window w)
     {
         var h = HandleOf(w);
-        if (h == IntPtr.Zero) return;
+        if (h == IntPtr.Zero)
+            return;
         try
         {
             long style = IntPtr.Size == 8 ? GetWindowLongPtr64(h, GWL_EXSTYLE).ToInt64() : GetWindowLong32(h, GWL_EXSTYLE);
             style &= ~WS_EX_NOACTIVATE;
-            if (IntPtr.Size == 8) SetWindowLongPtr64(h, GWL_EXSTYLE, new IntPtr(style));
-            else SetWindowLong32(h, GWL_EXSTYLE, (int)style);
+            if (IntPtr.Size == 8)
+                SetWindowLongPtr64(h, GWL_EXSTYLE, new IntPtr(style));
+            else
+                SetWindowLong32(h, GWL_EXSTYLE, (int)style);
         }
         catch { }
     }
@@ -146,9 +156,11 @@ public static class Win32
     /// </summary>
     public static bool ApplyBlur(Window w, int level, int radius)
     {
-        if (level <= 0) return ClearBlur(w);
+        if (level <= 0)
+            return ClearBlur(w);
         var h = HandleOf(w);
-        if (h == IntPtr.Zero) return false;
+        if (h == IntPtr.Zero)
+            return false;
         try
         {
             var accent = new ACCENTPOLICY
@@ -173,7 +185,8 @@ public static class Win32
     public static bool ClearBlur(Window w)
     {
         var h = HandleOf(w);
-        if (h == IntPtr.Zero) return false;
+        if (h == IntPtr.Zero)
+            return false;
         try
         {
             var accent = new ACCENTPOLICY { AccentState = 0 };
@@ -256,8 +269,11 @@ public sealed class GlobalMouseHook : IDisposable
 
     public void Dispose()
     {
-        if (_handle == IntPtr.Zero) return;
-        try { UnhookWindowsHookEx(_handle); } catch { }
+        if (_handle == IntPtr.Zero)
+            return;
+        try
+        { UnhookWindowsHookEx(_handle); }
+        catch { }
         _handle = IntPtr.Zero;
     }
 }
@@ -326,8 +342,11 @@ public sealed class GlobalKeyHook : IDisposable
 
     public void Dispose()
     {
-        if (_handle == IntPtr.Zero) return;
-        try { UnhookWindowsHookEx(_handle); } catch { }
+        if (_handle == IntPtr.Zero)
+            return;
+        try
+        { UnhookWindowsHookEx(_handle); }
+        catch { }
         _handle = IntPtr.Zero;
     }
 }

@@ -26,14 +26,17 @@ public static class Startup
         try
         {
             using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey, true);
-            if (k == null) return false;
+            if (k == null)
+                return false;
             if (on)
             {
                 var exe = Environment.ProcessPath;
-                if (string.IsNullOrWhiteSpace(exe)) return false;
+                if (string.IsNullOrWhiteSpace(exe))
+                    return false;
                 k.SetValue(ValueName, "\"" + exe + "\"");
             }
-            else k.DeleteValue(ValueName, false);
+            else
+                k.DeleteValue(ValueName, false);
             return true;
         }
         catch (Exception ex)

@@ -24,6 +24,7 @@ public class MainWindow : Window
     private readonly HashSet<long> _expanded = new();
     private bool _allowClose;
     private ScrollViewer? _settingsScroll;
+    private bool _renderQueued;
 
     public MainWindow(MainViewModel vm)
     {
@@ -47,7 +48,8 @@ public class MainWindow : Window
         Topmost = false;
         Closing += (_, e) =>
         {
-            if (_allowClose) return;
+            if (_allowClose)
+                return;
             e.Cancel = true;
             Hide();
         };
@@ -57,8 +59,24 @@ public class MainWindow : Window
         Content = _shell;
 
         Render();
-        vm.Changed += () => Dispatcher.UIThread.Post(Render);
-        vm.SettingsChanged += () => Dispatcher.UIThread.Post(() => { vm.Settings.Apply(); Render(); });
+        vm.Changed += () =>
+        {
+            if (_current != "甘特")
+                QueueRender();
+        };
+        vm.SettingsChanged += () => { vm.Settings.Apply(); QueueRender(); };
+    }
+
+    private void QueueRender()
+    {
+        if (_renderQueued)
+            return;
+        _renderQueued = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _renderQueued = false;
+            Render();
+        });
     }
 
     /// <summary>真正退出（托盘退出走这里）。</summary>
@@ -102,7 +120,8 @@ public class MainWindow : Window
             HorizontalAlignment = _collapsed ? HorizontalAlignment.Center : HorizontalAlignment.Left,
         };
         brand.Children.Add(Logo.Rounded(26));
-        if (!_collapsed) brand.Children.Add(Ui.Txt("DayBar", 17, Palette.Text, FontWeight.Bold));
+        if (!_collapsed)
+            brand.Children.Add(Ui.Txt("DayBar", 17, Palette.Text, FontWeight.Bold));
         top.Children.Add(brand);
 
         top.Children.Add(NavItem("日历", "▣"));
@@ -134,7 +153,6 @@ public class MainWindow : Window
             _collapsed = !_collapsed;
             _vm.Settings.LeftNavCollapsed = _collapsed;
             _vm.SaveSettings();
-            Render();
         };
         bottom.Children.Add(fold);
         Grid.SetRow(bottom, 1);
@@ -146,7 +164,8 @@ public class MainWindow : Window
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
         row.Children.Add(Ui.Icon(_collapsed ? "展开" : "收起", Palette.Text3, 15, 1.5));
-        if (!_collapsed) row.Children.Add(Ui.Txt("收起侧栏", 12, Palette.Text3));
+        if (!_collapsed)
+            row.Children.Add(Ui.Txt("收起侧栏", 12, Palette.Text3));
         return row;
     }
 
@@ -158,7 +177,8 @@ public class MainWindow : Window
 
 
         row.Children.Add(icon);
-        if (!_collapsed) row.Children.Add(Ui.Txt(name, 13, active ? Palette.Accent : Palette.Text2, active ? (FontWeight?)FontWeight.SemiBold : null));
+        if (!_collapsed)
+            row.Children.Add(Ui.Txt(name, 13, active ? Palette.Accent : Palette.Text2, active ? (FontWeight?)FontWeight.SemiBold : null));
 
         var b = new Button
         {
@@ -191,16 +211,20 @@ public class MainWindow : Window
     private Control BuildSettings(double offsetY)
     {
         var view = SettingsView.Build(_vm);
-        if (view is not ScrollViewer sv) return view;
+        if (view is not ScrollViewer sv)
+            return view;
         _settingsScroll = sv;
-        if (offsetY <= 0.5) return sv;
+        if (offsetY <= 0.5)
+            return sv;
 
         var restored = false;
         void Restore()
         {
-            if (restored) return;
+            if (restored)
+                return;
             var max = Math.Max(0, sv.Extent.Height - sv.Viewport.Height);
-            if (max <= 0.5) return;   // 布局还没算完，等下一次 LayoutUpdated
+            if (max <= 0.5)
+                return;   // 布局还没算完，等下一次 LayoutUpdated
             restored = true;
             sv.Offset = new Vector(0, Math.Min(offsetY, max));
         }
@@ -211,11 +235,14 @@ public class MainWindow : Window
 
     private Control Head(string title, string sub, params Control[] right)
     {
-        var cols = "Auto"; foreach (var _ in right) cols += ",Auto";
+        var cols = "Auto";
+        foreach (var _ in right)
+            cols += ",Auto";
         var g = new Grid { ColumnDefinitions = new ColumnDefinitions(cols) };
         var sp = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         sp.Children.Add(Ui.Txt(title, 21, Palette.Text, FontWeight.Bold));
-        if (!string.IsNullOrEmpty(sub)) sp.Children.Add(Ui.Txt(sub, 11.5, Palette.Text3));
+        if (!string.IsNullOrEmpty(sub))
+            sp.Children.Add(Ui.Txt(sub, 11.5, Palette.Text3));
         g.Children.Add(sp);
         for (int i = 0; i < right.Length; i++)
         {
@@ -243,7 +270,7 @@ public class MainWindow : Window
         ToolTip.SetTip(prev, "上个月");
         ToolTip.SetTip(next, "下个月");
         var todayBtn = Ui.Btn("今天", () => { _monthOffset = 0; Render(); }, false, 12.5);
-        var add = Ui.Btn("+ 新建任务", () => OpenEditor(null), true, 12);
+        var add = Ui.AsyncBtn("+ 新建任务", () => OpenEditor(null), true, 12);
         root.Children.Add(Head($"{anchor:yyyy 年 M 月}", $"共 {_vm.Pending.Count()} 项待办 · 逾期 {_vm.Overdue.Count()} 项", add, todayBtn, prev, next));
 
         // 星期行，紧贴网格
@@ -260,8 +287,8 @@ public class MainWindow : Window
         root.Children.Add(wd);
 
         var cal = new MonthCalendar(_vm, anchor) { Margin = new Thickness(0, 2, 0, 0) };
-        cal.DayActivated += async d => { try { await OpenEditor(null, d); } catch (Exception ex) { Log.Err("CalNew", ex); } };
-        cal.TaskActivated += async t => { try { await OpenEditor(t); } catch (Exception ex) { Log.Err("CalEdit", ex); } };
+        cal.DayActivated += async d => await Ui.Guard(() => OpenEditor(null, d), "新建任务", this);
+        cal.TaskActivated += async t => await Ui.Guard(() => OpenEditor(t), "编辑任务", this);
         Grid.SetRow(cal, 2);
         root.Children.Add(cal);
         return root;
@@ -275,11 +302,11 @@ public class MainWindow : Window
             RowDefinitions = new RowDefinitions("Auto,*"),
             Margin = new Thickness(24, 18, 24, 20),
         };
-        var add = Ui.Btn("+ 新建任务", () => OpenEditor(null), true, 12);
+        var add = Ui.AsyncBtn("+ 新建任务", () => OpenEditor(null), true, 12);
         root.Children.Add(Head("甘特图 · 时间轴", "横轴为日期，色块为任务区间；左右拖动或滚轮可平移时间轴，悬停看详情、双击编辑。", add));
 
         var gantt = new GanttChart(_vm);
-        gantt.TaskActivated += async t => { try { await OpenEditor(t); } catch (Exception ex) { Log.Err("GanttEdit", ex); } };
+        gantt.TaskActivated += async t => await Ui.Guard(() => OpenEditor(t), "编辑任务", this);
         var box = Ui.Card(gantt, 10, 10);
         box.Margin = new Thickness(0, 12, 0, 0);
         box.VerticalAlignment = VerticalAlignment.Stretch;
@@ -295,7 +322,7 @@ public class MainWindow : Window
         {
             RowDefinitions = new RowDefinitions("Auto,Auto,*"),
             Margin = new Thickness(24, 18, 24, 20),
-            
+
         };
         root.Children.Add(Head("回顾与总结", "完成、逾期、待办一目了然，下方是最近 7 天的完成量。", Array.Empty<Control>()));
 
@@ -355,7 +382,7 @@ public class MainWindow : Window
             RowDefinitions = new RowDefinitions("Auto,Auto,*"),
             Margin = new Thickness(24, 18, 24, 20),
         };
-        var add = Ui.Btn("+ 新建任务", () => OpenEditor(null), true, 12);
+        var add = Ui.AsyncBtn("+ 新建任务", () => OpenEditor(null), true, 12);
         root.Children.Add(Head("全部任务", "点击任意任务可编辑；左侧勾选直接完成。", add));
 
         var chips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 14, 0, 0) };
@@ -370,7 +397,8 @@ public class MainWindow : Window
         var items = _vm.Filtered.ToList();
         if (items.Count == 0)
             list.Children.Add(Ui.Txt("这里还没有任务，点右上角新建一个。", 12, Palette.Text3));
-        foreach (var t in items) list.Children.Add(TaskBlock(t));
+        foreach (var t in items)
+            list.Children.Add(TaskBlock(t));
 
         var scroll = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         Grid.SetRow(scroll, 2);
@@ -400,7 +428,8 @@ public class MainWindow : Window
         if (t.Subtasks.Count > 0 && _expanded.Contains(t.Id))
         {
             var subs = new StackPanel { Spacing = 3, Margin = new Thickness(62, 2, 14, 8) };
-            foreach (var s in t.Subtasks) subs.Children.Add(SubRow(t, s));
+            foreach (var s in t.Subtasks)
+                subs.Children.Add(SubRow(t, s));
             sp.Children.Add(subs);
         }
         return sp;
@@ -413,7 +442,8 @@ public class MainWindow : Window
         g.Children.Add(cb);
         var txt = Ui.Txt(s.Title, 11.5, s.IsDone ? Palette.Text3 : Palette.Text2);
         txt.Margin = new Thickness(8, 0, 0, 0);
-        if (s.IsDone) txt.TextDecorations = TextDecorations.Strikethrough;
+        if (s.IsDone)
+            txt.TextDecorations = TextDecorations.Strikethrough;
         Grid.SetColumn(txt, 1);
         g.Children.Add(txt);
         return g;
@@ -456,7 +486,8 @@ public class MainWindow : Window
             exp.Tag = "expander";
             exp.Click += (_, _) =>
             {
-                if (!_expanded.Add(t.Id)) _expanded.Remove(t.Id);
+                if (!_expanded.Add(t.Id))
+                    _expanded.Remove(t.Id);
                 Render();
             };
             Grid.SetColumn(exp, 2);
@@ -512,7 +543,6 @@ public class MainWindow : Window
             chev.Foreground = Palette.B(Palette.Text3);
         };
         // 点行任意位置（勾选框除外）都能打开编辑窗；勾选只切换完成状态
-        async void Open(TaskItem item) { try { await OpenEditor(item); } catch { } }
         var pressedOnRow = false;
         row.PointerPressed += (_, e) =>
         {
@@ -524,33 +554,29 @@ public class MainWindow : Window
         {
             var ok = pressedOnRow;
             pressedOnRow = false;
-            if (!ok) return;
-            if (Ui.RecentTap(120)) return; // 勾选框等子控件已经处理过这次点击
+            if (!ok)
+                return;
+            if (Ui.RecentTap(120))
+                return; // 勾选框等子控件已经处理过这次点击
             e.Handled = true;
-            Open(t);
+            _ = Ui.Guard(() => OpenEditor(t), "编辑任务", this);
         };
         foreach (var c in new[] { title, date, chev })
-            c.Tapped += async (_, e) => { e.Handled = true; Ui.MarkTap(row); await OpenEditor(t); };
+            c.Tapped += async (_, e) =>
+            {
+                e.Handled = true;
+                Ui.MarkTap(row);
+                await Ui.Guard(() => OpenEditor(t), "编辑任务", this);
+            };
         row.Cursor = new Cursor(StandardCursorType.Arrow);
         return row;
     }
 
     private async System.Threading.Tasks.Task OpenEditor(TaskItem? t, DateTime? date = null)
     {
-        try
-        {
-            var w = new TaskEditorWindow(_vm, t, date) { Icon = Icon };
-            await w.ShowDialog<bool>(this);
-        }
-        catch (Exception ex) { Log.Err("OpenEditor", ex); }
+        var w = new TaskEditorWindow(_vm, t, date) { Icon = Icon };
+        await w.ShowDialog<bool>(this);
         Render();
     }
-
-
 }
-
-
-
-
-
 

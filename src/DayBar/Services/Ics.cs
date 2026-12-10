@@ -28,7 +28,8 @@ public static class Ics
         {
             var start = t.BarFrom;
             var end = t.BarTo;
-            if (start == null && end == null) continue;
+            if (start == null && end == null)
+                continue;
 
             sb.Append("BEGIN:VEVENT\r\n");
             sb.Append("UID:daybar-").Append(t.Id).Append("@daybar.local\r\n");
@@ -46,17 +47,22 @@ public static class Ics
             {
                 var s = start!.Value;
                 var e = end ?? t.StartAt?.AddHours(1) ?? s.AddHours(1);
-                if (e <= s) e = s.AddHours(1);
+                if (e <= s)
+                    e = s.AddHours(1);
                 sb.Append("DTSTART;TZID=China Standard Time:").Append(s.ToString("yyyyMMdd'T'HHmmss", CultureInfo.InvariantCulture)).Append("\r\n");
                 sb.Append("DTEND;TZID=China Standard Time:").Append(e.ToString("yyyyMMdd'T'HHmmss", CultureInfo.InvariantCulture)).Append("\r\n");
             }
 
             sb.Append("SUMMARY:").Append(Escape(t.Title)).Append("\r\n");
-            if (!string.IsNullOrWhiteSpace(t.Category)) sb.Append("CATEGORIES:").Append(Escape(t.Category)).Append("\r\n");
+            if (!string.IsNullOrWhiteSpace(t.Category))
+                sb.Append("CATEGORIES:").Append(Escape(t.Category)).Append("\r\n");
             sb.Append("PRIORITY:").Append(t.Priority switch { 0 => "1", 1 => "5", _ => "9" }).Append("\r\n");
-            if (!string.IsNullOrWhiteSpace(t.Notes)) sb.Append("DESCRIPTION:").Append(Escape(t.Notes)).Append("\r\n");
-            if (!string.IsNullOrWhiteSpace(t.Project)) sb.Append("X-DAYBAR-PROJECT:").Append(Escape(t.Project)).Append("\r\n");
-            if (t.IsDone) sb.Append("STATUS:COMPLETED\r\n").Append("PERCENT-COMPLETE:100\r\n");
+            if (!string.IsNullOrWhiteSpace(t.Notes))
+                sb.Append("DESCRIPTION:").Append(Escape(t.Notes)).Append("\r\n");
+            if (!string.IsNullOrWhiteSpace(t.Project))
+                sb.Append("X-DAYBAR-PROJECT:").Append(Escape(t.Project)).Append("\r\n");
+            if (t.IsDone)
+                sb.Append("STATUS:COMPLETED\r\n").Append("PERCENT-COMPLETE:100\r\n");
             sb.Append("END:VEVENT\r\n");
         }
 

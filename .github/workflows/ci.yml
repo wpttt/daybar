@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  build-test-publish:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: |
+            **/packages.lock.json
+      - name: Restore locked dependencies
+        run: dotnet restore DayBar.sln --locked-mode
+      - name: Verify formatting
+        run: dotnet format DayBar.sln --verify-no-changes --no-restore
+      - name: Build with warnings as errors
+        run: dotnet build DayBar.sln -c Release --no-restore -warnaserror
+      - name: Run tests
+        run: dotnet test DayBar.sln -c Release --no-build
+      - name: Check known vulnerabilities
+        shell: pwsh
+        run: ./tools/check_vulnerabilities.ps1 -Solution DayBar.sln
+      - name: Publish self-contained win-x64
+        run: dotnet publish src/DayBar/DayBar.csproj -c Release --no-restore -o artifacts/publish/win-x64
+      - name: Verify self-contained runtime files
+        shell: pwsh
+        run: |
+          $required = 'DayBar.exe', 'DayBar.dll', 'hostfxr.dll', 'hostpolicy.dll', 'coreclr.dll', 'e_sqlite3.dll'
+          foreach ($file in $required) {
+            if (-not (Test-Path "artifacts/publish/win-x64/$file" -PathType Leaf)) {
+              throw "Missing publish dependency: $file"
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DayBar-win-x64
+          path: artifacts/publish/win-x64
+          retention-days: 7

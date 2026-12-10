@@ -1,16 +1,17 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Avalonia.Threading;
+using DayBar.Models;
 using DayBar.Views;
 
 namespace DayBar.Services;
 
-/// <summary>
-/// M5 提醒服务：每 20 秒扫一眼，到期任务（未完成、有截止时间、误差 10 分钟内）弹提醒卡。
-/// 同一任务只提醒一次（RemindedAt 去重）；「10 分钟后再提醒」把截止时间后推。
-/// </summary>
+/// <summary>到期提醒：显示失败不落提醒状态；忽略后每个任务最多每两分钟再提醒一次。</summary>
 public sealed class ReminderService : IDisposable
 {
+    internal static readonly TimeSpan RepeatAfter = TimeSpan.FromMinutes(2);
+
     private readonly MainViewModel _vm;
     private readonly DispatcherTimer _timer;
     private ReminderToast? _toast;
@@ -23,39 +24,80 @@ public sealed class ReminderService : IDisposable
         _timer.Start();
     }
 
-    private void Tick()
+    internal static TaskItem? FindDue(IEnumerable<TaskItem> tasks, DateTime now)
     {
-        if (_toast != null) return;
-        if (!_vm.Settings.RemindEnabled) return;
-        var now = DateTime.Now;
-        var due = _vm.Tasks
+        return tasks
             .Where(t => !t.IsDone && t.HasDeadline && t.DueAt.HasValue)
             .Where(t => t.DueAt!.Value <= now.AddSeconds(5) && now - t.DueAt.Value <= TimeSpan.FromMinutes(10))
-            .Where(t => t.RemindedAt == null || t.RemindedAt < t.DueAt)
+            .Where(t => t.RemindedAt == null || now - t.RemindedAt.Value >= RepeatAfter)
             .OrderBy(t => t.DueAt)
             .FirstOrDefault();
-        if (due == null) return;
-        Show(due);
     }
 
-    private void Show(Models.TaskItem task)
+    private void Tick()
     {
-        task.RemindedAt = DateTime.Now;
-        _vm.Update(task);
-
-        _toast = new ReminderToast(
-            task,
-            onDone: () => { task.IsDone = true; _vm.Update(task); },
-            onSnooze: () =>
-            {
-                task.DueAt = DateTime.Now.AddMinutes(10);
-                task.RemindedAt = null;
-                _vm.Update(task);
-            });
-        _toast.Closed += (_, _) => _toast = null;
-        try { _toast.Show(); }
-        catch (Exception ex) { Log.Err("Reminder", ex); _toast = null; }
+        if (_toast != null || !_vm.Settings.RemindEnabled)
+            return;
+        var due = FindDue(_vm.Tasks, DateTime.Now);
+        if (due != null)
+            Show(due);
     }
 
-    public void Dispose() => _timer.Stop();
+    private void Show(TaskItem task)
+    {
+        var toast = new ReminderToast(
+            task,
+            onDone: () => Complete(task),
+            onSnooze: () => Snooze(task));
+        _toast = toast;
+        toast.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_toast, toast))
+                _toast = null;
+        };
+
+        try
+        {
+            // Show 成功只是 UI 条件；数据库也提交成功后，该次提醒才算完成。
+            toast.Show();
+            var draft = task.Clone();
+            draft.RemindedAt = DateTime.Now;
+            _vm.Update(draft);
+        }
+        catch (Exception ex)
+        {
+            try
+            { toast.Close(); }
+            catch (Exception closeError) { Log.Err("ReminderClose", closeError); }
+            _toast = null;
+            Log.Err("Reminder", ex);
+        }
+    }
+
+    private void Complete(TaskItem original)
+    {
+        var task = Current(original).Clone();
+        task.IsDone = true;
+        task.DoneAt = DateTime.Now;
+        _vm.Update(task);
+    }
+
+    private void Snooze(TaskItem original)
+    {
+        var task = Current(original).Clone();
+        task.HasDeadline = true;
+        task.DueAt = DateTime.Now.AddMinutes(10);
+        task.RemindedAt = null;
+        _vm.Update(task);
+    }
+
+    private TaskItem Current(TaskItem original) =>
+        _vm.Tasks.FirstOrDefault(t => t.Id == original.Id) ?? original;
+
+    public void Dispose()
+    {
+        _timer.Stop();
+        _toast?.Close();
+        _toast = null;
+    }
 }

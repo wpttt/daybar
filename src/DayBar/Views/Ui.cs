@@ -1,14 +1,15 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
-using Avalonia.Input;
-using Avalonia.Media.Immutable;
 using Avalonia.Controls.Shapes;
-using Avalonia.Media.Imaging;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Media.Immutable;
 using DayBar.Services;
 
 namespace DayBar.Views;
@@ -28,7 +29,8 @@ public static class Ui
             Foreground = Palette.B(color ?? Palette.Text),
             VerticalAlignment = VerticalAlignment.Center,
         };
-        if (weight.HasValue) t.FontWeight = weight.Value;
+        if (weight.HasValue)
+            t.FontWeight = weight.Value;
         return t;
     }
 
@@ -36,7 +38,8 @@ public static class Ui
     public static TextBlock Flat(string text, double size = 12, Color? color = null, FontWeight? weight = null, bool ellipsis = false)
     {
         var t = Txt(text, size, color, weight);
-        if (ellipsis) t.TextTrimming = TextTrimming.CharacterEllipsis;
+        if (ellipsis)
+            t.TextTrimming = TextTrimming.CharacterEllipsis;
         return t;
     }
 
@@ -66,6 +69,61 @@ public static class Ui
         };
         b.Click += (_, _) => click();
         return b;
+    }
+
+    public static Button AsyncBtn(string text, Func<Task> click, bool primary = false, double size = 12)
+    {
+        var b = Btn(text, static () => { }, primary, size);
+        b.Click += async (_, _) =>
+            await Guard(click, text, TopLevel.GetTopLevel(b) as Window);
+        return b;
+    }
+
+    /// <summary>统一接住 UI 异步命令的异常：记录完整错误，并向用户显示可见反馈。</summary>
+    public static async Task Guard(Func<Task> action, string operation, Window? owner = null)
+    {
+        try
+        { await action(); }
+        catch (Exception ex)
+        {
+            Log.Err(operation, ex);
+            try
+            { await ShowError(owner, operation, ex); }
+            catch (Exception dialogError) { Log.Err("ErrorDialog", dialogError); }
+        }
+    }
+
+    public static async Task ShowError(Window? owner, string operation, Exception ex)
+    {
+        var dialog = new Window
+        {
+            Title = "DayBar · 操作未完成",
+            Width = 460,
+            MaxHeight = 520,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            Icon = Logo.Icon,
+            FontFamily = Font,
+            Background = Palette.B(Palette.Card),
+            WindowStartupLocation = owner?.IsVisible == true
+                ? WindowStartupLocation.CenterOwner
+                : WindowStartupLocation.CenterScreen,
+        };
+        var body = new StackPanel { Spacing = 14, Margin = new Thickness(20) };
+        body.Children.Add(Txt("操作未完成", 17, Palette.Text, FontWeight.SemiBold));
+        var message = Txt($"{operation}失败：{ex.Message}", 12, Palette.Text2);
+        message.TextWrapping = TextWrapping.Wrap;
+        body.Children.Add(new ScrollViewer { Content = message, MaxHeight = 280 });
+        body.Children.Add(Txt("完整错误已记录到数据目录的 error.log。", 10.5, Palette.Text3));
+        var close = Btn("知道了", () => dialog.Close(), true);
+        close.HorizontalAlignment = HorizontalAlignment.Right;
+        body.Children.Add(close);
+        dialog.Content = body;
+
+        if (owner?.IsVisible == true)
+            await dialog.ShowDialog(owner);
+        else
+            dialog.Show();
     }
 
     /// <summary>线条图标（统一 24×24 视图框，所有图标共用同一坐标系，保证大小与基线一致）。</summary>
@@ -219,7 +277,8 @@ public static class Ui
         var cur = source as StyledElement;
         while (cur != null)
         {
-            if (cur is Control c && c.Tag is string s && s == tag) return true;
+            if (cur is Control c && c.Tag is string s && s == tag)
+                return true;
             cur = cur.Parent;
         }
         return false;
@@ -255,9 +314,12 @@ public static class Ui
         var h = Palette.B(hover);
         void Set(IBrush? b)
         {
-            if (c is Border bd) bd.Background = b;
-            else if (c is Panel p) p.Background = b;
-            else if (c is TemplatedControl tc) tc.Background = b;
+            if (c is Border bd)
+                bd.Background = b;
+            else if (c is Panel p)
+                p.Background = b;
+            else if (c is TemplatedControl tc)
+                tc.Background = b;
         }
         c.PointerEntered += (_, _) => Set(h);
         c.PointerExited += (_, _) => Set(brush);

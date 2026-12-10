@@ -24,14 +24,16 @@ public static class Backdrop
         try
         {
             var reg = Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Control Panel\Desktop", "WallPaper", null) as string;
-            if (!string.IsNullOrWhiteSpace(reg) && File.Exists(reg)) return reg;
+            if (!string.IsNullOrWhiteSpace(reg) && File.Exists(reg))
+                return reg;
         }
         catch { }
         try
         {
             var p = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                 "Microsoft", "Windows", "Themes", "TranscodedWallpaper");
-            if (File.Exists(p)) return p;
+            if (File.Exists(p))
+                return p;
         }
         catch { }
         return null;
@@ -39,15 +41,18 @@ public static class Backdrop
 
     private static void Ensure()
     {
-        if (_tried) return;
+        if (_tried)
+            return;
         _tried = true;
         var path = WallpaperPath();
-        if (path == null) return;
+        if (path == null)
+            return;
         try
         {
             using var bmp = new Bitmap(path);
             var ps = bmp.PixelSize;
-            if (ps.Width < 8 || ps.Height < 8) return;
+            if (ps.Width < 8 || ps.Height < 8)
+                return;
             var stride = ps.Width * 4;
             var size = stride * ps.Height;
             var ptr = Marshal.AllocHGlobal(size);
@@ -78,10 +83,13 @@ public static class Backdrop
     public static WriteableBitmap? Render(PixelRect rect, PixelSize screen, double strength)
     {
         Ensure();
-        if (_src == null) return null;
+        if (_src == null)
+            return null;
         int w = Math.Max(1, rect.Width), h = Math.Max(1, rect.Height);
-        if (screen.Width <= 0 || screen.Height <= 0) return null;
-        if (w > 2400 || h > 2400) return null;   // 防御：异常尺寸不画
+        if (screen.Width <= 0 || screen.Height <= 0)
+            return null;
+        if (w > 2400 || h > 2400)
+            return null;   // 防御：异常尺寸不画
 
         var buf = new byte[w * h * 4];
         // 壁纸按「填充」方式铺满虚拟屏幕，再按同一坐标映射裁窗口那块
@@ -92,13 +100,19 @@ public static class Backdrop
         for (int y = 0; y < h; y++)
         {
             int sy = (int)Math.Round((rect.Y + y - oy) / scale);
-            if (sy < 0) sy = 0; else if (sy >= _sh) sy = _sh - 1;
+            if (sy < 0)
+                sy = 0;
+            else if (sy >= _sh)
+                sy = _sh - 1;
             int srcRow = sy * _sw;
             int o = y * w * 4;
             for (int x = 0; x < w; x++)
             {
                 int sx = (int)Math.Round((rect.X + x - ox) / scale);
-                if (sx < 0) sx = 0; else if (sx >= _sw) sx = _sw - 1;
+                if (sx < 0)
+                    sx = 0;
+                else if (sx >= _sw)
+                    sx = _sw - 1;
                 int si = (srcRow + sx) * 4;
                 buf[o] = _src[si];
                 buf[o + 1] = _src[si + 1];
@@ -128,7 +142,10 @@ public static class Backdrop
             for (int i = -r; i <= r; i++)
             {
                 int x = Math.Clamp(i, 0, w - 1) * 4 + row;
-                a0 += src[x]; a1 += src[x + 1]; a2 += src[x + 2]; a3 += src[x + 3];
+                a0 += src[x];
+                a1 += src[x + 1];
+                a2 += src[x + 2];
+                a3 += src[x + 3];
             }
             for (int x = 0; x < w; x++)
             {
@@ -159,15 +176,18 @@ public static class Backdrop
             for (int i = -r; i <= r; i++)
             {
                 int y = Math.Clamp(i, 0, h - 1) * w * 4 + cx;
-                for (int c = 0; c < 4; c++) acc[c] += src[y + c];
+                for (int c = 0; c < 4; c++)
+                    acc[c] += src[y + c];
             }
             for (int y = 0; y < h; y++)
             {
                 int o = y * w * 4 + cx;
-                for (int c = 0; c < 4; c++) dst[o + c] = (byte)(acc[c] / windows);
+                for (int c = 0; c < 4; c++)
+                    dst[o + c] = (byte)(acc[c] / windows);
                 int ya = Math.Clamp(y + r + 1, 0, h - 1) * w * 4 + cx;
                 int yr = Math.Clamp(y - r, 0, h - 1) * w * 4 + cx;
-                for (int c = 0; c < 4; c++) { col[c] = src[ya + c] - src[yr + c]; acc[c] += col[c]; }
+                for (int c = 0; c < 4; c++)
+                { col[c] = src[ya + c] - src[yr + c]; acc[c] += col[c]; }
             }
         }
     }

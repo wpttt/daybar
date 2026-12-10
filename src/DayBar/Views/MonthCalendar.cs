@@ -96,9 +96,11 @@ public class MonthCalendar : Control
                 TaskActivated?.Invoke(b.Task!);
                 return;
             }
-            if (hit != null) return; // 「+N」条双击不做事
+            if (hit != null)
+                return; // 「+N」条双击不做事
             e.Handled = true;
-            if (DayAt(p) is { } d) DayActivated?.Invoke(d);
+            if (DayAt(p) is { } d)
+                DayActivated?.Invoke(d);
         };
     }
 
@@ -107,12 +109,14 @@ public class MonthCalendar : Control
 
     private DateTime? CellDate(Point p)
     {
-        if (Bounds.Width < 10 || Bounds.Height < 10) return null;
+        if (Bounds.Width < 10 || Bounds.Height < 10)
+            return null;
         var cw = Bounds.Width / 7.0;
         var ch = Bounds.Height / Rows;
         var c = (int)Math.Floor(p.X / cw);
         var r = (int)Math.Floor(p.Y / ch);
-        if (c < 0 || c > 6 || r < 0 || r > Rows - 1) return null;
+        if (c < 0 || c > 6 || r < 0 || r > Rows - 1)
+            return null;
         return FirstDay.AddDays(r * 7 + c);
     }
 
@@ -123,8 +127,10 @@ public class MonthCalendar : Control
         var day = CellDate(p);
         foreach (var b in Bars())
         {
-            if (!b.Rect.Contains(p)) continue;
-            if (!b.IsOverflow && day.HasValue && (day.Value.Date < b.From.Date || day.Value.Date > b.To.Date)) continue;
+            if (!b.Rect.Contains(p))
+                continue;
+            if (!b.IsOverflow && day.HasValue && (day.Value.Date < b.From.Date || day.Value.Date > b.To.Date))
+                continue;
             return b;
         }
         return null;
@@ -149,7 +155,8 @@ public class MonthCalendar : Control
         var list = new List<Bar>();
         var w = Bounds.Width;
         var h = Bounds.Height;
-        if (w < 40 || h < 40) return list;
+        if (w < 40 || h < 40)
+            return list;
 
         var cw = w / 7.0;
         var ch = h / Rows;
@@ -170,7 +177,8 @@ public class MonthCalendar : Control
                 .ThenBy(t => t.Priority)
                 .ThenBy(t => t.Title, StringComparer.Ordinal)
                 .ToList();
-            if (week.Count == 0) continue;
+            if (week.Count == 0)
+                continue;
 
             var laneEnd = new List<int>();
             var items = new List<(TaskItem T, int C0, int C1, int Lane)>();
@@ -178,12 +186,16 @@ public class MonthCalendar : Control
             {
                 int c0 = Math.Max(0, (int)(t.SpanFrom!.Value.Date - weekStart).TotalDays);
                 int c1 = Math.Min(6, (int)(t.SpanTo!.Value.Date - weekStart).TotalDays);
-                if (c1 < c0) continue;
+                if (c1 < c0)
+                    continue;
                 int lane = -1;
                 for (int i = 0; i < laneEnd.Count; i++)
-                    if (laneEnd[i] < c0) { lane = i; break; }
-                if (lane < 0) { lane = laneEnd.Count; laneEnd.Add(c1); }
-                else laneEnd[lane] = c1;
+                    if (laneEnd[i] < c0)
+                    { lane = i; break; }
+                if (lane < 0)
+                { lane = laneEnd.Count; laneEnd.Add(c1); }
+                else
+                    laneEnd[lane] = c1;
                 items.Add((t, c0, c1, lane));
             }
 
@@ -196,12 +208,14 @@ public class MonthCalendar : Control
             var hidden = new List<TaskItem>();
             foreach (var (t, c0, c1, lane) in items)
             {
-                if (lane >= hideFrom) { hidden.Add(t); continue; }
+                if (lane >= hideFrom)
+                { hidden.Add(t); continue; }
                 var x0 = c0 * cw + Palette.F(4);
                 var x1 = (c1 + 1) * cw - Palette.F(4);
                 var y0 = rowTop + header + lane * laneH;
                 var room = rowTop + ch - y0 - 2;
-                if (room < 5) continue;
+                if (room < 5)
+                    continue;
                 var bh = Math.Min(barH, room);
                 var from = weekStart.AddDays(c0);
                 var to = weekStart.AddDays(c1);
@@ -274,7 +288,8 @@ public class MonthCalendar : Control
             _tipTimer.Tick += (_, _) =>
             {
                 _tipTimer!.Stop();
-                if (_tipBar == null || _hoverBar == null) return;
+                if (_tipBar == null || _hoverBar == null)
+                    return;
                 _tipShown = true;
                 InvalidateVisual();
             };
@@ -286,7 +301,8 @@ public class MonthCalendar : Control
     private void HideTip()
     {
         _tipTimer?.Stop();
-        if (!_tipShown && _tipBar == null) return;
+        if (!_tipShown && _tipBar == null)
+            return;
         _tipShown = false;
         _tipBar = null;
         InvalidateVisual();
@@ -334,10 +350,12 @@ public class MonthCalendar : Control
     /// </summary>
     private void DrawTip(DrawingContext ctx)
     {
-        if (!_tipShown || _tipBar is not { } b) return;
+        if (!_tipShown || _tipBar is not { } b)
+            return;
         var w = Bounds.Width;
         var h = Bounds.Height;
-        if (w < 60 || h < 60) return;
+        if (w < 60 || h < 60)
+            return;
 
         var lines = b.IsOverflow ? BuildOverflowLines(b.Hidden!) : BuildTipLines(b.Task!);
         const double padX = 10, padY = 8;
@@ -364,9 +382,11 @@ public class MonthCalendar : Control
         var bw = contentW + padX * 2;
         var bh = contentH + padY * 2;
         var x = _pointer.X + 14;
-        if (x + bw > w - 4) x = _pointer.X - bw - 14;
+        if (x + bw > w - 4)
+            x = _pointer.X - bw - 14;
         var y = _pointer.Y + 18;
-        if (y + bh > h - 4) y = _pointer.Y - bh - 12;
+        if (y + bh > h - 4)
+            y = _pointer.Y - bh - 12;
         x = Math.Clamp(x, 4, Math.Max(4, w - bw - 4));
         y = Math.Clamp(y, 4, Math.Max(4, h - bh - 4));
 
@@ -389,7 +409,8 @@ public class MonthCalendar : Control
         base.Render(ctx);
         var w = Bounds.Width;
         var h = Bounds.Height;
-        if (w < 40 || h < 40) return;
+        if (w < 40 || h < 40)
+            return;
 
         var cw = w / 7.0;
         var ch = h / Rows;

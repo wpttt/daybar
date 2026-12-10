@@ -18,19 +18,17 @@ public partial class App : Application
     {
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
-            if (e.ExceptionObject is Exception ex) Log.Err("AppDomain", ex);
+            if (e.ExceptionObject is Exception ex)
+                Log.Err("AppDomain", ex);
         };
         System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (_, e) =>
         {
             Log.Err("Task", e.Exception);
             e.SetObserved();
         };
-        // UI 线程上的异常一律记录后吞掉：之前从常驻条右键菜单打开工作台/设置会出现整体退出
-        Dispatcher.UIThread.UnhandledException += (_, e) =>
-        {
-            Log.Err("UI", e.Exception);
-            e.Handled = true;
-        };
+        // 不再全局吞掉 UI 异常。具体异步命令由 Ui.Guard 记录并向用户反馈；
+        // 未预期异常仍保持未处理，避免带着未知状态继续运行。
+        Dispatcher.UIThread.UnhandledException += (_, e) => Log.Err("UI", e.Exception);
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
@@ -39,11 +37,14 @@ public partial class App : Application
             {
                 var store = new Store();
                 var vm = new MainViewModel(store);
-                if (Environment.GetEnvironmentVariable("DAYBAR_THEME") == "dark") vm.Settings.DarkTheme = true;
-                if (Environment.GetEnvironmentVariable("DAYBAR_THEME") == "light") vm.Settings.DarkTheme = false;
+                if (Environment.GetEnvironmentVariable("DAYBAR_THEME") == "dark")
+                    vm.Settings.DarkTheme = true;
+                if (Environment.GetEnvironmentVariable("DAYBAR_THEME") == "light")
+                    vm.Settings.DarkTheme = false;
                 vm.Settings.Apply();
 
-                if (Environment.GetEnvironmentVariable("DAYBAR_SIDEBAR_CAL") == "1") vm.Settings.SidebarCalendarMode = true;
+                if (Environment.GetEnvironmentVariable("DAYBAR_SIDEBAR_CAL") == "1")
+                    vm.Settings.SidebarCalendarMode = true;
 
                 var main = new MainWindow(vm);
                 var bar = new SidebarWindow(vm);
@@ -53,8 +54,10 @@ public partial class App : Application
                 {
                     try
                     {
-                        if (view != null) main.GoTo(view);
-                        if (!main.IsVisible) main.Show();
+                        if (view != null)
+                            main.GoTo(view);
+                        if (!main.IsVisible)
+                            main.Show();
                         if (main.WindowState == Avalonia.Controls.WindowState.Minimized)
                             main.WindowState = Avalonia.Controls.WindowState.Normal;
                         main.Activate();
@@ -64,7 +67,9 @@ public partial class App : Application
 
                 vm.Quit = () =>
                 {
-                    try { main.RequestQuit(); } catch (Exception ex) { Log.Err("Quit", ex); }
+                    try
+                    { main.RequestQuit(); }
+                    catch (Exception ex) { Log.Err("Quit", ex); }
                     desktop.Shutdown();
                 };
                 vm.RevealMain = () => RevealMain("日历");
@@ -76,7 +81,8 @@ public partial class App : Application
                 {
                     try
                     {
-                        if (quick != null && quick.IsVisible) { quick.Activate(); return; }
+                        if (quick != null && quick.IsVisible)
+                        { quick.Activate(); return; }
                         quick = new QuickAddWindow(vm);
                         quick.Closed += (_, _) => quick = null;
                         quick.Show();
@@ -96,7 +102,8 @@ public partial class App : Application
 
                 // 任务提醒（到期弹右下角小卡）
                 ReminderService? reminder = null;
-                try { reminder = new ReminderService(vm); }
+                try
+                { reminder = new ReminderService(vm); }
                 catch (Exception ex) { Log.Err("Reminder", ex); }
 
                 // 系统托盘：常驻条「关闭桌面常驻」后仍可从托盘图标重新启用。
@@ -136,8 +143,12 @@ public partial class App : Application
 
                 desktop.ShutdownRequested += (_, _) =>
                 {
-                    try { hotkey?.Dispose(); } catch { }
-                    try { reminder?.Dispose(); } catch { }
+                    try
+                    { hotkey?.Dispose(); }
+                    catch { }
+                    try
+                    { reminder?.Dispose(); }
+                    catch { }
                 };
             }
             catch (Exception ex)

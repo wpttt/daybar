@@ -2,6 +2,9 @@
 bin/
 obj/
 dist/
+artifacts/
+TestResults/
+coverage*/
 *.exe
 *.pdb
 *.deps.json

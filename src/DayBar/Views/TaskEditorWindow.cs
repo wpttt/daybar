@@ -66,7 +66,8 @@ public class TaskEditorWindow : Window
         {
             var now = DateTime.Now;
             startDefault = new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute / 15 * 15, 0);
-            if (startDefault < now) startDefault = startDefault.AddMinutes(15);
+            if (startDefault < now)
+                startDefault = startDefault.AddMinutes(15);
         }
 
         var root = new Grid
@@ -283,10 +284,20 @@ public class TaskEditorWindow : Window
                 BorderThickness = new Thickness(1),
                 BorderBrush = Palette.B(Palette.Line),
             };
-            del.Click += (_, _) =>
+            del.Click += async (_, _) =>
             {
-                _vm.Remove(_task);
-                Close(true);
+                if (_task is not { } existing)
+                    return;
+                try
+                {
+                    _vm.Remove(existing);
+                    Close(true);
+                }
+                catch (Exception ex)
+                {
+                    Log.Err("TaskEditor.Delete", ex);
+                    await Ui.ShowError(this, "删除任务", ex);
+                }
             };
             Grid.SetColumn(del, 0);
             foot.Children.Add(del);
@@ -303,8 +314,10 @@ public class TaskEditorWindow : Window
 
         Content = root;
 
-        if (task != null) Fill(task);
-        foreach (var s in _subs) _subList.Children.Add(SubRow(s));
+        if (task != null)
+            Fill(task);
+        foreach (var s in _subs)
+            _subList.Children.Add(SubRow(s));
         _subBox.IsVisible = _subs.Count > 0;
         Opened += (_, _) =>
         {
@@ -321,7 +334,8 @@ public class TaskEditorWindow : Window
     private static Control Field(string label, Control c)
     {
         var sp = new StackPanel { Spacing = 4 };
-        if (!string.IsNullOrEmpty(label)) sp.Children.Add(Ui.Txt(label, 11, Palette.Text3));
+        if (!string.IsNullOrEmpty(label))
+            sp.Children.Add(Ui.Txt(label, 11, Palette.Text3));
         sp.Children.Add(c);
         return sp;
     }
@@ -361,7 +375,8 @@ public class TaskEditorWindow : Window
     private Control DateField(string label, TextBox box, TextBox? timeBox, string? defTime = null)
     {
         var sp = new StackPanel { Spacing = 4 };
-        if (!string.IsNullOrEmpty(label)) sp.Children.Add(Ui.Txt(label, 11, Palette.Text3));
+        if (!string.IsNullOrEmpty(label))
+            sp.Children.Add(Ui.Txt(label, 11, Palette.Text3));
         sp.Children.Add(box);
 
         var picker = new DatePicker(box, timeBox, defTime);
@@ -391,9 +406,8 @@ public class TaskEditorWindow : Window
         {
             _date = date;
             _time = time;
-            // 手输日期时自动收起悬浮日历，避免挡住输入
-            date.TextChanged += (_, _) => { if (!_filling) Pop.IsOpen = false; };
-            if (!string.IsNullOrEmpty(defTime) && TryTime(defTime, out var ts)) { _hour = ts.Hours; _minute = ts.Minutes; }
+            if (!string.IsNullOrEmpty(defTime) && TryTime(defTime, out var ts))
+            { _hour = ts.Hours; _minute = ts.Minutes; }
 
             var prev = NavBtn("‹");
             var next = NavBtn("›");
@@ -428,7 +442,8 @@ public class TaskEditorWindow : Window
             body.Children.Add(head);
             body.Children.Add(week);
             body.Children.Add(_days);
-            if (_time != null) body.Children.Add(BuildTimeRow());
+            if (_time != null)
+                body.Children.Add(BuildTimeRow());
 
             Pop = new Popup
             {
@@ -453,6 +468,8 @@ public class TaskEditorWindow : Window
                     Child = body,
                 },
             };
+            // Pop 创建完成后再订阅，避免构造过程中的 TextChanged 访问未初始化字段。
+            date.TextChanged += (_, _) => { if (!_filling) Pop.IsOpen = false; };
         }
 
         private Control BuildTimeRow()
@@ -477,7 +494,8 @@ public class TaskEditorWindow : Window
         private void StepHour(int d)
         {
             _hour = (_hour + d + 24) % 24;
-            if (_hourText != null) _hourText.Text = _hour.ToString("00");
+            if (_hourText != null)
+                _hourText.Text = _hour.ToString("00");
         }
 
         private void StepMinute(int d)
@@ -486,8 +504,10 @@ public class TaskEditorWindow : Window
             total = (total + 24 * 60) % (24 * 60);
             _hour = total / 60;
             _minute = total % 60;
-            if (_hourText != null) _hourText.Text = _hour.ToString("00");
-            if (_minuteText != null) _minuteText.Text = _minute.ToString("00");
+            if (_hourText != null)
+                _hourText.Text = _hour.ToString("00");
+            if (_minuteText != null)
+                _minuteText.Text = _minute.ToString("00");
         }
 
         private static Control Arrows(Action up, Action down)
@@ -527,11 +547,16 @@ public class TaskEditorWindow : Window
 
         public void Open()
         {
-            if (TryDate(_date.Text, out var d0)) { _picked = d0.Date; _display = _picked; }
-            else { _display = DateTime.Today; }
-            if (_time != null && TryTime(_time.Text, out var t0)) { _hour = t0.Hours; _minute = t0.Minutes; }
-            if (_hourText != null) _hourText.Text = _hour.ToString("00");
-            if (_minuteText != null) _minuteText.Text = _minute.ToString("00");
+            if (TryDate(_date.Text, out var d0))
+            { _picked = d0.Date; _display = _picked; }
+            else
+            { _display = DateTime.Today; }
+            if (_time != null && TryTime(_time.Text, out var t0))
+            { _hour = t0.Hours; _minute = t0.Minutes; }
+            if (_hourText != null)
+                _hourText.Text = _hour.ToString("00");
+            if (_minuteText != null)
+                _minuteText.Text = _minute.ToString("00");
             Repaint();
             Pop.IsOpen = true;
         }
@@ -559,7 +584,8 @@ public class TaskEditorWindow : Window
                     var d = new DateTime(_display.Year, _display.Month, n);
                     var sel = d.Date == _picked.Date;
                     cell.Content = Ui.Txt(n.ToString(), 11, sel ? Colors.White : Palette.Text);
-                    if (sel) cell.Background = Palette.B(Palette.Accent);
+                    if (sel)
+                        cell.Background = Palette.B(Palette.Accent);
                     else if (d.Date == DateTime.Today)
                     {
                         cell.BorderBrush = Palette.B(Palette.Accent);
@@ -572,7 +598,8 @@ public class TaskEditorWindow : Window
                     }
                     cell.Click += (_, _) => Pick(d);
                 }
-                else cell.IsHitTestVisible = false;
+                else
+                    cell.IsHitTestVisible = false;
                 Grid.SetColumn(cell, i % 7);
                 Grid.SetRow(cell, i / 7);
                 _days.Children.Add(cell);
@@ -584,7 +611,8 @@ public class TaskEditorWindow : Window
             var when = d.Date.AddHours(_hour).AddMinutes(_minute);
             _filling = true;
             _date.Text = when.ToString("yyyy-MM-dd");
-            if (_time != null) _time.Text = when.ToString("HH:mm");
+            if (_time != null)
+                _time.Text = when.ToString("HH:mm");
             _filling = false;
             Pop.IsOpen = false;
         }
@@ -650,7 +678,8 @@ public class TaskEditorWindow : Window
     private void AddSub()
     {
         var text = _subInput.Text?.Trim();
-        if (string.IsNullOrEmpty(text)) return;
+        if (string.IsNullOrEmpty(text))
+            return;
         var s = new Subtask { Title = text };
         _subs.Add(s);
         _subList.Children.Add(SubRow(s));
@@ -668,7 +697,8 @@ public class TaskEditorWindow : Window
             return;
         }
 
-        var t = _task ?? new TaskItem();
+        // 所有输入只写入草稿；数据库提交成功后 MainViewModel 才替换共享对象。
+        var t = _task?.Clone() ?? new TaskItem();
         t.Title = title;
         t.Notes = _notes.Text ?? "";
         t.Category = Palette.Categories[Math.Max(0, _category.SelectedIndex)];
@@ -676,7 +706,6 @@ public class TaskEditorWindow : Window
         t.Project = string.IsNullOrWhiteSpace(_project.Text) ? null : _project.Text.Trim();
         t.HasDeadline = _rbDeadline.IsChecked == true;
 
-        // 起始：空了就按今天 09:00
         if (!TryDate(_startDate.Text, out var sd))
         {
             if (!string.IsNullOrWhiteSpace(_startDate.Text))
@@ -687,24 +716,37 @@ public class TaskEditorWindow : Window
             }
             sd = DateTime.Today;
         }
-        var stm = TryTime(_startTime.Text, out var sp) ? sp : new TimeSpan(9, 0, 0);
+        TimeSpan stm;
+        if (string.IsNullOrWhiteSpace(_startTime.Text))
+            stm = new TimeSpan(9, 0, 0);
+        else if (!TryTime(_startTime.Text, out stm))
+        {
+            _dateHint.Text = "起始时间格式不对，应写成 09:00（00:00–23:59）。";
+            _startTime.Focus();
+            return;
+        }
         t.StartAt = sd.Date.Add(stm);
 
         if (t.HasDeadline && string.IsNullOrWhiteSpace(_dueDate.Text) && string.IsNullOrWhiteSpace(_dueTime.Text))
         {
-            // 结束日期、时间都留空 = 无截止时间（不会自动变成“当天逾期”）
             t.HasDeadline = false;
             t.DueAt = null;
             t.SoftDue = null;
         }
         else if (t.HasDeadline)
         {
-            var dtm = TryTime(_dueTime.Text, out var dp) ? dp : new TimeSpan(18, 0, 0);
+            TimeSpan dtm;
+            if (string.IsNullOrWhiteSpace(_dueTime.Text))
+                dtm = new TimeSpan(18, 0, 0);
+            else if (!TryTime(_dueTime.Text, out dtm))
+            {
+                _dateHint.Text = "结束时间格式不对，应写成 18:00（00:00–23:59）。";
+                _dueTime.Focus();
+                return;
+            }
             DateTime due;
             if (TryDate(_dueDate.Text, out var dd))
-            {
                 due = dd.Date.Add(dtm);
-            }
             else if (!string.IsNullOrWhiteSpace(_dueDate.Text))
             {
                 _dateHint.Text = "结束日期格式不对，应写成 2026-12-15。";
@@ -712,10 +754,7 @@ public class TaskEditorWindow : Window
                 return;
             }
             else
-            {
-                // 只填了结束时间：按起始当天算（仍校验不早于起始）
                 due = t.StartAt.Value.Date.Add(dtm);
-            }
 
             if (due < t.StartAt.Value)
             {
@@ -734,24 +773,39 @@ public class TaskEditorWindow : Window
                 if (!TryDate(_softDate.Text, out var sd3))
                 {
                     _dateHint.Text = "软期限格式不对，应写成 2026-12-08。";
+                    _softDate.Focus();
                     return;
                 }
                 if (sd3.Date < t.StartAt.Value.Date)
                 {
                     _dateHint.Text = "软期限不能早于起始日期。";
+                    _softDate.Focus();
                     return;
                 }
                 t.SoftDue = sd3.Date;
             }
-            else t.SoftDue = null;
+            else
+                t.SoftDue = null;
         }
         _dateHint.Text = "";
 
         t.Subtasks.Clear();
         foreach (var s in _subs.Where(x => !string.IsNullOrWhiteSpace(x.Title)))
-            t.Subtasks.Add(new Subtask { Id = s.Id, Title = s.Title.Trim(), IsDone = s.IsDone });
+            t.Subtasks.Add(new Subtask { Id = s.Id, TaskId = t.Id, Title = s.Title.Trim(), IsDone = s.IsDone, DoneAt = s.DoneAt });
 
-        if (_task == null) _vm.Add(t); else _vm.Update(t);
+        try
+        {
+            if (_task == null)
+                _vm.Add(t);
+            else
+                _vm.Update(t);
+        }
+        catch (Exception ex)
+        {
+            Log.Err("TaskEditor.Save", ex);
+            _dateHint.Text = "保存失败，原任务未被修改。请查看日志后重试。";
+            return;
+        }
         _saved = true;
         Close(true);
     }
@@ -760,17 +814,21 @@ public class TaskEditorWindow : Window
     {
         d = DateTime.Today;
         var s = (text ?? "").Trim().Replace('/', '-').Replace('.', '-');
-        return DateTime.TryParseExact(s, new[] { "yyyy-M-d", "yyyy-MM-dd", "M-d", "M/d" },
+        return DateTime.TryParseExact(s, new[] { "yyyy-M-d", "yyyy-MM-dd", "M-d" },
             System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out d);
     }
 
     private static bool TryTime(string? text, out TimeSpan t)
     {
-        t = new TimeSpan(9, 0, 0);
-        var s = (text ?? "").Trim();
-        if (s.Length == 0) return false;
-        if (s.IndexOf(':') < 0 && s.Length <= 2) s += ":00";
-        return TimeSpan.TryParse(s, out t);
+        t = default;
+        var s = (text ?? "").Trim().Replace('：', ':');
+        if (s.Length == 0)
+            return false;
+        if (!s.Contains(':') && s.Length <= 2)
+            s += ":00";
+        return TimeSpan.TryParseExact(s, new[] { "h\\:mm", "hh\\:mm" },
+                   System.Globalization.CultureInfo.InvariantCulture, out t)
+               && t >= TimeSpan.Zero && t < TimeSpan.FromDays(1);
     }
 
     public bool Saved => _saved;

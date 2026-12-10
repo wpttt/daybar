@@ -37,7 +37,7 @@
 ### 提醒与日历共享（M5/M6）
 
 - **到点提醒**：任务到结束时间时，屏幕右下角弹出提醒卡（标题 + 「HH:mm 到期 · 分类」+ 忽略 /
-  10 分钟后再提醒 / 完成），12 秒自动消失；同一条只提醒一次（`reminded_at` 去重）
+  10 分钟后再提醒 / 完成），12 秒自动消失；忽略或自动关闭后，在截止前 5 秒至截止后 10 分钟窗口内每 2 分钟最多重试一次
 - **开机自启**：设置里勾选即写入 `HKCU\...\Run`，登录后常驻条自动出现
 - **导出日历 .ics**（M6）：设置页一键导出全部任务为 iCalendar；Outlook 用「文件 → 打开 → 导入 .ics」
   一次性导入，或「添加到日历」订阅同一文件、每次覆盖导出即可同步
@@ -56,13 +56,13 @@
   完成时自动推算父任务进度
 - 常驻条「已完成」分组按**完成时刻倒序**（最近做完的在最前），便于阶段性回看
 - **设置**：主题（浅色/深色，同步到常驻条）、字体大小、常驻条不透明度、模糊度（0–100，默认 55）、
-  8 种字体颜色、锁定开关、到期提醒开关、开机自启、导出 .ics、数据目录、备份、退出；页脚显示 `DayBar v3.7.0`
+  8 种字体颜色、锁定开关、到期提醒开关、开机自启、导出 .ics、数据目录、备份、退出；页脚显示 `DayBar v3.7.0`。不透明度默认 72%，模糊度默认 0
 - 左侧导航可收起（按钮在**侧栏底部**，不在 logo 旁）
 
 ### 任务编辑窗
 
 - 双击日历某天：打开编辑器，**起始日期自动带入该天 09:00**，结束留空 = 无截止
-- 日期默认：**起始 = 今天 09:00**（若 09:00 已过则取「现在往后取整到 15 分钟」），**结束留空 = 当天 18:00 结束**
+- 日期默认：**起始 = 今天 09:00**（若 09:00 已过则取「现在往后取整到 15 分钟」）；结束日期和时间都留空时自动保存为无期限，填写日期但不填时间时默认 18:00
 - **点日期框弹悬浮日历**（自绘，与工作台月历同一风格）：点日即回填该日期，时间沿用框里现有的值，可再按 ▲▼ 微调；也可直接手输日期
 - 结束行「**一天/一周**」按钮：起始 +1 天 / +7 天并带 18:00，两次点击即建好一段
 - 校验：结束早于起始、日期格式错误、标题为空都会在窗内红字提示并阻止保存
@@ -75,7 +75,7 @@
 ### 稳定性
 
 - 关闭工作台 = 隐藏，常驻条右键「打开工作台 / 设置」可随时唤回（修复了此前整程序退出的闪退）
-- 全局异常写 `%LOCALAPPDATA%\DayBar\error.log`
+- 全局异常写 `%LOCALAPPDATA%\DayBar\error.log`；达到 2 MiB 时滚动为 `error.log.1`，避免无限增长
 
 ## 任务模型
 
@@ -113,16 +113,22 @@
 
 ## 运行 / 构建
 
-需要 **.NET 8 SDK**（开发）或 **.NET 8 Desktop Runtime**（只运行）。
+开发需要 **.NET 10 LTS SDK**（具体版本见 `global.json`）。发布目录为 **win-x64 自包含版本**，只运行时不需要另装 .NET。解决方案同时包含核心回归测试，NuGet 使用锁定文件还原。
 
 ```powershell
 # 开发运行
 dotnet run --project src/DayBar
 
-# 构建
-dotnet build src/DayBar -c Debug
+# 还原、格式检查、构建与测试
+dotnet restore DayBar.sln --locked-mode
+dotnet format DayBar.sln --verify-no-changes --no-restore
+dotnet build DayBar.sln -c Release --no-restore -warnaserror
+dotnet test DayBar.sln -c Release --no-build
 
-# 发布绿色版（自带运行库目录，目标机无需安装任何东西）
+# 检查直接和传递依赖的已知漏洞（发现后退出码非零）
+./tools/check_vulnerabilities.ps1 -Solution DayBar.sln
+
+# 发布绿色版（自带运行库目录，目标机无需安装 .NET）
 dotnet publish src/DayBar -c Release -o dist
 ```
 
@@ -144,15 +150,23 @@ v3.7 打包产物：`release/DayBar-3.7-win64.zip`（解压即用，同目录带
 
 ## 数据位置
 
-`%LOCALAPPDATA%\DayBar\daybar.db`（SQLite）。删除该文件会重新生成示例数据。
+`%LOCALAPPDATA%\DayBar\daybar.db`（SQLite）。删除该文件会重新生成示例数据。测试和 UI 自动化可用 `DAYBAR_DATA_DIR` 指向隔离目录。
+
+### 隐私与安全边界
+
+- 应用无账号、无后台同步，正常功能不发起网络请求；开机启动只写当前用户的 `HKCU\...\Run`。
+- **SQLite 数据库和备份均未加密**：Windows 文件权限不是加密，能读取这些文件的人就能读取任务内容。备份文件也应按同等敏感级别保管。
+- CI 每周通过 Dependabot 跟踪 NuGet 与 GitHub Actions 更新，并在每次构建时检查已知依赖漏洞。
+- `tools/` 下的数据库调试脚本可直接修改数据；`seed_demo.py` 默认使用新的临时目录，任何已有数据库或真实库必须显式确认并先备份。
 
 ## 目录
 
 ```
+.github/workflows/ci.yml  Windows 锁定还原、格式、零警告构建、测试、漏洞检查、发布验收
 src/DayBar/
   Program.cs            应用入口
   App.axaml(.cs)        Avalonia 应用与启动、全局异常捕获
-  Models/TaskItem.cs    任务 / 子任务模型（跨天区间 SpanFrom/SpanTo、RemindedAt 提醒去重）
+  Models/TaskItem.cs    任务 / 子任务模型（跨天区间 SpanFrom/SpanTo、RemindedAt 两分钟重试间隔）
   Services/Store.cs     SQLite 数据层（含 Backup 快照）
   Services/Backdrop.cs  壁纸采样 + 高斯模糊（常驻条毛玻璃底）
   Services/QuickParse.cs  自然语言解析（日期/时间/时长/分类/优先级/项目）
@@ -162,7 +176,7 @@ src/DayBar/
   Services/AppSettings.cs  设置项（主题/字号/透明度/模糊/颜色/锁定/尺寸/提醒）
   Services/Palette.cs   主题与调色板
   Services/Win32.cs     沉底、非激活窗口、圆角、全局热键钩子（GlobalKeyHook）等原生调用
-  Services/MainViewModel.cs  任务集合与分组
+  Services/MainViewModel.cs  任务集合与分组；数据库提交成功后才更新共享集合
   Views/Ui.cs           控件工厂（文字、按钮、勾选框、图标）
   Views/MonthCalendar.cs     月历控件（工作台视图，跨天连条、跨周分行自绘）
   Views/SidebarWindow.cs     常驻条（只做待办：拖动缩放、锁定、自绘右键菜单）
@@ -172,6 +186,7 @@ src/DayBar/
   Views/QuickAddWindow.cs    快速录入窗（M5）
   Views/ReminderToast.cs     右下角提醒卡（M5）
   Views/Charts.cs            甘特图 / 柱状图（自绘）
+tests/DayBar.Tests/     解析、事务、ViewModel 原子性、提醒窗口回归测试
 docs/
   开发计划.md            调研结论、选型、里程碑
   使用说明.md            交付版使用手册

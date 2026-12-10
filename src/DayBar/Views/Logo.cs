@@ -15,9 +15,6 @@ public static class Logo
     public static Bitmap Bitmap { get; }
     public static WindowIcon Icon { get; }
 
-    /// <summary>嵌入资源是位图，大尺寸显示时圆角会出现台阶（锯齿）。这里给工作台的 logo 做一个抗锯齿的圆角裁切。</summary>
-    private static Border? _rounded;
-
     static Logo()
     {
         using var s = typeof(Logo).Assembly.GetManifestResourceStream("DayBar.Assets.logo.png");

@@ -37,8 +37,11 @@ public class ReminderToast : Window
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         head.Children.Add(new Border
         {
-            Width = 8, Height = 8, CornerRadius = new CornerRadius(4),
-            Background = Palette.B(Palette.Red), VerticalAlignment = VerticalAlignment.Center,
+            Width = 8,
+            Height = 8,
+            CornerRadius = new CornerRadius(4),
+            Background = Palette.B(Palette.Red),
+            VerticalAlignment = VerticalAlignment.Center,
         });
         head.Children.Add(Ui.Txt("任务提醒", 11, Palette.Text3));
         root.Children.Add(head);
@@ -48,9 +51,27 @@ public class ReminderToast : Window
 
         var btns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
         var done = new Button { Content = Ui.Txt("完成", 11), Padding = new Thickness(10, 4, 10, 4) };
-        done.Click += (_, _) => { onDone(); Close(); };
+        done.Click += async (_, _) =>
+        {
+            try
+            { onDone(); Close(); }
+            catch (Exception ex)
+            {
+                Log.Err("ReminderDone", ex);
+                await Ui.ShowError(this, "完成任务", ex);
+            }
+        };
         var snooze = new Button { Content = Ui.Txt("10 分钟后再提醒", 11), Padding = new Thickness(10, 4, 10, 4) };
-        snooze.Click += (_, _) => { onSnooze(); Close(); };
+        snooze.Click += async (_, _) =>
+        {
+            try
+            { onSnooze(); Close(); }
+            catch (Exception ex)
+            {
+                Log.Err("ReminderSnooze", ex);
+                await Ui.ShowError(this, "稍后提醒", ex);
+            }
+        };
         var close = new Button { Content = Ui.Txt("忽略", 11), Padding = new Thickness(10, 4, 10, 4), Background = Brushes.Transparent };
         close.Click += (_, _) => Close();
         btns.Children.Add(close);

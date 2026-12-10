@@ -40,10 +40,12 @@ public class MainViewModel
         foreach (var t in Store.LoadTasks())
         {
             // 历史数据里可能出现“起始晚于结束”，读进来先拉正并回写
-            if (t.NormalizeRange()) Store.UpdateTask(t);
+            if (t.NormalizeRange())
+                Store.UpdateTask(t);
             Tasks.Add(t);
         }
-        if (Tasks.Count == 0) Seed();
+        if (Tasks.Count == 0)
+            Seed();
         Changed?.Invoke();
     }
 
@@ -77,15 +79,26 @@ public class MainViewModel
     public void Update(TaskItem t)
     {
         Store.UpdateTask(t);
+
+        // 编辑器传入的是草稿；仅在数据库提交成功后替换列表中的共享对象。
+        var index = Tasks.IndexOf(t);
+        if (index < 0)
+        {
+            for (var i = 0; i < Tasks.Count; i++)
+            {
+                if (Tasks[i].Id == t.Id)
+                { index = i; break; }
+            }
+        }
+        if (index >= 0 && !ReferenceEquals(Tasks[index], t))
+            Tasks[index] = t;
         Changed?.Invoke();
     }
 
     public void ToggleDone(TaskItem t)
     {
-        var done = !t.IsDone;
-        // 勾选时记下完成时刻：已完成列表按它倒序，回看时最近做完的排在最前
-        t.DoneAt = done ? DateTime.Now : null;
-        Store.SetDone(t, done);
+        // Store 在数据库提交成功后才同步修改内存状态。
+        Store.SetDone(t, !t.IsDone);
         Changed?.Invoke();
     }
 
@@ -151,16 +164,20 @@ public class MainViewModel
     /// <summary>勾选/取消子任务并落库（子任务表每次整体重写，直接走 UpdateTask）。</summary>
     public void ToggleSubtask(TaskItem t, Subtask s)
     {
-        s.IsDone = !s.IsDone;
-        s.DoneAt = s.IsDone ? DateTime.Now : null;
-        Store.UpdateTask(t);
-        Changed?.Invoke();
+        var draft = t.Clone();
+        var subtask = draft.Subtasks.FirstOrDefault(x => x.Id == s.Id);
+        if (subtask == null)
+            throw new InvalidOperationException("子任务不存在，请刷新后重试。");
+        subtask.IsDone = !subtask.IsDone;
+        subtask.DoneAt = subtask.IsDone ? DateTime.Now : null;
+        Update(draft);
     }
 
     public IEnumerable<TaskItem> InRange(DateTime start, int days)
     {
         for (int i = 0; i < days; i++)
-            foreach (var t in ForDate(start.AddDays(i))) yield return t;
+            foreach (var t in ForDate(start.AddDays(i)))
+                yield return t;
     }
 
     public int CountDoneOn(DateTime d) =>
@@ -171,7 +188,8 @@ public class MainViewModel
         get
         {
             var q = FilterCategory == "全部" ? Tasks : Tasks.Where(t => t.Category == FilterCategory);
-            if (!ShowDone) q = q.Where(t => !t.IsDone);
+            if (!ShowDone)
+                q = q.Where(t => !t.IsDone);
             return q.OrderBy(t => t.IsDone).ThenBy(t => t.Priority).ThenBy(t => t.HasDeadline ? 1 : 0).ThenBy(t => t.DueAt);
         }
     }
