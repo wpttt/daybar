@@ -143,8 +143,12 @@ dotnet publish src/DayBar -c Release -o dist
 ```
 
 已发布的程序：`dist/DayBar.exe`（同目录 dll 为运行库，需整体拷贝）。
-v4.0 打包产物：`release/DayBar-4.0-win64.zip`（自包含 .NET 运行库，解压即用，同目录带 README/使用说明）。
+v4.0 打包产物：
+- **安装包（推荐）**：`release/DayBar-4.0-win64-Setup.exe`（56 MB，Velopack 安装器：开始菜单/桌面快捷方式、静默安装 `-s`、自带增量更新能力；SHA256 `ABB2CF9C…BF592`）
+- 绿色版：`release/DayBar-4.0-win64.zip`（自包含 .NET 运行库，解压即用，同目录带 README/使用说明）
 v3.7 历史包：`release/DayBar-3.7-win64.zip`。
+
+安装包由 Velopack 生成（`vpk pack --packId DayBar --packVersion 4.0.0 --packDir release/DayBar --mainExe DayBar.exe --channel win-x64`），应用内已接入 `VelopackApp.Build().Run()` 钩子（src/DayBar/Program.cs），后续版本可叠加 `vpk pack --packVersion 4.1.0` 生成增量更新包。
 
 > 不要用 `-p:PublishSingleFile=true` 打包：当前 XAML 资源在单文件模式下会报
 > `No precompiled XAML found for DayBar.App`，启动即崩。
