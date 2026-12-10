@@ -75,6 +75,10 @@ POST /auth/register（带邀请码）              → 200 + token
 POST /sync/push 1 条任务 → /sync/pull 校验往返 → 数据一致
 ```
 
+> **本地自测报 `ERR_UNKNOWN_BUILTIN_MODULE: node:sqlite`**：你的 PATH 里 Node 是 v22.1.0，`node:sqlite` 要 **22.5+** 才有。两个选择：
+> 1. 升级 Node（22.5+ 或 24+）；
+> 2. 不升级——本地自测只是回归工具，**线上验收不依赖它**（accept.mjs 只用 fetch，任何 Node ≥ 18 都能跑）。部署验收照常进行。
+
 ## 附：日常运维
 
 - **备份**：D1 控制台 → 库 → **Export**，或依赖 Time Travel（免费层 7 天点恢复）
