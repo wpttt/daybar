@@ -33,6 +33,9 @@ public class Store
         return c;
     }
 
+    /// <summary>4.0：同步层（SyncStore/SyncService）复用同一本地库的入口。</summary>
+    internal SqliteConnection OpenShared() => Open();
+
     private void Init()
     {
         using var c = Open();
@@ -41,6 +44,7 @@ public class Store
             cmd.CommandText = """
                 CREATE TABLE IF NOT EXISTS tasks(
                   id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  uuid TEXT,
                   title TEXT NOT NULL,
                   notes TEXT,
                   category TEXT,
@@ -57,6 +61,7 @@ public class Store
                 );
                 CREATE TABLE IF NOT EXISTS subtasks(
                   id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  uid TEXT,
                   task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
                   title TEXT NOT NULL,
                   is_done INTEGER DEFAULT 0,
@@ -65,6 +70,31 @@ public class Store
                 CREATE TABLE IF NOT EXISTS settings(
                   k TEXT PRIMARY KEY,
                   v TEXT
+                );
+                CREATE TABLE IF NOT EXISTS outbox(
+                  rowid INTEGER PRIMARY KEY AUTOINCREMENT,
+                  op_id TEXT NOT NULL UNIQUE,
+                  entity TEXT NOT NULL,
+                  entity_id TEXT NOT NULL,
+                  kind TEXT NOT NULL,
+                  base_version INTEGER NOT NULL DEFAULT 0,
+                  payload TEXT,
+                  created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS sync_state(
+                  entity TEXT NOT NULL,
+                  entity_id TEXT NOT NULL,
+                  server_version INTEGER NOT NULL DEFAULT 0,
+                  PRIMARY KEY(entity, entity_id)
+                );
+                CREATE TABLE IF NOT EXISTS sync_conflicts(
+                  id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  created_at TEXT NOT NULL,
+                  entity TEXT NOT NULL,
+                  entity_id TEXT NOT NULL,
+                  local_payload TEXT,
+                  server_snapshot TEXT,
+                  reason TEXT
                 );
                 """;
             cmd.ExecuteNonQuery();
@@ -79,31 +109,62 @@ public class Store
             while (reader.Read())
                 columns.Add(reader.GetString(1));
         }
-        if (!columns.Contains("reminded_at"))
+        foreach (var (table, column, ddl) in new[]
         {
-            using var alter = c.CreateCommand();
-            alter.CommandText = "ALTER TABLE tasks ADD COLUMN reminded_at TEXT";
-            alter.ExecuteNonQuery();
+            ("tasks", "reminded_at", "ALTER TABLE tasks ADD COLUMN reminded_at TEXT"),
+            ("tasks", "uuid", "ALTER TABLE tasks ADD COLUMN uuid TEXT"),
+            ("subtasks", "done_at", "ALTER TABLE subtasks ADD COLUMN done_at TEXT"),
+            ("subtasks", "uid", "ALTER TABLE subtasks ADD COLUMN uid TEXT"),
+        })
+        {
+            if (!ColumnsOf(c, table).Contains(column))
+            {
+                using var alter = c.CreateCommand();
+                alter.CommandText = ddl;
+                alter.ExecuteNonQuery();
+            }
         }
 
-        columns.Clear();
-        using (var info = c.CreateCommand())
-        {
-            info.CommandText = "PRAGMA table_info(subtasks)";
-            using var reader = info.ExecuteReader();
-            while (reader.Read())
-                columns.Add(reader.GetString(1));
-        }
-        if (!columns.Contains("done_at"))
-        {
-            using var alter = c.CreateCommand();
-            alter.CommandText = "ALTER TABLE subtasks ADD COLUMN done_at TEXT";
-            alter.ExecuteNonQuery();
-        }
+        // 4.0 迁移：为旧行补同步 UUID（个人数据量小，逐行足够）。
+        // 注意两表的同步列名不同：tasks.uuid / subtasks.uid。
+        FillMissingUid(c, "tasks", "uuid");
+        FillMissingUid(c, "subtasks", "uid");
+
         using (var index = c.CreateCommand())
         {
             index.CommandText = "CREATE INDEX IF NOT EXISTS ix_subtasks_task_id ON subtasks(task_id)";
             index.ExecuteNonQuery();
+        }
+    }
+
+    private static HashSet<string> ColumnsOf(SqliteConnection c, string table)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using var info = c.CreateCommand();
+        info.CommandText = $"PRAGMA table_info({table})";
+        using var reader = info.ExecuteReader();
+        while (reader.Read())
+            set.Add(reader.GetString(1));
+        return set;
+    }
+
+    private static void FillMissingUid(SqliteConnection c, string table, string column)
+    {
+        var ids = new List<long>();
+        using (var sel = c.CreateCommand())
+        {
+            sel.CommandText = $"SELECT id FROM {table} WHERE {column} IS NULL OR {column}=''";
+            using var r = sel.ExecuteReader();
+            while (r.Read())
+                ids.Add(r.GetInt64(0));
+        }
+        foreach (var id in ids)
+        {
+            using var upd = c.CreateCommand();
+            upd.CommandText = $"UPDATE {table} SET {column}=$u WHERE id=$id";
+            upd.Parameters.AddWithValue("$u", SyncJson.NewUid());
+            upd.Parameters.AddWithValue("$id", id);
+            upd.ExecuteNonQuery();
         }
     }
 
@@ -114,27 +175,28 @@ public class Store
 
         using (var cmd = c.CreateCommand())
         {
-            cmd.CommandText = "SELECT id,title,notes,category,priority,project,has_deadline,start_at,due_at,soft_due,repeat_rule,is_done,done_at,created_at,reminded_at FROM tasks ORDER BY is_done, priority, due_at";
+            cmd.CommandText = "SELECT id,uuid,title,notes,category,priority,project,has_deadline,start_at,due_at,soft_due,repeat_rule,is_done,done_at,created_at,reminded_at FROM tasks ORDER BY is_done, priority, due_at";
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {
                 list.Add(new TaskItem
                 {
                     Id = r.GetInt64(0),
-                    Title = r.IsDBNull(1) ? "" : r.GetString(1),
-                    Notes = r.IsDBNull(2) ? "" : r.GetString(2),
-                    Category = r.IsDBNull(3) ? "工作" : r.GetString(3),
-                    Priority = r.GetInt32(4),
-                    Project = r.IsDBNull(5) ? null : r.GetString(5),
-                    HasDeadline = r.GetInt32(6) != 0,
-                    StartAt = ParseDate(r, 7),
-                    DueAt = ParseDate(r, 8),
-                    SoftDue = ParseDate(r, 9),
-                    RepeatRule = r.IsDBNull(10) ? null : r.GetString(10),
-                    IsDone = r.GetInt32(11) != 0,
-                    DoneAt = ParseDate(r, 12),
-                    RemindedAt = ParseDate(r, 14),
-                    CreatedAt = ParseDate(r, 13) ?? DateTime.Now,
+                    Uid = r.IsDBNull(1) ? "" : r.GetString(1),
+                    Title = r.IsDBNull(2) ? "" : r.GetString(2),
+                    Notes = r.IsDBNull(3) ? "" : r.GetString(3),
+                    Category = r.IsDBNull(4) ? "工作" : r.GetString(4),
+                    Priority = r.GetInt32(5),
+                    Project = r.IsDBNull(6) ? null : r.GetString(6),
+                    HasDeadline = r.GetInt32(7) != 0,
+                    StartAt = ParseDate(r, 8),
+                    DueAt = ParseDate(r, 9),
+                    SoftDue = ParseDate(r, 10),
+                    RepeatRule = r.IsDBNull(11) ? null : r.GetString(11),
+                    IsDone = r.GetInt32(12) != 0,
+                    DoneAt = ParseDate(r, 13),
+                    RemindedAt = ParseDate(r, 15),
+                    CreatedAt = ParseDate(r, 14) ?? DateTime.Now,
                 });
             }
         }
@@ -142,7 +204,7 @@ public class Store
         foreach (var t in list)
         {
             using var sc = c.CreateCommand();
-            sc.CommandText = "SELECT id,task_id,title,is_done,done_at FROM subtasks WHERE task_id=$id ORDER BY id";
+            sc.CommandText = "SELECT id,task_id,uid,title,is_done,done_at FROM subtasks WHERE task_id=$id ORDER BY id";
             sc.Parameters.AddWithValue("$id", t.Id);
             using var sr = sc.ExecuteReader();
             while (sr.Read())
@@ -151,13 +213,36 @@ public class Store
                 {
                     Id = sr.GetInt64(0),
                     TaskId = sr.GetInt64(1),
-                    Title = sr.IsDBNull(2) ? "" : sr.GetString(2),
-                    IsDone = sr.GetInt32(3) != 0,
-                    DoneAt = ParseDate(sr, 4),
+                    Uid = sr.IsDBNull(2) ? "" : sr.GetString(2),
+                    Title = sr.IsDBNull(3) ? "" : sr.GetString(3),
+                    IsDone = sr.GetInt32(4) != 0,
+                    DoneAt = ParseDate(sr, 5),
                 });
             }
         }
 
+        return list;
+    }
+
+    private static List<Subtask> LoadSubtasks(SqliteConnection c, long taskId)
+    {
+        var list = new List<Subtask>();
+        using var sc = c.CreateCommand();
+        sc.CommandText = "SELECT id,task_id,uid,title,is_done,done_at FROM subtasks WHERE task_id=$id ORDER BY id";
+        sc.Parameters.AddWithValue("$id", taskId);
+        using var sr = sc.ExecuteReader();
+        while (sr.Read())
+        {
+            list.Add(new Subtask
+            {
+                Id = sr.GetInt64(0),
+                TaskId = sr.GetInt64(1),
+                Uid = sr.IsDBNull(2) ? "" : sr.GetString(2),
+                Title = sr.IsDBNull(3) ? "" : sr.GetString(3),
+                IsDone = sr.GetInt32(4) != 0,
+                DoneAt = ParseDate(sr, 5),
+            });
+        }
         return list;
     }
 
@@ -168,19 +253,24 @@ public class Store
     {
         using var c = Open();
         using var tx = c.BeginTransaction();
+        if (string.IsNullOrEmpty(t.Uid))
+            t.Uid = SyncJson.NewUid();
         long id;
         using (var cmd = c.CreateCommand())
         {
             cmd.Transaction = tx;
             cmd.CommandText = """
-                INSERT INTO tasks(title,notes,category,priority,project,has_deadline,start_at,due_at,soft_due,repeat_rule,is_done,done_at,created_at,reminded_at)
-                VALUES($t,$n,$c,$p,$pr,$h,$s,$d,$sd,$rr,$dn,$da,$ca,$ra);
+                INSERT INTO tasks(uuid,title,notes,category,priority,project,has_deadline,start_at,due_at,soft_due,repeat_rule,is_done,done_at,created_at,reminded_at)
+                VALUES($u,$t,$n,$c,$p,$pr,$h,$s,$d,$sd,$rr,$dn,$da,$ca,$ra);
                 SELECT last_insert_rowid();
                 """;
             AddParams(cmd, t);
+            cmd.Parameters.AddWithValue("$u", t.Uid);
             id = (long)(cmd.ExecuteScalar() ?? 0L);
         }
         SaveSubtasks(c, tx, id, t);
+        // 落库即登记：同事务写 outbox，保证本地状态与待推送内容一致。
+        EnqueueOutbox(c, tx, SyncJson.NewUid(), "task", t.Uid, "upsert", 0, SyncJson.Serialize(SyncJson.ToDto(t)));
         tx.Commit();
         t.Id = id;
         foreach (var s in t.Subtasks)
@@ -192,6 +282,7 @@ public class Store
     {
         using var c = Open();
         using var tx = c.BeginTransaction();
+        var uid = EnsureUuid(c, tx, t);
         using (var cmd = c.CreateCommand())
         {
             cmd.Transaction = tx;
@@ -206,6 +297,8 @@ public class Store
                 throw new InvalidOperationException($"任务 {t.Id} 不存在或已被删除。");
         }
         SaveSubtasks(c, tx, t.Id, t);
+        var baseVersion = GetEntityVersion(c, tx, "task", uid);
+        EnqueueOutbox(c, tx, SyncJson.NewUid(), "task", uid, "upsert", baseVersion, SyncJson.Serialize(SyncJson.ToDto(t)));
         tx.Commit();
         foreach (var s in t.Subtasks)
             s.TaskId = t.Id;
@@ -215,15 +308,89 @@ public class Store
     {
         DateTime? doneAt = done ? t.DoneAt ?? DateTime.Now : null;
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "UPDATE tasks SET is_done=$d, done_at=$da WHERE id=$id";
-        cmd.Parameters.AddWithValue("$d", done ? 1 : 0);
-        cmd.Parameters.AddWithValue("$da", (object?)doneAt?.ToString("o") ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$id", t.Id);
-        if (cmd.ExecuteNonQuery() != 1)
-            throw new InvalidOperationException($"任务 {t.Id} 不存在或已被删除。");
+        using var tx = c.BeginTransaction();
+        var uid = EnsureUuid(c, tx, t);
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = "UPDATE tasks SET is_done=$d, done_at=$da WHERE id=$id";
+            cmd.Parameters.AddWithValue("$d", done ? 1 : 0);
+            cmd.Parameters.AddWithValue("$da", (object?)doneAt?.ToString("o") ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$id", t.Id);
+            if (cmd.ExecuteNonQuery() != 1)
+                throw new InvalidOperationException($"任务 {t.Id} 不存在或已被删除。");
+        }
+        // 快照以数据库当前子任务为准（SetDone 不改子任务），避免把未加载的内存空列表推成空。
+        var dbSubtasks = LoadSubtasks(c, t.Id);
         t.DoneAt = doneAt;
         t.IsDone = done;
+        var baseVersion = GetEntityVersion(c, tx, "task", uid);
+        EnqueueOutbox(c, tx, SyncJson.NewUid(), "task", uid, "upsert", baseVersion, SyncJson.Serialize(SyncJson.ToDto(t, dbSubtasks)));
+        tx.Commit();
+    }
+
+    /// <summary>确保任务行有同步 uuid；返回该 uuid（不存在时抛异常由调用方处理）。</summary>
+    private static string EnsureUuid(SqliteConnection c, SqliteTransaction tx, TaskItem t)
+    {
+        var uid = t.Uid;
+        if (string.IsNullOrEmpty(uid))
+        {
+            using (var sel = c.CreateCommand())
+            {
+                sel.Transaction = tx;
+                sel.CommandText = "SELECT uuid FROM tasks WHERE id=$id";
+                sel.Parameters.AddWithValue("$id", t.Id);
+                uid = sel.ExecuteScalar() as string ?? "";
+            }
+            if (string.IsNullOrEmpty(uid))
+            {
+                uid = SyncJson.NewUid();
+                using var upd = c.CreateCommand();
+                upd.Transaction = tx;
+                upd.CommandText = "UPDATE tasks SET uuid=$u WHERE id=$id";
+                upd.Parameters.AddWithValue("$u", uid);
+                upd.Parameters.AddWithValue("$id", t.Id);
+                upd.ExecuteNonQuery();
+            }
+            t.Uid = uid;
+        }
+        using (var st = c.CreateCommand())
+        {
+            st.Transaction = tx;
+            st.CommandText = "INSERT OR IGNORE INTO sync_state(entity,entity_id,server_version) VALUES('task',$e,0)";
+            st.Parameters.AddWithValue("$e", uid);
+            st.ExecuteNonQuery();
+        }
+        return uid;
+    }
+
+    /// <summary>业务事务内登记一条待推送操作（幂等键 = 每次新生成的 op_id）。</summary>
+    private static void EnqueueOutbox(SqliteConnection c, SqliteTransaction tx, string opId, string entity, string entityId, string kind, long baseVersion, string? payload)
+    {
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            INSERT INTO outbox(op_id,entity,entity_id,kind,base_version,payload,created_at)
+            VALUES($op,$e,$ei,$k,$bv,$p,$ca)
+            """;
+        cmd.Parameters.AddWithValue("$op", opId);
+        cmd.Parameters.AddWithValue("$e", entity);
+        cmd.Parameters.AddWithValue("$ei", entityId);
+        cmd.Parameters.AddWithValue("$k", kind);
+        cmd.Parameters.AddWithValue("$bv", baseVersion);
+        cmd.Parameters.AddWithValue("$p", (object?)payload ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$ca", DateTime.Now.ToString("o"));
+        cmd.ExecuteNonQuery();
+    }
+
+    private static long GetEntityVersion(SqliteConnection c, SqliteTransaction? tx, string entity, string entityId)
+    {
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT server_version FROM sync_state WHERE entity=$e AND entity_id=$ei";
+        cmd.Parameters.AddWithValue("$e", entity);
+        cmd.Parameters.AddWithValue("$ei", entityId);
+        return cmd.ExecuteScalar() is long v ? v : 0;
     }
 
     public Dictionary<string, string> LoadSettings()
@@ -243,16 +410,36 @@ public class Store
     {
         using var c = Open();
         using var tx = c.BeginTransaction();
-        using var cmd = c.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "INSERT INTO settings(k,v) VALUES($k,$v) ON CONFLICT(k) DO UPDATE SET v=$v";
-        var key = cmd.Parameters.Add("$k", SqliteType.Text);
-        var value = cmd.Parameters.Add("$v", SqliteType.Text);
-        foreach (var pair in values)
+        using (var cmd = c.CreateCommand())
         {
-            key.Value = pair.Key;
-            value.Value = pair.Value;
-            cmd.ExecuteNonQuery();
+            cmd.Transaction = tx;
+            cmd.CommandText = "INSERT INTO settings(k,v) VALUES($k,$v) ON CONFLICT(k) DO UPDATE SET v=$v";
+            var key = cmd.Parameters.Add("$k", SqliteType.Text);
+            var value = cmd.Parameters.Add("$v", SqliteType.Text);
+            foreach (var pair in values)
+            {
+                key.Value = pair.Key;
+                value.Value = pair.Value;
+                cmd.ExecuteNonQuery();
+            }
+        }
+        // 账号级设置键的变更与业务写入同事务登记 outbox（值没变化的跳过，避免无谓流量）。
+        using (var cur = c.CreateCommand())
+        {
+            cur.Transaction = tx;
+            cur.CommandText = "SELECT v FROM settings WHERE k=$k";
+            var ck = cur.Parameters.Add("$k", SqliteType.Text);
+            foreach (var pair in values)
+            {
+                if (!SyncJson.AccountLevelSettings.Contains(pair.Key))
+                    continue;
+                ck.Value = pair.Key;
+                var old = cur.ExecuteScalar() as string;
+                if (old == pair.Value)
+                    continue;
+                var baseVersion = GetEntityVersion(c, tx, "setting", pair.Key);
+                EnqueueOutbox(c, tx, SyncJson.NewUid(), "setting", pair.Key, "upsert", baseVersion, pair.Value);
+            }
         }
         tx.Commit();
     }
@@ -261,12 +448,36 @@ public class Store
     {
         using var c = Open();
         using var tx = c.BeginTransaction();
-        using var cmd = c.CreateCommand();
-        cmd.Transaction = tx;
-        // 先删子任务，兼容尚无外键的旧数据库。
-        cmd.CommandText = "DELETE FROM subtasks WHERE task_id=$id; DELETE FROM tasks WHERE id=$id;";
-        cmd.Parameters.AddWithValue("$id", id);
-        cmd.ExecuteNonQuery();
+        // 删除前捕获 uuid 与版本：删除 op 需要它们作为幂等与并发依据。
+        string uid;
+        long version;
+        using (var sel = c.CreateCommand())
+        {
+            sel.Transaction = tx;
+            sel.CommandText = "SELECT uuid FROM tasks WHERE id=$id";
+            sel.Parameters.AddWithValue("$id", id);
+            uid = sel.ExecuteScalar() as string ?? "";
+            version = string.IsNullOrEmpty(uid) ? 0 : GetEntityVersion(c, tx, "task", uid);
+        }
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            // 先删子任务，兼容尚无外键的旧数据库。
+            cmd.CommandText = "DELETE FROM subtasks WHERE task_id=$id; DELETE FROM tasks WHERE id=$id;";
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.ExecuteNonQuery();
+        }
+        if (!string.IsNullOrEmpty(uid))
+        {
+            EnqueueOutbox(c, tx, SyncJson.NewUid(), "task", uid, "delete", version, null);
+            using (var st = c.CreateCommand())
+            {
+                st.Transaction = tx;
+                st.CommandText = "DELETE FROM sync_state WHERE entity='task' AND entity_id=$e";
+                st.Parameters.AddWithValue("$e", uid);
+                st.ExecuteNonQuery();
+            }
+        }
         tx.Commit();
     }
 
@@ -281,9 +492,12 @@ public class Store
         }
         foreach (var s in t.Subtasks)
         {
+            if (string.IsNullOrEmpty(s.Uid))
+                s.Uid = SyncJson.NewUid();
             using var cmd = c.CreateCommand();
             cmd.Transaction = tx;
-            cmd.CommandText = "INSERT INTO subtasks(task_id,title,is_done,done_at) VALUES($tid,$ti,$i,$da)";
+            cmd.CommandText = "INSERT INTO subtasks(uid,task_id,title,is_done,done_at) VALUES($u,$tid,$ti,$i,$da)";
+            cmd.Parameters.AddWithValue("$u", s.Uid);
             cmd.Parameters.AddWithValue("$tid", taskId);
             cmd.Parameters.AddWithValue("$ti", s.Title);
             cmd.Parameters.AddWithValue("$i", s.IsDone ? 1 : 0);
@@ -308,6 +522,201 @@ public class Store
         cmd.Parameters.AddWithValue("$da", (object?)t.DoneAt?.ToString("o") ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$ca", t.CreatedAt.ToString("o"));
         cmd.Parameters.AddWithValue("$ra", (object?)t.RemindedAt?.ToString("o") ?? DBNull.Value);
+    }
+
+    /* ---------------- 4.0：服务端变更应用（pull 通道，不回环 outbox） ---------------- */
+
+    /// <summary>把一条拉取到的服务器任务变更写入本地（服务器胜出语义）。</summary>
+    public void ApplyServerTask(string uid, ServerTaskDto dto, long version)
+    {
+        using var c = Open();
+        using var tx = c.BeginTransaction();
+        long id;
+        using (var sel = c.CreateCommand())
+        {
+            sel.Transaction = tx;
+            sel.CommandText = "SELECT id FROM tasks WHERE uuid=$u";
+            sel.Parameters.AddWithValue("$u", uid);
+            id = sel.ExecuteScalar() is long v ? v : 0;
+        }
+        if (id == 0)
+        {
+            using (var cmd = c.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = """
+                    INSERT INTO tasks(uuid,title,notes,category,priority,project,has_deadline,start_at,due_at,soft_due,repeat_rule,is_done,done_at,created_at,reminded_at)
+                    VALUES($u,$t,$n,$c,$p,$pr,$h,$s,$d,$sd,$rr,$dn,$da,$ca,$ra);
+                    SELECT last_insert_rowid();
+                    """;
+                AddTaskParams(cmd, uid, dto);
+                id = (long)(cmd.ExecuteScalar() ?? 0L);
+            }
+        }
+        else
+        {
+            using (var cmd = c.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = """
+                    UPDATE tasks SET title=$t,notes=$n,category=$c,priority=$p,project=$pr,
+                      has_deadline=$h,start_at=$s,due_at=$d,soft_due=$sd,repeat_rule=$rr,
+                      is_done=$dn,done_at=$da,created_at=$ca,reminded_at=$ra WHERE id=$id
+                    """;
+                AddTaskParams(cmd, uid, dto);
+                cmd.Parameters.AddWithValue("$id", id);
+                cmd.ExecuteNonQuery();
+            }
+        }
+        // 子任务整组替换（按服务器快照）；本地 id 重建，uid 保留服务器值。
+        using (var d = c.CreateCommand())
+        {
+            d.Transaction = tx;
+            d.CommandText = "DELETE FROM subtasks WHERE task_id=$id";
+            d.Parameters.AddWithValue("$id", id);
+            d.ExecuteNonQuery();
+        }
+        foreach (var s in dto.Subtasks ?? new List<ServerSubtaskDto>())
+        {
+            using var cmd = c.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "INSERT INTO subtasks(uid,task_id,title,is_done,done_at) VALUES($u,$tid,$ti,$i,$da)";
+            cmd.Parameters.AddWithValue("$u", string.IsNullOrEmpty(s.Uid) ? SyncJson.NewUid() : s.Uid);
+            cmd.Parameters.AddWithValue("$tid", id);
+            cmd.Parameters.AddWithValue("$ti", s.Title ?? "");
+            cmd.Parameters.AddWithValue("$i", s.IsDone ? 1 : 0);
+            cmd.Parameters.AddWithValue("$da", (object?)(s.DoneAt is null ? null : SyncJson.ParseDate(s.DoneAt)?.ToString("o")) ?? DBNull.Value);
+            cmd.ExecuteNonQuery();
+        }
+        SetEntityVersion(c, tx, "task", uid, version);
+        tx.Commit();
+    }
+
+    private static void AddTaskParams(SqliteCommand cmd, string uid, ServerTaskDto dto)
+    {
+        cmd.Parameters.AddWithValue("$u", uid);
+        cmd.Parameters.AddWithValue("$t", dto.Title ?? "");
+        cmd.Parameters.AddWithValue("$n", dto.Notes ?? "");
+        cmd.Parameters.AddWithValue("$c", string.IsNullOrEmpty(dto.Category) ? "工作" : dto.Category);
+        cmd.Parameters.AddWithValue("$p", dto.Priority);
+        cmd.Parameters.AddWithValue("$pr", (object?)dto.Project ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$h", dto.HasDeadline ? 1 : 0);
+        cmd.Parameters.AddWithValue("$s", (object?)SyncJson.ParseDate(dto.StartAt)?.ToString("o") ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$d", (object?)SyncJson.ParseDate(dto.DueAt)?.ToString("o") ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$sd", (object?)SyncJson.ParseDate(dto.SoftDue)?.ToString("o") ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$rr", (object?)dto.RepeatRule ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$dn", dto.IsDone ? 1 : 0);
+        cmd.Parameters.AddWithValue("$da", (object?)SyncJson.ParseDate(dto.DoneAt)?.ToString("o") ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$ca", (object?)SyncJson.ParseDate(dto.CreatedAt)?.ToString("o") ?? DateTime.Now.ToString("o"));
+        cmd.Parameters.AddWithValue("$ra", (object?)SyncJson.ParseDate(dto.RemindedAt)?.ToString("o") ?? DBNull.Value);
+    }
+
+    /// <summary>应用服务器删除：按 uuid 删本地行与同步状态（未同步过的本地行不受影响）。</summary>
+    public void ApplyServerDelete(string entity, string entityId)
+    {
+        using var c = Open();
+        using var tx = c.BeginTransaction();
+        if (entity == "task")
+        {
+            using (var sel = c.CreateCommand())
+            {
+                sel.Transaction = tx;
+                sel.CommandText = "SELECT id FROM tasks WHERE uuid=$u";
+                sel.Parameters.AddWithValue("$u", entityId);
+                var id = sel.ExecuteScalar() is long v ? v : 0;
+                if (id != 0)
+                {
+                    using var d = c.CreateCommand();
+                    d.Transaction = tx;
+                    d.CommandText = "DELETE FROM subtasks WHERE task_id=$id; DELETE FROM tasks WHERE id=$id;";
+                    d.Parameters.AddWithValue("$id", id);
+                    d.ExecuteNonQuery();
+                }
+            }
+        }
+        else if (entity == "setting")
+        {
+            using (var cmd = c.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "DELETE FROM settings WHERE k=$k";
+                cmd.Parameters.AddWithValue("$k", entityId);
+                cmd.ExecuteNonQuery();
+            }
+        }
+        using (var st = c.CreateCommand())
+        {
+            st.Transaction = tx;
+            st.CommandText = "DELETE FROM sync_state WHERE entity=$e AND entity_id=$ei";
+            st.Parameters.AddWithValue("$e", entity);
+            st.Parameters.AddWithValue("$ei", entityId);
+            st.ExecuteNonQuery();
+        }
+        tx.Commit();
+    }
+
+    /// <summary>应用服务器设置变更（仅账号级键）。</summary>
+    public void ApplyServerSetting(string key, string value, long version)
+    {
+        if (!SyncJson.AccountLevelSettings.Contains(key))
+            return;
+        using var c = Open();
+        using var tx = c.BeginTransaction();
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = "INSERT INTO settings(k,v) VALUES($k,$v) ON CONFLICT(k) DO UPDATE SET v=$v";
+            cmd.Parameters.AddWithValue("$k", key);
+            cmd.Parameters.AddWithValue("$v", value);
+            cmd.ExecuteNonQuery();
+        }
+        SetEntityVersion(c, tx, "setting", key, version);
+        tx.Commit();
+    }
+
+    /// <summary>更新实体已知的服务端版本（pull/ack 后调用）。</summary>
+    public void SetEntityVersion(string entity, string entityId, long version)
+    {
+        using var c = Open();
+        using var tx = c.BeginTransaction();
+        SetEntityVersion(c, tx, entity, entityId, version);
+        tx.Commit();
+    }
+
+    private static void SetEntityVersion(SqliteConnection c, SqliteTransaction tx, string entity, string entityId, long version)
+    {
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            INSERT INTO sync_state(entity,entity_id,server_version) VALUES($e,$ei,$v)
+            ON CONFLICT(entity,entity_id) DO UPDATE SET server_version=$v
+            """;
+        cmd.Parameters.AddWithValue("$e", entity);
+        cmd.Parameters.AddWithValue("$ei", entityId);
+        cmd.Parameters.AddWithValue("$v", version);
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>查询实体当前已知的服务端版本（push 时作为 base_version）。</summary>
+    public long GetEntityVersion(string entity, string entityId)
+    {
+        using var c = Open();
+        return GetEntityVersion(c, null, entity, entityId);
+    }
+
+    /// <summary>换账号时清空同步版本状态与待推队列（游标由调用方重置）。
+    /// 不清业务表：本地任务本身保留，由新账号的全量拉取覆盖。</summary>
+    public void ClearSyncState()
+    {
+        using var c = Open();
+        using var tx = c.BeginTransaction();
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = "DELETE FROM sync_state; DELETE FROM outbox;";
+            cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
     }
 
     /// <summary>M7 备份：用 VACUUM INTO 生成一致快照（运行中也安全）。</summary>

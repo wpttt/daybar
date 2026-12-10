@@ -46,6 +46,24 @@ public partial class App : Application
                 if (Environment.GetEnvironmentVariable("DAYBAR_SIDEBAR_CAL") == "1")
                     vm.Settings.SidebarCalendarMode = true;
 
+                // 4.0 云同步：启动即恢复会话（token 有效则进后台循环）；事件调度回 UI 线程。
+                SyncService? sync = null;
+                try
+                {
+                    sync = new SyncService(new SyncStore(store), store);
+                    vm.Sync = sync;
+                    sync.Events.DataChanged += () => Dispatcher.UIThread.Post(() =>
+                    {
+                        try
+                        { vm.SyncReload(); }
+                        catch (Exception ex) { Log.Err("SyncApply", ex); }
+                    });
+                    sync.Events.ConflictOccurred += (entity, id, reason) =>
+                        Dispatcher.UIThread.Post(() => Log.Info($"sync conflict: {entity}/{id} ({reason})"));
+                    sync.ResumeSession();
+                }
+                catch (Exception ex) { Log.Err("Sync", ex); }
+
                 var main = new MainWindow(vm);
                 var bar = new SidebarWindow(vm);
 
@@ -148,6 +166,9 @@ public partial class App : Application
                     catch { }
                     try
                     { reminder?.Dispose(); }
+                    catch { }
+                    try
+                    { sync?.Dispose(); }
                     catch { }
                 };
             }

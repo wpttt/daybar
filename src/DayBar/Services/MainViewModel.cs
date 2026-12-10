@@ -21,6 +21,9 @@ public class MainViewModel
     /// <summary>唤起工作台并切到设置页；常驻条右键菜单用，避免依赖 MainWindow 实例。</summary>
     public Action? RevealSettings { get; set; }
 
+    /// <summary>4.0 云同步服务（App 启动时注入；未登录时停在 Disabled 不产生流量）。</summary>
+    public SyncService? Sync { get; set; }
+
     public string FilterCategory { get; set; } = "全部";
     public bool ShowDone { get; set; }
 
@@ -74,6 +77,7 @@ public class MainViewModel
         Store.InsertTask(t);
         Tasks.Add(t);
         Changed?.Invoke();
+        Sync?.RequestSoon();
     }
 
     public void Update(TaskItem t)
@@ -93,6 +97,7 @@ public class MainViewModel
         if (index >= 0 && !ReferenceEquals(Tasks[index], t))
             Tasks[index] = t;
         Changed?.Invoke();
+        Sync?.RequestSoon();
     }
 
     public void ToggleDone(TaskItem t)
@@ -100,6 +105,7 @@ public class MainViewModel
         // Store 在数据库提交成功后才同步修改内存状态。
         Store.SetDone(t, !t.IsDone);
         Changed?.Invoke();
+        Sync?.RequestSoon();
     }
 
     public void Remove(TaskItem t)
@@ -107,6 +113,7 @@ public class MainViewModel
         Store.DeleteTask(t.Id);
         Tasks.Remove(t);
         Changed?.Invoke();
+        Sync?.RequestSoon();
     }
 
     public void NotifySettings() => SettingsChanged?.Invoke();
@@ -131,6 +138,18 @@ public class MainViewModel
         Settings.Save(Store);
         SettingsChanged?.Invoke();
         Changed?.Invoke();
+        // 账号级设置键在 Store 落库时已登记 outbox，这里请求尽快同步。
+        Sync?.RequestSoon();
+    }
+
+    /// <summary>云同步拉取落地后由 App 调度到 UI 线程：重读设置与任务并刷新界面。</summary>
+    public void SyncReload()
+    {
+        Settings.Load(Store);
+        Palette.FontScale = Settings.FontScale;
+        Settings.Apply();
+        Reload();
+        NotifySettings();
     }
 
     public IEnumerable<TaskItem> AllTasks => Tasks;

@@ -10,6 +10,9 @@ public class TaskItem : INotifyPropertyChanged
     private bool _isDone;
 
     public long Id { get; set; }
+
+    /// <summary>同步 UUID（hex 32）：跨设备稳定身份。本地新建时生成，pull 应用时用服务器值。空 = 旧数据未迁移。</summary>
+    public string Uid { get; set; } = "";
     public string Title { get; set; } = "";
     public string Notes { get; set; } = "";
     public string Category { get; set; } = "工作";
@@ -41,6 +44,7 @@ public class TaskItem : INotifyPropertyChanged
         var copy = new TaskItem
         {
             Id = Id,
+            Uid = Uid,
             Title = Title,
             Notes = Notes,
             Category = Category,
@@ -61,6 +65,7 @@ public class TaskItem : INotifyPropertyChanged
             copy.Subtasks.Add(new Subtask
             {
                 Id = s.Id,
+                Uid = s.Uid,
                 TaskId = s.TaskId,
                 Title = s.Title,
                 IsDone = s.IsDone,
@@ -151,6 +156,9 @@ public class TaskItem : INotifyPropertyChanged
 public class Subtask
 {
     public long Id { get; set; }
+
+    /// <summary>同步 UUID（hex 32）：跨设备稳定身份，本地未生成时为空。</summary>
+    public string Uid { get; set; } = "";
     public long TaskId { get; set; }
     public string Title { get; set; } = "";
     public bool IsDone { get; set; }

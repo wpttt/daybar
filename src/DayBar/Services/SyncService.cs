@@ -1,0 +1,747 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace DayBar.Services;
+
+/// <summary>同步引擎对外事件（UI 订阅显示状态与冲突；均在后台线程触发，UI 需自行调度）。</summary>
+public class SyncEvents
+{
+    /// <summary>状态变化：Disabled/Idle/Syncing/Offline/Error。</summary>
+    public event Action<SyncStatus>? StatusChanged;
+    /// <summary>拉取/冲突落地后数据已变（UI 重新加载列表与设置）。</summary>
+    public event Action? DataChanged;
+    /// <summary>新冲突归档（entity, entityId, reason）。</summary>
+    public event Action<string, string, string>? ConflictOccurred;
+
+    /// <summary>最近一次广播的状态（设置页静态展示用）。</summary>
+    public SyncStatus Last { get; internal set; } = SyncStatus.Disabled;
+
+    internal void RaiseStatus(SyncStatus s) { Last = s; StatusChanged?.Invoke(s); }
+    internal void RaiseDataChanged() => DataChanged?.Invoke();
+    internal void RaiseConflict(string entity, string id, string reason) => ConflictOccurred?.Invoke(entity, id, reason);
+}
+
+public class SyncService : IDisposable
+{
+    private const int PullIntervalMs = 30_000;   // 常规同步周期
+    private const int MaxBackoffMs = 300_000;    // 失败退避上限（5 分钟）
+    private const int MaxEntitiesPerBatch = 50;  // 服务端 MAX_OPS=100，折叠后留余量
+
+    private readonly HttpClient _http;
+    private readonly SyncStore _sync;
+    private readonly Store _store;
+    private readonly SyncEvents _events = new();
+
+    private CancellationTokenSource? _cts;
+    private Task? _loop;
+    private readonly object _gate = new();
+    private string _token = "";
+    private string _serverUrl = "";
+    private DateTime _tokenExpires = DateTime.MinValue;
+    private bool _running;
+    private volatile bool _syncRequested;
+    /// <summary>防止后台循环与「立即同步」并发推拉同一批数据。</summary>
+    private readonly SemaphoreSlim _syncGate = new(1, 1);
+
+    public SyncEvents Events => _events;
+
+    /// <summary>当前同步状态（最近一次广播值）。</summary>
+    public SyncStatus Status => _events.Last;
+    /// <summary>已登录账号的邮箱（未登录为空）。</summary>
+    public string AccountEmail => _sync.LoadAccount()?.Email ?? "";
+    /// <summary>上次登录用的服务器地址（登录窗预填用）。</summary>
+    public string? SavedServerUrl() => _sync.LoadMeta().ServerUrl;
+    public int ConflictsCount() => _sync.ConflictsCount();
+    public List<SyncConflictRow> ListConflicts() => _sync.ListConflicts();
+    public void ClearConflicts() => _sync.ClearConflicts();
+
+    public SyncService(SyncStore sync, Store store)
+    {
+        _sync = sync;
+        _store = store;
+        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+    }
+
+    /* ---------------- 账号与会话 ---------------- */
+
+    public bool IsLoggedIn => _sync.LoadAccount() is not null;
+
+    /// <summary>注册（邮箱、密码、可选昵称与邀请码）。成功即视为登录并启动同步。</summary>
+    public async Task<AuthResult> RegisterAsync(string serverUrl, string email, string password, string? displayName, string? inviteCode, CancellationToken ct = default)
+    {
+        var url = NormalizeBaseUrl(serverUrl);
+        var body = new Dictionary<string, object?>
+        {
+            ["email"] = email.Trim().ToLowerInvariant(),
+            ["password"] = password,
+        };
+        if (!string.IsNullOrEmpty(displayName))
+            body["display_name"] = displayName.Trim();
+        if (!string.IsNullOrEmpty(inviteCode))
+            body["invite_code"] = inviteCode.Trim();
+
+        var res = await TryPostJsonAsync(url + "/auth/register", body, token: null, ct);
+        if (res.Exception is not null)
+            return AuthResult.NetworkFail(res.Exception);
+        if (!res.Response!.Ok)
+            return AuthResult.Fail(res.Response.Error ?? $"HTTP {(int)res.Response.Status}", res.Response.Status);
+
+        SaveSession(url, res.Response.Json);
+        StartLoop();
+        return AuthResult.Ok();
+    }
+
+    /// <summary>登录并启动同步循环。</summary>
+    public async Task<AuthResult> LoginAsync(string serverUrl, string email, string password, CancellationToken ct = default)
+    {
+        var url = NormalizeBaseUrl(serverUrl);
+        var body = new Dictionary<string, object?>
+        {
+            ["email"] = email.Trim().ToLowerInvariant(),
+            ["password"] = password,
+        };
+        var res = await TryPostJsonAsync(url + "/auth/login", body, token: null, ct);
+        if (res.Exception is not null)
+            return AuthResult.NetworkFail(res.Exception);
+        if (!res.Response!.Ok)
+            return AuthResult.Fail(res.Response.Error ?? $"HTTP {(int)res.Response.Status}", res.Response.Status);
+
+        SaveSession(url, res.Response.Json);
+        StartLoop();
+        return AuthResult.Ok();
+    }
+
+    private void SaveSession(string url, JsonDocument json)
+    {
+        var root = json.RootElement;
+        var userId = root.GetProperty("user_id").GetString() ?? "";
+        var email = root.GetProperty("email").GetString() ?? "";
+        var name = root.GetProperty("display_name").GetString() ?? "";
+        var token = root.GetProperty("token").GetString() ?? "";
+        var exp = root.GetProperty("expires_at").GetInt64();
+
+        // 换账号（含登出后再登另一账号）：旧账号的待推队列与版本状态作废，
+        // 否则会把 A 的数据推到 B，或拿着 A 的 base_version 去推 B 的实体。
+        var lastUserId = _sync.LoadLastUserId();
+        if (!string.IsNullOrEmpty(lastUserId) && lastUserId != userId)
+        {
+            _store.ClearSyncState();
+            _sync.SaveCursor(0);
+        }
+        _sync.SaveLastUserId(userId);
+
+        _token = token;
+        _serverUrl = url;
+        _tokenExpires = DateTimeOffset.FromUnixTimeSeconds(exp).LocalDateTime;
+
+        _sync.SaveServerUrl(url);
+        _sync.SaveAccount(new SyncAccount
+        {
+            UserId = userId,
+            Email = email,
+            DisplayName = name,
+            Token = token,
+            ExpiresAt = exp,
+        });
+    }
+
+    public async Task LogoutAsync()
+    {
+        await StopLoopAsync();
+        // 登出不清业务数据与 lastUserId：同账号再登录时待推修改仍可续传；
+        // 换账号的清理由 SaveSession 的对比逻辑负责。
+        var account = _sync.LoadAccount();
+        if (account is not null && !string.IsNullOrEmpty(account.UserId))
+            _sync.SaveLastUserId(account.UserId);
+        _sync.ClearAccount();
+        _token = "";
+        _serverUrl = "";
+        _tokenExpires = DateTime.MinValue;
+        _events.RaiseStatus(SyncStatus.Disabled);
+    }
+
+    /// <summary>应用启动时恢复会话（token 未过期则直接进入同步循环）。</summary>
+    public void ResumeSession()
+    {
+        var account = _sync.LoadAccount();
+        if (account is null || string.IsNullOrEmpty(account.Token))
+        {
+            _events.RaiseStatus(SyncStatus.Disabled);
+            return;
+        }
+        var meta = _sync.LoadMeta();
+        _token = account.Token;
+        _serverUrl = meta.ServerUrl ?? "";
+        _tokenExpires = DateTimeOffset.FromUnixTimeSeconds(account.ExpiresAt).LocalDateTime;
+        if (string.IsNullOrEmpty(_serverUrl) || account.ExpiresAt <= DateTimeOffset.Now.ToUnixTimeSeconds())
+        {
+            // token 过期/服务器信息缺失：需要用户重新登录，不进循环以免反复 401。
+            _token = "";
+            _tokenExpires = DateTime.MinValue;
+            _events.RaiseStatus(SyncStatus.Disabled);
+            return;
+        }
+        StartLoop();
+    }
+
+    /* ---------------- 同步循环 ---------------- */
+
+    public void StartLoop()
+    {
+        lock (_gate)
+        {
+            if (_running)
+                return;
+            _running = true;
+            _cts = new CancellationTokenSource();
+            var ct = _cts.Token;
+            _loop = Task.Run(() => SyncLoop(ct));
+        }
+    }
+
+    private void StopLoop()
+    {
+        Task? loop;
+        lock (_gate)
+        {
+            if (!_running)
+                return;
+            _running = false;
+            _cts?.Cancel();
+            loop = _loop;
+        }
+        try
+        { loop?.Wait(TimeSpan.FromSeconds(3)); }
+        catch (AggregateException) { /* 取消中 */ }
+    }
+
+    /// <summary>异步停止循环（UI 线程调用LogoutAsync时避免卡顿）。</summary>
+    private async Task StopLoopAsync()
+    {
+        Task? loop;
+        lock (_gate)
+        {
+            if (!_running)
+                return;
+            _running = false;
+            _cts?.Cancel();
+            loop = _loop;
+        }
+        if (loop is null)
+            return;
+        await Task.WhenAny(loop, Task.Delay(TimeSpan.FromSeconds(3)));
+    }
+
+    private async Task SyncLoop(CancellationToken ct)
+    {
+        _events.RaiseStatus(SyncStatus.Idle);
+        var backoff = PullIntervalMs;
+        while (!ct.IsCancellationRequested && !string.IsNullOrEmpty(_token))
+        {
+            _syncRequested = false;
+            var ok = false;
+            try
+            {
+                await SyncNowAsync(ct);
+                ok = true;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (AuthExpiredException)
+            {
+                break; // 状态已由 SyncNowAsync 置 Error，等待用户重新登录
+            }
+            catch (Exception ex)
+            {
+                Log.Err("SyncLoop", ex); // Offline/Error 已由 SyncNowAsync 按异常类型设置
+            }
+
+            var wait = ok ? PullIntervalMs : backoff;
+            if (!ok)
+                backoff = Math.Min(backoff * 2, MaxBackoffMs);
+            if (!await WaitAsync(wait, ct))
+                break;
+        }
+    }
+
+    /// <summary>分片等待：RequestSoon() 可提前唤醒，取消返回 false。</summary>
+    private async Task<bool> WaitAsync(int ms, CancellationToken ct)
+    {
+        var deadline = Environment.TickCount64 + ms;
+        while (true)
+        {
+            var remain = (int)Math.Min(deadline - Environment.TickCount64, 1000);
+            if (remain <= 0 || _syncRequested)
+                return true;
+            try
+            { await Task.Delay(remain, ct); }
+            catch (OperationCanceledException) { return false; }
+        }
+    }
+
+    /// <summary>本地写入后请求尽快同步（等待循环的 1 秒粒度天然合并抖动）。</summary>
+    public void RequestSoon() => _syncRequested = true;
+
+    /// <summary>单周期：push（逐批确认）→ pull（应用变更并推进游标）；首次同步先拉后推。</summary>
+    public async Task SyncNowAsync(CancellationToken ct = default)
+    {
+        if (string.IsNullOrEmpty(_token) || string.IsNullOrEmpty(_serverUrl))
+            throw new InvalidOperationException("未登录或未配置服务器。");
+        if (_tokenExpires <= DateTime.Now)
+            throw new AuthExpiredException();
+
+        await _syncGate.WaitAsync(ct);
+        try
+        {
+            _events.RaiseStatus(SyncStatus.Syncing);
+            // 首次同步（cursor==0）：先拉 → 引导登记 → 推。本地旧数据若直推（base=0）会撞服务器
+            // 已存在实体被判冲突归档；先拉可让已在服务器的实体拿到当前版本再推（服务器胜出），
+            // 从未上过服务器的本地实体则由引导登记补进 outbox（见 EnqueueBootstrap）。
+            if (_sync.LoadMeta().Cursor == 0)
+            {
+                await PullApplyAsync(ct);
+                EnqueueBootstrap();
+                await PushAllAsync(ct);
+            }
+            else
+            {
+                await PushAllAsync(ct);
+                await PullApplyAsync(ct);
+            }
+            _events.RaiseStatus(SyncStatus.Idle);
+        }
+        catch (AuthExpiredException)
+        {
+            _events.RaiseStatus(SyncStatus.Error);
+            throw;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or OperationCanceledException)
+        {
+            _events.RaiseStatus(SyncStatus.Offline);
+            throw;
+        }
+        catch (Exception)
+        {
+            if (_events.Last == SyncStatus.Syncing)
+                _events.RaiseStatus(SyncStatus.Error);
+            throw;
+        }
+        finally
+        {
+            _syncGate.Release();
+        }
+    }
+
+    /* ---------------- 推送 ---------------- */
+
+    /// <summary>首次同步的引导上传：把「从未上过服务器」的本地实体（sync_state 无版本且无待推
+    /// 操作）补登记进 outbox。覆盖 3.7→4.0 升级前的存量数据——旧版本写入没有 outbox 记录，
+    /// 不补登记就永远不会上传。放在首次 pull 之后执行：已在服务器的实体由此拿到正确
+    /// base_version，不至于把旧数据直推成冲突归档。CreatedAt 记快照时间而非入队时间，
+    /// 配合 outbox 按 created_at 折叠，保证快照之后发生的本地编辑永远胜过引导快照。</summary>
+    private void EnqueueBootstrap()
+    {
+        var snapshotAt = DateTime.Now;
+        foreach (var t in _store.LoadTasks())
+        {
+            var uid = t.Uid;
+            if (string.IsNullOrEmpty(uid))
+                continue;
+            if (_sync.HasPendingOutbox("task", uid))
+                continue;
+            if (_store.GetEntityVersion("task", uid) != 0)
+                continue;
+            _sync.Enqueue(new OutboxOp
+            {
+                OpId = SyncJson.NewUid(),
+                Entity = "task",
+                EntityId = uid,
+                Kind = "upsert",
+                BaseVersion = 0,
+                Payload = SyncJson.Serialize(SyncJson.ToDto(t)),
+                CreatedAt = snapshotAt,
+            });
+        }
+        foreach (var pair in _store.LoadSettings())
+        {
+            if (!SyncJson.AccountLevelSettings.Contains(pair.Key))
+                continue;
+            if (_sync.HasPendingOutbox("setting", pair.Key))
+                continue;
+            if (_store.GetEntityVersion("setting", pair.Key) != 0)
+                continue;
+            _sync.Enqueue(new OutboxOp
+            {
+                OpId = SyncJson.NewUid(),
+                Entity = "setting",
+                EntityId = pair.Key,
+                Kind = "upsert",
+                BaseVersion = 0,
+                Payload = pair.Value,
+                CreatedAt = snapshotAt,
+            });
+        }
+    }
+
+    private async Task PushAllAsync(CancellationToken ct)
+    {
+        for (var round = 0; round < 20; round++)
+        {
+            var ops = _sync.LoadOutboxCollapsed(MaxEntitiesPerBatch);
+            if (ops.Count == 0)
+                return;
+
+            var results = await PushBatchAsync(ops, ct);
+            var retryNeeded = false;
+            var localChanged = false;
+
+            foreach (var (op, r) in results)
+            {
+                switch (r.Status)
+                {
+                    case "ok":
+                        // upsert 确认：记录服务端最新版本；delete 确认无需版本（本地行与 sync_state 已删）。
+                        if (op.Kind == "upsert" && r.Version is long v)
+                            _store.SetEntityVersion(op.Entity, op.EntityId, v);
+                        _sync.RemoveOutboxForEntity(op.Entity, op.EntityId);
+                        break;
+
+                    case "invalid":
+                        // 服务端拒收（字段非法/超长）：终态。归档后丢弃，避免同批死循环。
+                        _sync.ArchiveConflict(op.Entity, op.EntityId, op.Payload, null, "invalid: " + r.Detail);
+                        _sync.RemoveOutboxForEntity(op.Entity, op.EntityId);
+                        _events.RaiseConflict(op.Entity, op.EntityId, "invalid: " + r.Detail);
+                        break;
+
+                    case "conflict":
+                        // 服务器胜出：本地版本归档，服务器快照直接落地
+                        //（该变更的 seq 已被游标越过，不能指望 pull 通道再带回来）。
+                        ApplyConflict(op, r);
+                        localChanged = true;
+                        _events.RaiseConflict(op.Entity, op.EntityId, "conflict");
+                        break;
+
+                    case "retry":
+                    default:
+                        retryNeeded = true; // seq 冲突等瞬态：保留 outbox，稍后重试
+                        break;
+                }
+            }
+
+            if (retryNeeded)
+            {
+                await Task.Delay(2000, ct);
+            }
+            else if (_sync.OutboxCount() == 0)
+            {
+                if (localChanged)
+                    _events.RaiseDataChanged();
+                return;
+            }
+            // 其余情况：折叠超出单批上限或周期内新增操作 —— 继续下一轮
+        }
+    }
+
+    /// <summary>conflict 结果落地：应用服务器快照（或接受服务器侧删除），本地内容归档进 sync_conflicts。</summary>
+    private void ApplyConflict(OutboxOp op, PushOpResult r)
+    {
+        if (r.ServerSnapshot is null)
+        {
+            // 服务器侧实体已不存在（他机删除/服务端重置）：接受删除，本地内容归档可找回。
+            _store.ApplyServerDelete(op.Entity, op.EntityId);
+            _sync.ArchiveConflict(op.Entity, op.EntityId, op.Payload, null, "server-deleted");
+        }
+        else
+        {
+            _sync.ArchiveConflict(op.Entity, op.EntityId, op.Payload, r.ServerSnapshot, "conflict");
+            using var doc = JsonDocument.Parse(r.ServerSnapshot);
+            var root = doc.RootElement; // {version, data}
+            if (root.TryGetProperty("version", out var ve) && ve.ValueKind == JsonValueKind.Number
+                && root.TryGetProperty("data", out var dataEl))
+            {
+                var version = ve.GetInt64();
+                if (op.Entity == "task")
+                {
+                    var dto = SyncJson.FromElement<ServerTaskDto>(dataEl);
+                    if (dto is not null)
+                        _store.ApplyServerTask(op.EntityId, dto, version);
+                }
+                else if (dataEl.ValueKind == JsonValueKind.String)
+                {
+                    _store.ApplyServerSetting(op.EntityId, dataEl.GetString() ?? "", version);
+                }
+            }
+        }
+        _sync.RemoveOutboxForEntity(op.Entity, op.EntityId);
+    }
+
+    private async Task<List<(OutboxOp op, PushOpResult result)>> PushBatchAsync(List<OutboxOp> ops, CancellationToken ct)
+    {
+        var body = new Dictionary<string, object?>
+        {
+            ["ops"] = ops.Select(o => new Dictionary<string, object?>
+            {
+                ["op_id"] = o.OpId,
+                ["entity"] = o.Entity,
+                ["entity_id"] = o.EntityId,
+                ["kind"] = o.Kind,
+                ["base_version"] = o.BaseVersion,
+                ["payload"] = o.Payload is null ? null : (o.Entity == "setting"
+                    ? o.Payload                         // setting：payload 即值的字符串（非 JSON 对象）
+                    : JsonDocument.Parse(o.Payload).RootElement), // task：DTO 对象快照
+            }).ToList(),
+        };
+        var res = await PostJsonAsync(_serverUrl + "/sync/push", body, _token, ct);
+        if (!res.Ok)
+        {
+            if (res.Status == 401)
+                throw new AuthExpiredException();
+            throw new HttpRequestException($"push 失败：HTTP {res.Status} {res.Error}");
+        }
+
+        var list = new List<(OutboxOp, PushOpResult)>();
+        var resultsEl = res.Json.RootElement.GetProperty("results");
+        // per-op 结果与请求 ops 一一对应（服务端按顺序返回；幂等重放也保持顺序）。
+        if (resultsEl.GetArrayLength() != ops.Count)
+            throw new HttpRequestException("push 响应与请求 op 数不一致");
+        for (var i = 0; i < ops.Count; i++)
+        {
+            var r = resultsEl[i];
+            var status = r.TryGetProperty("status", out var se) && se.ValueKind == JsonValueKind.String ? se.GetString() : "";
+            var detail = r.TryGetProperty("detail", out var de) && de.ValueKind == JsonValueKind.String ? de.GetString() : null;
+            long? version = r.TryGetProperty("version", out var ve) && ve.ValueKind == JsonValueKind.Number ? ve.GetInt64() : null;
+            // server 快照立即复制为原始文本，避免 JsonElement 脱离 JsonDocument 生命周期。
+            string? serverSnapshot = null;
+            if (r.TryGetProperty("server", out var sv) && sv.ValueKind == JsonValueKind.Object)
+                serverSnapshot = sv.GetRawText();
+            list.Add((ops[i], new PushOpResult(status ?? "", detail, version, serverSnapshot)));
+        }
+        return list;
+    }
+
+    private sealed class PushOpResult
+    {
+        public string Status { get; }
+        public string? Detail { get; }
+        public long? Version { get; }
+        public string? ServerSnapshot { get; } // 原始 JSON 文本（{version,data}），null = 服务器侧已不存在
+
+        public PushOpResult(string status, string? detail, long? version, string? serverSnapshot)
+        {
+            Status = status;
+            Detail = detail;
+            Version = version;
+            ServerSnapshot = serverSnapshot;
+        }
+    }
+
+    private sealed class AuthExpiredException : Exception
+    {
+        public AuthExpiredException() : base("登录已过期") { }
+    }
+
+    /* ---------------- 拉取与应用 ---------------- */
+
+    private async Task PullApplyAsync(CancellationToken ct)
+    {
+        var appliedCount = 0;
+        for (; ; )
+        {
+            var meta = _sync.LoadMeta();
+            var url = $"{_serverUrl}/sync/pull?cursor={meta.Cursor}";
+            var res = await GetJsonAsync(url, _token, ct);
+            if (!res.Ok)
+            {
+                if (res.Status == 401)
+                    throw new AuthExpiredException();
+                throw new HttpRequestException($"pull 失败：HTTP {res.Status} {res.Error}");
+            }
+
+            var root = res.Json.RootElement;
+            var final = root.GetProperty("final").GetBoolean();
+            var nextCursor = root.GetProperty("cursor").GetInt64();
+            var changes = root.GetProperty("changes");
+
+            foreach (var ch in changes.EnumerateArray())
+            {
+                var entity = ch.GetProperty("entity").GetString() ?? "";
+                var entityId = ch.GetProperty("entity_id").GetString() ?? "";
+                var op = ch.GetProperty("op").GetString() ?? "";
+                var seq = ch.GetProperty("seq").GetInt64();
+
+                // 跳过规则：该实体存在未推送的本地操作时（自己的回声未确认，或本地有更新编辑），
+                // 不用服务器内容覆盖本地 —— 后续推送会以冲突/确认路径收敛。
+                // 注意 origin 无法区分“自己”与“他机”（都是客户端生成的 op_id），
+                // 因此没有待决操作时一律应用：自己的回声内容等于本地现状（幂等），他机变更是真正的同步目的。
+                if (!_sync.HasPendingOutbox(entity, entityId))
+                    appliedCount += ApplyChange(entity, entityId, op, ch) ? 1 : 0;
+                // 无论是否跳过应用，游标都推进（冲突路径已保证不丢数据）。
+            }
+
+            _sync.SaveCursor(nextCursor);
+            if (final)
+                break;
+        }
+        if (appliedCount > 0)
+            _events.RaiseDataChanged();
+    }
+
+    /// <summary>把一条服务器变更落到本地（服务器胜出；跳过规则在上游）。返回是否实际应用。</summary>
+    private bool ApplyChange(string entity, string entityId, string op, JsonElement ch)
+    {
+        if (op == "delete")
+        {
+            _store.ApplyServerDelete(entity, entityId);
+            return true;
+        }
+
+        // upsert：payload = {"version":N,"data":{...}}（task）或 {"version":N,"data":"值"}（setting）。
+        if (!ch.TryGetProperty("payload", out var payloadEl) || payloadEl.ValueKind != JsonValueKind.Object)
+        {
+            Log.Info($"sync: 变更 {entity}/{entityId} 缺少 payload，跳过");
+            return false;
+        }
+        var version = payloadEl.TryGetProperty("version", out var ve) && ve.ValueKind == JsonValueKind.Number ? ve.GetInt64() : 0;
+        if (!payloadEl.TryGetProperty("data", out var dataEl))
+            return false;
+
+        if (entity == "task")
+        {
+            var dto = SyncJson.FromElement<ServerTaskDto>(dataEl);
+            if (dto is null)
+            {
+                Log.Info($"sync: 任务 {entityId} payload 无法解析，跳过");
+                return false;
+            }
+            _store.ApplyServerTask(entityId, dto, version);
+            return true;
+        }
+        if (entity == "setting" && dataEl.ValueKind == JsonValueKind.String)
+        {
+            _store.ApplyServerSetting(entityId, dataEl.GetString() ?? "", version);
+            return true;
+        }
+        return false;
+    }
+
+    /* ---------------- HTTP 基础设施 ---------------- */
+
+    private static string NormalizeBaseUrl(string url)
+    {
+        var u = url.Trim();
+        if (!u.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !u.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            u = "https://" + u;
+        return u.TrimEnd('/');
+    }
+
+    private sealed class HttpResponse
+    {
+        public bool Ok { get; init; }
+        public int Status { get; init; }
+        public string? Error { get; init; }
+        public JsonDocument Json { get; init; } = null!;
+    }
+
+    /// <summary>登录/注册用：网络异常不抛出而是带出，供 UI 友好提示。</summary>
+    private readonly record struct TryResult(HttpResponse? Response, Exception? Exception);
+
+    private async Task<TryResult> TryPostJsonAsync(string url, object? body, string? token, CancellationToken ct)
+    {
+        try
+        { return new TryResult(await PostJsonAsync(url, body, token, ct), null); }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return new TryResult(null, ex); }
+    }
+
+    private async Task<HttpResponse> GetJsonAsync(string url, string? token, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        if (token is not null)
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var resp = await _http.SendAsync(req, ct);
+        return await ReadJsonAsync(resp, ct);
+    }
+
+    private async Task<HttpResponse> PostJsonAsync(string url, object? body, string? token, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, url);
+        if (token is not null)
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        if (body is not null)
+        {
+            req.Content = new StringContent(JsonSerializer.Serialize(body, SyncJsonOptions), Encoding.UTF8, "application/json");
+        }
+        using var resp = await _http.SendAsync(req, ct);
+        return await ReadJsonAsync(resp, ct);
+    }
+
+    private async Task<HttpResponse> ReadJsonAsync(HttpResponseMessage resp, CancellationToken ct)
+    {
+        var text = await resp.Content.ReadAsStringAsync(ct);
+        JsonDocument doc;
+        try
+        { doc = JsonDocument.Parse(text); }
+        catch { return new HttpResponse { Ok = false, Status = (int)resp.StatusCode, Error = "bad_json" }; }
+        if (!resp.IsSuccessStatusCode)
+        {
+            var err = doc.RootElement.TryGetProperty("error", out var ee) && ee.ValueKind == JsonValueKind.String ? ee.GetString() : null;
+            return new HttpResponse { Ok = false, Status = (int)resp.StatusCode, Error = err };
+        }
+        return new HttpResponse { Ok = true, Status = (int)resp.StatusCode, Json = doc };
+    }
+
+    private static readonly JsonSerializerOptions SyncJsonOptions = new()
+    {
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    public void Dispose()
+    {
+        StopLoop();
+        _http.Dispose();
+    }
+}
+
+public class AuthResult
+{
+    public bool Success { get; private init; }
+    public string Error { get; private init; } = "";
+
+    public static AuthResult Ok() => new() { Success = true };
+    public static AuthResult Fail(string error, int httpStatus = 0) => new() { Success = false, Error = TranslateAuthError(error, httpStatus) };
+    public static AuthResult NetworkFail(Exception ex) => new()
+    {
+        Success = false,
+        Error = ex is TaskCanceledException ? "连接服务器超时，请检查网络与地址。" : "无法连接服务器：" + Trim(ex.Message),
+    };
+
+    private static string Trim(string s)
+    {
+        var i = s.IndexOf('\n');
+        return (i > 0 ? s[..i] : s).Trim();
+    }
+
+    private static string TranslateAuthError(string error, int httpStatus)
+    {
+        return error switch
+        {
+            "email_taken" => "该邮箱已注册。",
+            "bad_email" => "邮箱格式不正确。",
+            "bad_password" => "密码长度需为 8-256 位。",
+            "invalid_invite" => "邀请码不正确。",
+            "invalid_credentials" => "邮箱或密码错误。",
+            "too_many_attempts" => "尝试次数过多，请 1 分钟后再试。",
+            "unauthorized" => "登录已过期，请重新登录。",
+            "bad_json" => "服务器响应不是有效 JSON。",
+            _ => httpStatus > 0 ? $"请求失败（HTTP {httpStatus}）" : $"请求失败：{error}",
+        };
+    }
+}

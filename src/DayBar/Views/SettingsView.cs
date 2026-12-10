@@ -183,6 +183,83 @@ public static class SettingsView
         syncBody.Children.Add(icsHint);
         root.Children.Add(Card("提醒与日历共享", "本地提醒默认开启；需要和 Outlook/手机日历时，导出 .ics 导入或订阅即可。", syncBody));
 
+        // 4.0 云同步：未登录给出入口；已登录展示账号/状态/冲突归档。
+        if (vm.Sync is { } cloud)
+        {
+            var cloudBody = new StackPanel { Spacing = 8 };
+            if (cloud.IsLoggedIn)
+            {
+                cloudBody.Children.Add(Ui.Txt($"账号：{cloud.AccountEmail}    状态：{StatusText(cloud.Status)}", 11.5, Palette.Text2));
+                var cloudRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                var syncNow = Ui.AsyncBtn("立即同步", () => cloud.SyncNowAsync(), false, 11.5);
+                var logout = Ui.AsyncBtn("退出登录", async () =>
+                {
+                    await cloud.LogoutAsync();
+                    vm.NotifySettings();
+                }, false, 11.5);
+                cloudRow.Children.Add(syncNow);
+                cloudRow.Children.Add(logout);
+                cloudBody.Children.Add(cloudRow);
+
+                var conflictHint = Ui.Txt("", 10.5, Palette.Green);
+                var conflicts = cloud.ConflictsCount();
+                if (conflicts > 0)
+                {
+                    cloudBody.Children.Add(Ui.Txt($"冲突归档：{conflicts} 条（服务器版本已生效，你的本地修改已存档）", 10.5, Palette.Red));
+                    var conflictRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                    var export = Ui.Btn("导出冲突详情", () =>
+                    {
+                        try
+                        {
+                            var file = System.IO.Path.Combine(vm.Store.DataDir, $"sync-conflicts-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
+                            var sb = new System.Text.StringBuilder();
+                            foreach (var r in cloud.ListConflicts())
+                            {
+                                sb.AppendLine($"[{r.CreatedAt:yyyy-MM-dd HH:mm:ss}] {r.Entity} {r.EntityId} · {r.Reason}");
+                                sb.AppendLine("  本地版本: " + (r.LocalPayload ?? "(无)"));
+                                sb.AppendLine("  服务器版本: " + (r.ServerSnapshot ?? "(无)"));
+                                sb.AppendLine();
+                            }
+                            System.IO.File.WriteAllText(file, sb.ToString());
+                            conflictHint.Text = "已导出：" + file;
+                        }
+                        catch (Exception ex) { Log.Err("ConflictExport", ex); conflictHint.Text = "导出失败，详见 error.log"; }
+                    }, false, 11.5);
+                    var clear = Ui.Btn("清空归档", () =>
+                    {
+                        try
+                        {
+                            cloud.ClearConflicts();
+                            vm.NotifySettings();
+                        }
+                        catch (Exception ex) { Log.Err("ConflictClear", ex); }
+                    }, false, 11.5);
+                    conflictRow.Children.Add(export);
+                    conflictRow.Children.Add(clear);
+                    cloudBody.Children.Add(conflictRow);
+                }
+                cloudBody.Children.Add(conflictHint);
+                cloudBody.Children.Add(Ui.Txt("同步内容：任务与账号级偏好（主题、字体、常驻条外观等）；窗口位置等设备级设置不上传。冲突时以服务器版本为准，你的本地版本进归档，可导出找回。", 10.5, Palette.Text3));
+            }
+            else
+            {
+                var login = Ui.AsyncBtn("登录 / 注册云同步账号", async () =>
+                {
+                    var owner = TopLevel.GetTopLevel(root) as Window;
+                    var dlg = new LoginWindow(cloud);
+                    if (owner?.IsVisible == true)
+                        await dlg.ShowDialog(owner);
+                    else
+                        dlg.Show();
+                    if (cloud.IsLoggedIn)
+                        vm.NotifySettings(); // 重建设置页，显示已登录状态
+                }, false, 11.5);
+                cloudBody.Children.Add(login);
+                cloudBody.Children.Add(Ui.Txt("多台电脑同步任务与偏好：登录你自己部署的 DayBar 服务器（server/daybar-api.js）。不登录则完全本地使用，数据不上传。", 10.5, Palette.Text3));
+            }
+            root.Children.Add(Card("云同步", "4.0 多设备同步；服务器地址与账号凭据只保存在本机数据库。", cloudBody));
+        }
+
         var dataRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var backupHint = Ui.Txt("", 10.5, Palette.Green);
         var open = Ui.Btn("打开数据目录", () =>
@@ -208,7 +285,7 @@ public static class SettingsView
         var dataBody = new StackPanel { Spacing = 8 };
         dataBody.Children.Add(dataRow);
         dataBody.Children.Add(Ui.Txt("恢复：退出 DayBar 后用备份文件覆盖数据目录里的 daybar.db，再重新打开即可。", 10.5, Palette.Text3));
-        dataBody.Children.Add(Ui.Txt("隐私：纯本地存储，无账号、无后台上传；数据库与备份未加密，能读取这些文件的人也能读取任务内容。", 10.5, Palette.Text3));
+        dataBody.Children.Add(Ui.Txt("隐私：默认纯本地存储、无上后台上传；登录云同步后任务经你自己的服务器传输（请用 HTTPS）。数据库与备份未加密，能读取这些文件的人也能读取任务内容。", 10.5, Palette.Text3));
         dataBody.Children.Add(backupHint);
         root.Children.Add(Card("数据与退出", "本地 SQLite 数据库，离线可用；退出后常驻条也会关闭。", dataBody));
 
@@ -270,6 +347,16 @@ public static class SettingsView
         // 键盘方向键改值没有指针事件，补一条。
         s.AddHandler(InputElement.KeyUpEvent, (_, _) => Commit(), RoutingStrategies.Tunnel);
     }
+
+    private static string StatusText(SyncStatus s) => s switch
+    {
+        SyncStatus.Disabled => "未登录",
+        SyncStatus.Idle => "已同步",
+        SyncStatus.Syncing => "同步中",
+        SyncStatus.Offline => "离线（稍后自动重试）",
+        SyncStatus.Error => "出错（详见 error.log）",
+        _ => s.ToString(),
+    };
 
     private static Button ThemeBtn(string text, bool active, Action act)
     {

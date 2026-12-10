@@ -6,7 +6,7 @@
 > 背景：便笺纸容易脱落、无法做阶段性整理；Win11 移除「日历」App 后只能在 Outlook 里查看，
 > 打开慢、不便。Windows 自带能力与 Outlook 都不支持「桌面常驻 + 日历回看」，因此自研此工具。
 
-## 功能（v3.7）
+## 功能（v4.0）
 
 ### 常驻条（贴边，默认贴屏幕右侧、垂直居中）
 
@@ -44,6 +44,16 @@
 - **备份**：设置页「备份数据（生成快照）」用 SQLite `VACUUM INTO` 生成 `backup-日期-时间.db`，
   运行中也能安全备份；恢复=退出后用备份文件覆盖 `daybar.db`
 
+### 云同步（M8，v4.0，可选）
+
+- **多台电脑同步任务与账号级偏好**：工作电脑和家里电脑登录同一账号，30 秒内互相可见
+- **服务器自己部署**：零依赖单文件 Cloudflare Worker（`server/daybar-api.js`）+ D1，控制台粘贴即部署，见 `server/DEPLOY.md`；协议与冲突设计见 `docs/同步设计.md`
+- **不登录 = 和 3.x 完全一样**：纯本地、离线可用，没有任何网络请求
+- **离线可用**：本地先写 SQLite（outbox 队列），联网后自动补推；断网期间照常加任务
+- **冲突不丢数据**：两台设备改同一条任务时以先推上服务器者为准，后推方的本地版本进「冲突归档」可导出找回；远端删除会正确同步，未推送的本地修改同样归档
+- **账号与凭据只存本机**：密码在服务器端 PBKDF2 加盐哈希，登录 token 仅存本地数据库
+- 支持**邀请码**注册风控，防止陌生人消耗你的免费层额度
+
 ### 工作台（主窗口）
 
 - **日历**：月视图（`Views/MonthCalendar.cs` 自绘），字号与常驻条同档（1.2 倍放大）；跨天任务是一条连续彩条，
@@ -56,7 +66,7 @@
   完成时自动推算父任务进度
 - 常驻条「已完成」分组按**完成时刻倒序**（最近做完的在最前），便于阶段性回看
 - **设置**：主题（浅色/深色，同步到常驻条）、字体大小、常驻条不透明度、模糊度（0–100，默认 55）、
-  8 种字体颜色、锁定开关、到期提醒开关、开机自启、导出 .ics、数据目录、备份、退出；页脚显示 `DayBar v3.7.0`。不透明度默认 72%，模糊度默认 0
+  8 种字体颜色、锁定开关、到期提醒开关、开机自启、导出 .ics、数据目录、备份、云同步登录/退出、退出；页脚显示当前版本号。不透明度默认 72%，模糊度默认 0
 - 左侧导航可收起（按钮在**侧栏底部**，不在 logo 旁）
 
 ### 任务编辑窗
@@ -107,9 +117,9 @@
 |---|---|
 | ![快速录入](docs/mockups/live/quickadd.png) | ![提醒](docs/mockups/live/toast.png) |
 
-| 设置（v3.7） |
-|---|
-| ![设置](docs/mockups/live/settings-v37.png) |
+| 设置（v3.7） | 登录云同步（v4.0） |
+|---|---|
+| ![设置](docs/mockups/live/settings-v37.png) | 见设置页「云同步」卡片 |
 
 ## 运行 / 构建
 
@@ -133,7 +143,8 @@ dotnet publish src/DayBar -c Release -o dist
 ```
 
 已发布的程序：`dist/DayBar.exe`（同目录 dll 为运行库，需整体拷贝）。
-v3.7 打包产物：`release/DayBar-3.7-win64.zip`（解压即用，同目录带 README/使用说明）。
+v4.0 打包产物：`release/DayBar-4.0-win64.zip`（自包含 .NET 运行库，解压即用，同目录带 README/使用说明）。
+v3.7 历史包：`release/DayBar-3.7-win64.zip`。
 
 > 不要用 `-p:PublishSingleFile=true` 打包：当前 XAML 资源在单文件模式下会报
 > `No precompiled XAML found for DayBar.App`，启动即崩。
@@ -154,7 +165,8 @@ v3.7 打包产物：`release/DayBar-3.7-win64.zip`（解压即用，同目录带
 
 ### 隐私与安全边界
 
-- 应用无账号、无后台同步，正常功能不发起网络请求；开机启动只写当前用户的 `HKCU\...\Run`。
+- 未登录云同步时：应用无账号、无后台同步，**不发起任何网络请求**；开机启动只写当前用户的 `HKCU\...\Run`。
+- 登录云同步后：任务与账号级偏好经你自己部署的 Worker 传输（请绑定 HTTPS 域名）；服务器地址与登录 token 只保存在本机数据库。
 - **SQLite 数据库和备份均未加密**：Windows 文件权限不是加密，能读取这些文件的人就能读取任务内容。备份文件也应按同等敏感级别保管。
 - CI 每周通过 Dependabot 跟踪 NuGet 与 GitHub Actions 更新，并在每次构建时检查已知依赖漏洞。
 - `tools/` 下的数据库调试脚本可直接修改数据；`seed_demo.py` 默认使用新的临时目录，任何已有数据库或真实库必须显式确认并先备份。
@@ -167,7 +179,10 @@ src/DayBar/
   Program.cs            应用入口
   App.axaml(.cs)        Avalonia 应用与启动、全局异常捕获
   Models/TaskItem.cs    任务 / 子任务模型（跨天区间 SpanFrom/SpanTo、RemindedAt 两分钟重试间隔）
-  Services/Store.cs     SQLite 数据层（含 Backup 快照）
+  Services/Store.cs     SQLite 数据层（含 Backup 快照与同步三表：outbox / sync_state / sync_conflicts）
+  Services/SyncService.cs    云同步引擎：30s 推拉循环、退避重试、冲突归档、首次引导上传
+  Services/SyncStore.cs      同步队列/游标/凭据/冲突归档的数据访问
+  Services/SyncJson.cs       同步 DTO 与账号级设置白名单（与 server/daybar-api.js 字段一一对应）
   Services/Backdrop.cs  壁纸采样 + 高斯模糊（常驻条毛玻璃底）
   Services/QuickParse.cs  自然语言解析（日期/时间/时长/分类/优先级/项目）
   Services/ReminderService.cs  20 秒轮询到期任务并弹提醒卡
@@ -181,15 +196,21 @@ src/DayBar/
   Views/MonthCalendar.cs     月历控件（工作台视图，跨天连条、跨周分行自绘）
   Views/SidebarWindow.cs     常驻条（只做待办：拖动缩放、锁定、自绘右键菜单）
   Views/MainWindow.cs        工作台四视图 + 侧栏
-  Views/SettingsView.cs      设置页
+  Views/SettingsView.cs      设置页（含云同步登录/状态/冲突归档）
   Views/TaskEditorWindow.cs  任务编辑窗
   Views/QuickAddWindow.cs    快速录入窗（M5）
   Views/ReminderToast.cs     右下角提醒卡（M5）
+  Views/LoginWindow.cs       云同步登录/注册窗（M8）
   Views/Charts.cs            甘特图 / 柱状图（自绘）
-tests/DayBar.Tests/     解析、事务、ViewModel 原子性、提醒窗口回归测试
+tests/DayBar.Tests/     解析、事务、ViewModel 原子性、提醒窗口、云同步端到端协议测试
+server/
+  daybar-api.js          同步服务端：零依赖 Cloudflare Worker（单文件）
+  schema.sql             D1 表结构（幂等可重复执行）
+  DEPLOY.md              控制台粘贴式部署步骤
 docs/
   开发计划.md            调研结论、选型、里程碑
   使用说明.md            交付版使用手册
+  同步设计.md            4.0 云同步协议与取舍（架构/冲突/幂等/安全）
   mockups/设计稿/         早期交互草图（fig02–fig09 渲染）
   mockups/live/           v3.3 真机截图：sidebar-todo / calendar / gantt / review / all-tasks / settings / editor / editor-subtasks
 tools/
@@ -206,5 +227,6 @@ tools/
 - M5（已完成 v3.7）：自然语言快捷录入 + 全局热键 + 到点提醒
 - M6（已完成 v3.7）：`.ics` 导出（Outlook / 系统日历可导入或订阅）
 - M7（已完成 v3.7）：版本号与页脚、开机自启、数据备份、便携版 zip 打包
+- M8（已完成 v4.0）：云同步——自部署 Cloudflare Worker + D1、多设备任务/偏好同步、冲突归档
 - 后续可做：真正的自动更新（需发布渠道/签名）、已完成任务按周/按项目归档视图、Outlook 双向同步
 - macOS 适配（Avalonia 已留余地，当前无需求）

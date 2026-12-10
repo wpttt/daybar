@@ -1,0 +1,139 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using DayBar.Models;
+
+namespace DayBar.Services;
+
+/// <summary>4.0 同步 DTO：与 server/daybar-api.js 的 taskDtoOf 字段一一对应（snake_case）。</summary>
+public class ServerTaskDto
+{
+    [JsonPropertyName("title")] public string Title { get; set; } = "";
+    [JsonPropertyName("notes")] public string Notes { get; set; } = "";
+    [JsonPropertyName("category")] public string Category { get; set; } = "";
+    [JsonPropertyName("priority")] public int Priority { get; set; } = 1;
+    [JsonPropertyName("project")] public string? Project { get; set; }
+    [JsonPropertyName("has_deadline")] public bool HasDeadline { get; set; }
+    [JsonPropertyName("start_at")] public string? StartAt { get; set; }
+    [JsonPropertyName("due_at")] public string? DueAt { get; set; }
+    [JsonPropertyName("soft_due")] public string? SoftDue { get; set; }
+    [JsonPropertyName("repeat_rule")] public string? RepeatRule { get; set; }
+    [JsonPropertyName("is_done")] public bool IsDone { get; set; }
+    [JsonPropertyName("done_at")] public string? DoneAt { get; set; }
+    [JsonPropertyName("reminded_at")] public string? RemindedAt { get; set; }
+    [JsonPropertyName("created_at")] public string? CreatedAt { get; set; }
+    [JsonPropertyName("subtasks")] public List<ServerSubtaskDto> Subtasks { get; set; } = new();
+}
+
+public class ServerSubtaskDto
+{
+    [JsonPropertyName("uid")] public string Uid { get; set; } = "";
+    [JsonPropertyName("title")] public string Title { get; set; } = "";
+    [JsonPropertyName("is_done")] public bool IsDone { get; set; }
+    [JsonPropertyName("done_at")] public string? DoneAt { get; set; }
+}
+
+public static class SyncJson
+{
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    /// <summary>账号级设置键（跨设备同步）；窗口位置/尺寸等设备级键不在此列。</summary>
+    public static readonly HashSet<string> AccountLevelSettings = new()
+    {
+        "fontScale", "sidebarOpacity", "sidebarLocked", "textColorIndex", "darkTheme",
+        "sidebarCalendarMode", "leftNavCollapsed", "sidebarTintMode", "sidebarRowGap",
+        "remindEnabled", "sidebarBlur",
+    };
+
+    /// <summary>生成同步 UUID（hex 32，与服务端 crypto 风格一致）。</summary>
+    public static string NewUid() => Guid.NewGuid().ToString("N");
+
+    public static string Serialize<T>(T value) => JsonSerializer.Serialize(value, Options);
+
+    public static T? Deserialize<T>(string json) where T : class
+        => string.IsNullOrEmpty(json) ? null : JsonSerializer.Deserialize<T>(json, Options);
+
+    public static T? FromElement<T>(JsonElement? element) where T : class
+        => element is null || element.Value.ValueKind == JsonValueKind.Null
+            ? null
+            : element.Value.Deserialize<T>(Options);
+
+    /// <summary>本地模型 → 服务器 DTO（日期用 "o" 往返格式字符串）。可选覆盖子任务列表（快照以数据库为准时使用）。</summary>
+    public static ServerTaskDto ToDto(TaskItem t, List<Subtask>? overrideSubtasks = null)
+    {
+        var subtasks = overrideSubtasks ?? t.Subtasks;
+        var dto = new ServerTaskDto
+        {
+            Title = t.Title ?? "",
+            Notes = t.Notes ?? "",
+            Category = t.Category ?? "",
+            Priority = t.Priority,
+            Project = t.Project,
+            HasDeadline = t.HasDeadline,
+            StartAt = DateStr(t.StartAt),
+            DueAt = DateStr(t.DueAt),
+            SoftDue = DateStr(t.SoftDue),
+            RepeatRule = t.RepeatRule,
+            IsDone = t.IsDone,
+            DoneAt = DateStr(t.DoneAt),
+            RemindedAt = DateStr(t.RemindedAt),
+            CreatedAt = DateStr(t.CreatedAt),
+            Subtasks = subtasks.Select(s => new ServerSubtaskDto
+            {
+                Uid = s.Uid,
+                Title = s.Title ?? "",
+                IsDone = s.IsDone,
+                DoneAt = DateStr(s.DoneAt),
+            }).ToList(),
+        };
+        return dto;
+    }
+
+    /// <summary>服务器 DTO → 本地模型（不含本地 Id/TaskId，落库后回填）。</summary>
+    public static TaskItem FromDto(ServerTaskDto dto, string uid)
+    {
+        var t = new TaskItem
+        {
+            Uid = uid,
+            Title = dto.Title ?? "",
+            Notes = dto.Notes ?? "",
+            Category = string.IsNullOrEmpty(dto.Category) ? "工作" : dto.Category,
+            Priority = dto.Priority,
+            Project = dto.Project,
+            HasDeadline = dto.HasDeadline,
+            StartAt = ParseDate(dto.StartAt),
+            DueAt = ParseDate(dto.DueAt),
+            SoftDue = ParseDate(dto.SoftDue),
+            RepeatRule = dto.RepeatRule,
+            IsDone = dto.IsDone,
+            DoneAt = ParseDate(dto.DoneAt),
+            RemindedAt = ParseDate(dto.RemindedAt),
+            CreatedAt = ParseDate(dto.CreatedAt) ?? DateTime.Now,
+        };
+        foreach (var s in dto.Subtasks ?? new List<ServerSubtaskDto>())
+        {
+            t.Subtasks.Add(new Subtask
+            {
+                Uid = s.Uid,
+                Title = s.Title ?? "",
+                IsDone = s.IsDone,
+                DoneAt = ParseDate(s.DoneAt),
+            });
+        }
+        return t;
+    }
+
+    internal static string? DateStr(DateTime? d) => d?.ToString("o");
+
+    internal static DateTime? ParseDate(string? s)
+    {
+        if (string.IsNullOrEmpty(s))
+            return null;
+        return DateTime.TryParse(s, null, System.Globalization.DateTimeStyles.RoundtripKind, out var d) ? d : null;
+    }
+}
