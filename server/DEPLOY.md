@@ -5,16 +5,25 @@
 ## 0. 前置
 
 - 已登录 [dash.cloudflare.com](https://dash.cloudflare.com)（你已具备）
-- 你的 D1 数据库（`daybar-probe` 或新建 `daybar` 均可，下文以 **daybar** 为例）
+- **直接用你已有的 `daybar-probe` 库，不需要新建**。Worker 代码只认绑定变量名 `DB`，不认库名；`schema.sql` 只新增 4 张表（users/tasks/settings_kv/change_log），不碰库里已有的 `probe` 表，互不干扰。
 - 域名已托管在 Cloudflare（已具备：wpthere.top）
 
 ## 1. 执行 schema
 
-1. 左侧 **Storage & Databases → D1 SQL Database** → 选 **daybar** 库
+1. 左侧 **Storage & Databases → D1 SQL Database** → 选 **daybar-probe** 库
 2. 切到 **Console** 标签
-3. 打开 `server/schema.sql`，全文复制粘贴进 Console 执行（幂等，可重复执行）
+3. 打开 `server/schema.sql`，**全文**复制粘贴进 Console 执行
 
-> 已有 `daybar-probe` 库里的 `probe` 表不影响；正式表与它互不干扰。
+**怎么确认执行成功**：不要去解读 Console 的成功提示（不同版本显示不一样），直接在 Console 里再执行这条验证查询：
+
+```sql
+SELECT name FROM sqlite_master WHERE type='table' AND name IN ('users','tasks','settings_kv','change_log');
+```
+
+- ✅ 成功：返回 **4 行**（users / tasks / settings_kv / change_log）
+- ❌ 少于 4 行或报错：最常见原因是粘贴不完整（复制时截断了）。重新完整复制整个文件再执行一次即可——SQL 是幂等的（`IF NOT EXISTS`），重复执行无副作用，已建好的表不会被重建或清空。
+
+**报错了怎么办**：把报错原文发我。`already exists` 类错误不应出现（有 IF NOT EXISTS 保护）；其他错误大概率是粘贴截断或复制进了多余字符。
 
 ## 2. 创建 Worker
 
@@ -27,7 +36,7 @@
 Worker → **Settings → Bindings → Add → D1**：
 
 - Variable name：`DB`（必须，代码里 `env.DB`）
-- Database：选 daybar
+- Database：选 **daybar-probe**
 
 ## 4. 配置密钥
 
