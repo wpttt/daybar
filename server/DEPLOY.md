@@ -31,6 +31,8 @@ SELECT name FROM sqlite_master WHERE type='table' AND name IN ('users','tasks','
 2. 名字 `daybar-api` → Deploy
 3. **Edit code** → 删除默认内容，把 `server/daybar-api.js` 全文粘贴 → 右上角 **Deploy**
 
+> **Deploy 后看到 `{"error":"missing_binding","detail":"D1 binding \"DB\" is not configured"}` 是预期行为，不是失败**：代码部署成功了，只是还没做第 3 步的 D1 绑定。代码启动时自检 `env.DB`，缺绑定时主动报这个错（`daybar-api.js:43`），正是为了让你在绑定前就能确认"代码已上线"。继续第 3 步，绑定后这个错误自然消失。
+
 ## 3. 绑定 D1
 
 Worker → **Settings → Bindings → Add → D1**：
