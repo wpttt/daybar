@@ -52,11 +52,13 @@ Worker → **Settings → Domains & Routes → Add → Custom domain**：
 
 > 与 probe.wpthere.top 同流程，你已操作过一次。
 
-## 6. 验收（我来跑）
+## 6. 验收
 
-部署完成后告诉我，我用本机直连跑完整验收：
+部署后可先本地自测再线上验收：
 
 ```text
+本地（改完代码后回归）：node server/test.mjs   → 46/46 通过（真实 Worker 代码 + node:sqlite，需 Node ≥ 22.5）
+线上（部署完成后告诉我，我用本机直连跑）：
 GET  https://api.wpthere.top/health        → 200 {"ok":true,"db":true}
 POST /auth/register（带邀请码）              → 200 + token
 POST /sync/push 1 条任务 → /sync/pull 校验往返 → 数据一致

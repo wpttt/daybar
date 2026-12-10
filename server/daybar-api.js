@@ -194,6 +194,7 @@ function strOf(v, max, fallback = null) {
 }
 
 function dateOrNull(v) {
+  if (v === null || v === undefined) return null; // 未填写是合法值
   if (typeof v !== 'string' || v.length > 64) return undefined; // 非法
   return v || null;
 }
