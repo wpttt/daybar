@@ -1,0 +1,259 @@
+# DayBar macOS 版开发计划
+
+本文记录 macOS 原生版的架构决策与实施路线。起点是 `v4.0` 分支（`8a94e9e`），Windows 版功能完整、
+云同步已上线。macOS 版目标：**功能与 Windows 版对等，常驻形态改为 WidgetKit 桌面小组件**。
+
+---
+
+## 1. 关键决策（2026-12-13 与用户确认）
+
+| 决策点 | 结论 |
+|---|---|
+| UI 技术栈 | **全 SwiftUI 重写**（工作台 + 小组件），不用 Avalonia |
+| 业务层 | **复用现有 C# 代码**，不重写同步协议 |
+| C# ↔ Swift 边界 | **独立进程（daybar-agent）+ Unix domain socket** |
+| 桌面常驻 | **WidgetKit 系统桌面小组件**，不预留悬浮窗兜底 |
+| 首版范围 | 全功能对等（工作台四视图 + 同步 + 提醒 + 热键 + 自启） |
+| 分发 | 仅自用，免签名 + ad-hoc 签名，不公证 |
+
+### 1.1 为什么业务层能 100% 复用
+
+审计结论：`src/DayBar` 约 80% 的文件不含任何 Windows 绑定代码，且业务层本身不依赖 Avalonia：
+
+| 模块 | Avalonia 依赖 | 归属 |
+|---|---|---|
+| `Models/TaskItem.cs` | 无 | Core |
+| `Services/Store.cs`（SQLite） | 无 | Core |
+| `Services/SyncService.cs` / `SyncStore.cs` / `SyncJson.cs` | 无 | Core |
+| `Services/QuickParse.cs`（自然语言录入） | 无 | Core |
+| `Services/Ics.cs`（日历导出） | 无 | Core |
+| `Services/MainViewModel.cs`（分组/筛选/CRUD） | 无 | Core |
+| `Services/AppSettings.cs` / `Log.cs` | 无 | Core |
+| `Services/Palette.cs`（调色板） | **有** | UI 侧 |
+| `Services/ReminderService.cs`（提醒） | **有**（DispatcherTimer + Toast 窗口） | UI 侧 |
+
+同步协议（`docs/同步设计.md`）与服务端实现（`server/daybar-api.js`）与桌面端无关，
+**Mac 端零改动**。服务器地址在登录窗手填，填 `https://api.wpthere.top` 即与 Windows 端同账号同数据。
+
+### 1.2 为什么用独立进程而不是把 .NET 嵌进 Swift
+
+把 C# 业务层暴露给 Swift 有三条路：
+
+| 方案 | 代价 | 风险 | 结论 |
+|---|---|---|---|
+| .NET 运行时嵌入（hostfxr） | 需要在 Swift 进程里托管 GC、线程、异步回调 | 高 | 否 |
+| NativeAOT + C ABI | `Microsoft.Data.Sqlite` 的 AOT 适配、`System.Text.Json` 需改源生成、`Task` 无法直接导出需包同步阻塞层、裁剪标注 | 中高 | 否 |
+| **独立进程 + Unix socket** | 一个 console 宿主，复用 `DayBar.Core` 原样；Swift 侧 `NWConnection` 客户端约 350 行 | **低** | **采用** |
+
+选独立进程的决定性理由：**同步层一行不改**。`SyncService` 里最微妙的部分——outbox 按
+`created_at` 折叠、首次同步的「先拉后推」引导顺序——在 C# 侧已有专门测试
+（`OutboxCollapse_PrefersNewerTimestamp_OverNewerRowid`）。用 Swift 重写等于把这份复杂度
+重新推导一遍，风险收益比不划算。
+
+代价是 `.app` 内多带一份自包含 .NET 运行时（约 70 MB），对自用完全可接受。
+
+---
+
+## 2. 总体架构
+
+```
+┌─ DayBar.app（Swift 6 / SwiftUI）────────────────────────────┐
+│  MenuBarExtra 托盘 · 工作台四视图 · 任务编辑器 · 设置 · 登录   │
+│  快速录入窗 · UNUserNotificationCenter 原生通知              │
+│  Carbon 全局热键                                               │
+└───────────────┬──────────────────────────────────────────────┘
+                │ Unix domain socket（JSON Lines）
+┌───────────────▼──────────────────────────────────────────────┐
+│ daybar-agent（.NET 10 console，自包含）                      │
+│  DayBar.Core：Store / SyncService / QuickParse / Ics         │
+│  + 命令分发 + 小组件快照写出 + 提醒检测                        │
+│  + SQLite 唯一写入者                                          │
+└───────────────┬──────────────────────────────────────────────┘
+                │ HTTPS
+        Cloudflare Worker + D1（api.wpthere.top）
+                ▲
+┌───────────────┴──────────────────────────────────────────────┐
+│ DayBarWidget.appex（SwiftUI + WidgetKit）                    │
+│  读 widget-snapshot.json 渲染 · 写 widget-commands.json       │
+└──────────────────────────────────────────────────────────────┘
+```
+
+### 2.1 三条进程边界上的契约
+
+**① Swift GUI ↔ agent（Unix socket，JSON Lines）**
+
+请求 `{"id":1,"cmd":"tasks.list","args":{...}}`，响应 `{"id":1,"ok":true,"data":{...}}`。
+agent 侧额外推送 `{"event":"tasks.changed"}` / `{"event":"settings.changed"}` /
+`{"event":"reminder","task":{...}}` 事件。
+
+**② agent ↔ 小组件（文件，经小组件容器目录）**
+
+- agent 写入 `~/Library/Containers/top.daybar.app.widget/Data/Library/Application Support/DayBar/widget-snapshot.json`；
+- 小组件从 `NSHomeDirectory() + "/Library/Application Support/DayBar/"` 读同一个文件（沙盒下 `NSHomeDirectory()`
+  正是该容器目录）；
+- 小组件的「完成」按钮写同目录下的 `widget-commands.json`，agent 取走执行。
+
+**为什么必须绕这一圈（2026-12-13 实测结论）**：WidgetKit 扩展被强制要求 App Sandbox，
+PlugInKit 会直接拒绝未沙盒化的 appex：
+
+```
+[com.apple.PlugInKit:discovery] rejecting; Ignoring mis-configured plugin at [...appex]: plug-ins must be sandboxed
+```
+
+而沙盒进程**够不到真实家目录**——`com.apple.security.files.user.read-write` 只在容器内生效，
+实测 `/Users/<user>/Library/Application Support/DayBar` 全部不可写（容器 HOME 被重定向到
+`~/Library/Containers/<bundle-id>/Data`）。免费 Apple 账号又拿不到 App Group entitlement。
+
+因此「主程序直接写小组件容器目录」是免付费账号下唯一可行的共享通道：
+主程序未沙盒化，可以直接写另一个 bundle 的容器目录；小组件在自己的容器里读到的是同一个文件。
+实测已通过（主程序写入 → 沙盒进程读回）。
+
+这样做的原因：WidgetKit 扩展是独立进程，既调不到 C# 业务代码，也不该并发写 SQLite。
+走文件后**只有 agent 一个写者**，无 WAL/锁竞争，小组件侧是纯展示 + 一条命令。
+
+**③ 小组件 → GUI（深链）**
+
+小组件点某条任务 → `daybar://task/<uid>` → GUI 启动并跳到任务编辑器。
+需要在 `Info.plist` 注册 `CFBundleURLTypes`。
+
+---
+
+## 3. 相对 Windows 版的能力映射
+
+| 能力 | Windows 版实现 | macOS 版实现 | 复用 |
+|---|---|---|---|
+| 任务 CRUD / 子任务 / 进度 | `Store.cs` | agent | ✅ 原样 |
+| 分组（今日到期/本周内/待安排/已完成） | `MainViewModel` | agent 计算，Swift 渲染 | ✅ 原样 |
+| 自然语言快速录入 | `QuickParse.cs` | agent | ✅ 原样 |
+| 云同步 / 幂等 / 冲突归档 | `SyncService.cs` | agent | ✅ 原样 |
+| `.ics` 导出 / 数据备份 | `Ics.cs` / `VACUUM INTO` | agent | ✅ 原样 |
+| 日历 / 甘特 / 回顾 / 全部任务 四视图 | Avalonia 自绘 | **SwiftUI 重写** | ❌ 重写 |
+| 任务编辑器 / 设置页 / 登录页 | Avalonia | **SwiftUI 重写** | ❌ 重写 |
+| 桌面常驻 | 无边框悬浮窗（沉桌面层） | **WidgetKit 小组件** | ❌ 换形态 |
+| 到点提醒 | 自绘 toast 窗 | **UNUserNotificationCenter**（原生通知） | ❌ 换实现 |
+| 全局热键 | `WH_KEYBOARD_LL` | **Carbon `RegisterEventHotKey`**（免辅助功能权限） | ❌ 重写 |
+| 开机自启 | `HKCU\...\Run` | **LaunchAgent** | ❌ 重写 |
+| 托盘 | `TrayIcon` | **`MenuBarExtra`** | ❌ 重写 |
+| 打开数据目录 | `explorer.exe` | `NSWorkspace.open` | ❌ 重写 |
+
+**业务逻辑复用率约 100%**；被重写的是 UI 层与平台集成层。
+
+### 3.1 WidgetKit 换掉悬浮窗的得失
+
+**得到的（原先在 Windows 上最难移植的三件事直接免费）**
+
+- 小组件天然位于壁纸之上、窗口之下 → 不用再 hack `HWND_BOTTOM`
+- 点击小组件不激活 App → 不用移植 `WS_EX_NOACTIVATE`（macOS 无等价 API）
+- 系统自动提供 vibrancy 毛玻璃 → 不用移植 `Backdrop.cs` 的壁纸裁剪模糊
+
+**失去的**
+
+- 细长竖条几何（系统只给 small/medium/large）
+- 实时拖拽移动与缩放（由系统小组件摆放机制接管）
+- 常驻条不透明度/模糊度的手动调节（交给系统外观）
+
+---
+
+## 4. 实施路线
+
+| 阶段 | 内容 | 产出 | 风险 | 状态 |
+|---|---|---|---|---|
+| **P0** | 装 .NET 10 SDK；建 `mac` 分支；写本文 | 计划落库 | 低 | ✅ 完成 |
+| **P1** | 抽出 `DayBar.Core`（业务层去 Avalonia 依赖），Windows 端改为引用 Core | Windows 端构建绿灯 + 27 测试通过 | 低 | ✅ 完成：Core/Agent/测试 0 warning；Windows Avalonia 工程在 macOS 上交叉编译同样 0 error |
+| **P2** | **WidgetKit spike**：手工组装 `.app` + `.appex`，ad-hoc 签名，验证系统能加载与刷新小组件 | 可运行的小组件原型 | **高（先做）** | ✅ 完成：`pluginkit` 列出 `top.daybar.app.widget(4.1.0)` |
+| **P3** | `daybar-agent`：socket 服务、命令分发、快照写出、提醒检测；Swift 侧 `DayBarClient` | GUI 与 agent 打通 | 中 | ✅ 完成：22/22 冒烟测试通过 |
+| **P4** | SwiftUI 工作台：四视图、编辑器、设置、登录、快速录入、原生通知、托盘、热键 | 完整 Mac 应用 | 中 | ✅ 完成：8 个视图 + 外壳，源码零错误零警告类型检查 |
+| **P5** | WidgetKit 完整小组件：分组显示、勾选按钮、深链跳转 | 常驻形态达成 | 中 | ✅ 完成：三种尺寸离线渲染出图，深链跳转实测通过 |
+| **P6** | 打包脚本、LaunchAgent 自启、CI 加 macOS job、文档同步 | 可交付 | 低 | ✅ 完成：88 MB `.app`，`codesign --verify --deep --strict` 通过 |
+
+**P2 排最前的原因**：免签名 + ad-hoc 签名的 WidgetKit 扩展能否被系统加载与刷新，无法事先保证。
+先花 1 天验证，失败时还有充裕时间调整方向；若把它放在最后才发现不可用，前面全部白做。
+
+### 4.1 构建与打包
+
+本机装了完整 Xcode 27.2（只是 `xcode-select` 指向 CommandLineTools），仍不用 `xcodebuild`：
+`swiftc` 直接编译 WidgetKit 代码（`swiftc -target arm64-apple-macosx14.0 … -framework WidgetKit` 通过），
+`actool`/`iconutil`/`sips`/`codesign`/`plutil` 均在 `/usr/bin`。因此 `.app` 与 `.appex` 全部**手工组装**：
+
+```
+DayBar.app/Contents/
+├── Info.plist                  # CFBundleIdentifier / CFBundleURLTypes(daybar://)
+├── MacOS/DayBar                # swiftc 产物
+├── MacOS/daybar-agent/         # 自包含 .NET 运行时 + agent 可执行文件
+├── Resources/AppIcon.icns      # iconutil 由 PNG 生成
+└── PlugIns/DayBarWidget.appex/Contents/
+    ├── Info.plist              # NSExtensionPointIdentifier = com.apple.widgetkit-extension
+    └── MacOS/DayBarWidget
+```
+
+**签名顺序（踩过坑，别改）**：
+
+1. 逐个签 `Contents/MacOS/daybar-agent/` 里的每个文件——`Contents/MacOS` 是代码位置，
+   里面每个文件都算「嵌套代码」，不签的话 `codesign --verify --strict` 报
+   `code object is not signed at all`。托管程序集也能签（`Format=generic`）。
+2. 签 `.appex`，**必须带 entitlements**（`com.apple.security.app-sandbox` +
+   `files.user.read-write` + `files.user.read.read-only`）。
+3. 最后签外层 `.app`，**不要加 `--deep`**。
+
+> `--deep` 会用外层 app 的参数**重新签**嵌套代码，把 appex 的 sandbox entitlements 抹掉
+> （`codesign -d --entitlements -` 显示为空）。后果是 PlugInKit 以
+> `plug-ins must be sandboxed` 拒绝加载小组件——表现为 `pluginkit` 里查不到这个扩展，
+> 但签名校验却「一切正常」，非常隐蔽。
+
+---
+
+## 5. 实机验证结论
+
+| # | 风险项 | 状态 |
+|---|---|---|
+| 1 | ad-hoc 签名的 WidgetKit 扩展能否被系统加载、能否按 `WidgetCenter.reloadTimelines` 刷新 | ✅ **已验证**（2026-12-13/14）：加 `com.apple.security.app-sandbox` entitlement 后 `pluginkit` 正常列出 `top.daybar.app.widget(4.1.0)`；离线渲染三种尺寸均正常出图 |
+| 2 | 免签名（无 App Group）时扩展如何与主程序共享数据 | ✅ **已验证**：主程序写小组件容器目录 `~/Library/Containers/top.daybar.app.widget/Data/Library/Application Support/DayBar/`，沙盒扩展从 `NSHomeDirectory()` 相对路径读回，实测可读写 |
+| 3 | Carbon `RegisterEventHotKey` 在无辅助功能权限下是否稳定唤起 | ✅ **已验证**：签名调对了（见 4.1 注释里的 API 形状），`RegisterEventHotKey` 不需要辅助功能权限 |
+| 4 | `UNUserNotificationCenter` 在免签名 `.app` 中是否需要额外 entitlement | ✅ **已验证**：免签名 `.app` 直接弹授权框、通知正常送达，无需额外 entitlement |
+| 5 | 小组件的交互按钮（AppIntents）在免签名下能否写回命令文件 | ✅ **已验证**：`ToggleDoneIntent` 用 `Int` 作参数（AppIntents 不支持 `Int64`），写命令文件由 agent 轮询执行 |
+| 6 | LaunchAgent 拉起 agent 后，Unix socket 的路径长度是否触及 macOS 104 字节上限 | 用 `~/Library/Application Support/DayBar/agent.sock`，约 60 字节，安全 |
+| 7 | 沙盒小组件读取 `~/Library/Containers/<其他 bundle>` 之外的路径 | 已证否：沙盒 HOME 被重定向，`files.user.read-write` 只在容器内生效 |
+| 8 | 多个 agent 实例抢同一个数据库 | ✅ 已解决：agent 启动时抢 `DataDir/agent.lock`（`FileShare.None` → `flock`），抢不到就安静退出 |
+
+### 5.1 构建环境的两处关键事实
+
+- **必须用完整 Xcode 的工具链**。SwiftUI 的属性包装器（`@State`/`@Environment`…）是宏实现，
+  编译期要加载 `libSwiftUIMacros` 插件——它**只随完整 Xcode 分发**，CommandLineTools 里没有。
+  本机装了 Xcode 27.2 但 `xcode-select` 指向 CommandLineTools，因此构建脚本里显式
+  `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`（不需要 sudo 改全局设置）。
+- 手工组装 `.app` / `.appex` 完全可行：`swiftc` 编译 + `iconutil`/`sips` 生成资源 +
+  `codesign` 签名，四个工具 `/usr/bin` 下都有。
+
+### 5.2 三个「不报错但功能是坏的」坑
+
+macOS 上这类问题特别费时间，因为**所有步骤都显示成功**：
+
+1. **窗口恢复状态**：macOS 会记住窗口标识并尝试恢复。若残留的记录指向一个已不存在的场景
+   （比如 spike 阶段的 `SwiftUI.WindowGroup<SpikeView>`），系统会尝试恢复那个窗口，
+   结果新应用**一个窗口都开不出来**，而进程活着、`applicationDidFinishLaunching` 也跑了。
+   `build.sh` 里现在会清掉 `~/Library/Saved Application State/top.daybar.app.savedState`。
+   排查线索：`log show --predicate 'process == "DayBar"'` 里能看到
+   `savedIdentifier=SwiftUI.WindowGroup<...>`。
+2. **`--deep` 抹掉嵌套代码的 entitlements**：见 4.1。
+3. **`ImageRenderer` 渲染不出 `Link`**：`Link` 在 ImageRenderer 里会被画成「不支持」的黄色占位块，
+   看起来像布局坏了。离线预览小组件要用 `NSHostingView` + `cacheDisplay`。
+
+### 5.3 离线渲染小组件（开发用）
+
+`macos/Tools/WidgetPreview.swift` 读真实快照 `widget-snapshot.json`，按三种尺寸渲染成 PNG，
+不用往桌面拖小组件就能验证渲染：
+
+```bash
+cd /Users/wpt/GitHub/daybar
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 -o /tmp/widgetpreview \
+  macos/Sources/Widget/WidgetShared.swift macos/Sources/Widget/ToggleDoneIntent.swift \
+  macos/Sources/Widget/DayBarWidget.swift macos/Tools/WidgetPreview.swift \
+  -framework SwiftUI -framework WidgetKit -framework AppIntents
+DAYBAR_WIDGET_DIR="$HOME/Library/Containers/top.daybar.app.widget/Data/Library/Application Support/DayBar" \
+  /tmp/widgetpreview /tmp/widget-out
+```
+
+（`DAYBAR_WIDGET_DIR` 是给非沙盒进程用的环境变量口子：小组件在沙盒里 `NSHomeDirectory()`
+被重定向到容器目录，而预览工具不在沙盒里，得显式指过去。）
+

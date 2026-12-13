@@ -185,7 +185,7 @@ public static class QuickParse
         sb.Append(hasDeadline ? start.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture) : "无期限");
         if (due.HasValue)
             sb.Append(" → ").Append(due.Value.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture));
-        sb.Append(" · ").Append(cat).Append(" · ").Append(Palette.PriorityLabel(prio));
+        sb.Append(" · ").Append(cat).Append(" · ").Append(TaskLabels.PriorityLabel(prio));
         if (project != null)
             sb.Append(" · #").Append(project);
 

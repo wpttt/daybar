@@ -1,0 +1,372 @@
+import Foundation
+import Combine
+
+// DayBar 客户端：与 daybar-agent（.NET 进程）通过 Unix domain socket 通信。
+//
+// 协议：每行一个 JSON。
+//   请求  {"id":1,"cmd":"tasks.list","args":{...}}
+//   响应  {"id":1,"ok":true,"data":{...}}  /  {"id":1,"ok":false,"error":"..."}
+//   事件  {"event":"tasks.changed"}          （无 id）
+//
+// 设计取舍：业务逻辑全在 C# 端（DayBar.Core），Swift 侧只负责展示与交互，
+// 因此这里的命令面很薄，但足以驱动完整界面。
+
+// MARK: - Unix socket 传输层
+
+final class UnixSocket: @unchecked Sendable {
+    private var fd: Int32 = -1
+    private var buffer = Data()
+
+    var isConnected: Bool { fd >= 0 }
+
+    func connect(path: String) throws {
+        close()
+        let sock = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard sock >= 0 else { throw UnixSocketError.errno("socket") }
+
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = Array(path.utf8)
+        // sockaddr_un.sun_path 是定长 104 字节，超长会被内核拒绝
+        guard pathBytes.count < MemoryLayout.size(ofValue: addr.sun_path) else {
+            Darwin.close(sock)
+            throw UnixSocketError.tooLong(path)
+        }
+        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
+            ptr.withMemoryRebound(to: CChar.self, capacity: pathBytes.count + 1) { dest in
+                for (i, b) in pathBytes.enumerated() { dest[i] = CChar(bitPattern: b) }
+                dest[pathBytes.count] = 0
+            }
+        }
+
+        let len = socklen_t(MemoryLayout<sockaddr_un>.size)
+        let rc = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sap in
+                Darwin.connect(sock, sap, len)
+            }
+        }
+        guard rc == 0 else {
+            let e = errno
+            Darwin.close(sock)
+            throw UnixSocketError.errno("connect", e)
+        }
+        fd = sock
+    }
+
+    func send(_ data: Data) throws {
+        guard fd >= 0 else { throw UnixSocketError.notConnected }
+        var sent = 0
+        try data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+            while sent < data.count {
+                let n = Darwin.send(fd, raw.baseAddress!.advanced(by: sent), data.count - sent, 0)
+                if n <= 0 {
+                    if errno == EINTR { continue }
+                    throw UnixSocketError.errno("send", errno)
+                }
+                sent += n
+            }
+        }
+    }
+
+    /// 阻塞读取一行（以 \n 结尾）。返回 nil 表示对端关闭。
+    func readLine() throws -> Data? {
+        guard fd >= 0 else { throw UnixSocketError.notConnected }
+        var tmp = [UInt8](repeating: 0, count: 8192)
+        while true {
+            if let idx = buffer.firstIndex(of: 0x0A) {
+                let line = buffer.prefix(idx)
+                buffer.removeSubrange(...idx)
+                return Data(line)
+            }
+            let n = recv(fd, &tmp, tmp.count, 0)
+            if n == 0 { return nil }
+            if n < 0 {
+                if errno == EINTR { continue }
+                throw UnixSocketError.errno("recv", errno)
+            }
+            buffer.append(contentsOf: tmp[0..<n])
+        }
+    }
+
+    func close() {
+        if fd >= 0 { Darwin.close(fd); fd = -1 }
+    }
+
+    deinit { close() }
+}
+
+enum UnixSocketError: LocalizedError {
+    case errno(String, Int32 = 0)
+    case tooLong(String)
+    case notConnected
+
+    var errorDescription: String? {
+        switch self {
+        case .errno(let op, let e):
+            return "\(op) 失败：\(String(cString: strerror(e)))（errno \(e)）"
+        case .tooLong(let p):
+            return "socket 路径过长：\(p)"
+        case .notConnected:
+            return "未连接到 agent"
+        }
+    }
+}
+
+// MARK: - 客户端
+
+@MainActor
+final class DayBarClient: ObservableObject {
+    @Published private(set) var connected = false
+    @Published private(set) var tasks: [TaskDTO] = []
+    @Published private(set) var settings = SettingsDTO()
+    @Published private(set) var syncStatus = SyncStatusDTO(state: "disabled")
+    @Published private(set) var conflicts: [ConflictDTO] = []
+    @Published var lastError: String?
+    /// 提醒事件：主程序收到时弹原生通知
+    @Published var pendingReminder: TaskDTO?
+
+    private var socket = UnixSocket()
+    private var nextId = 1
+    private var pending: [Int: CheckedContinuation<JSONValue, Error>] = [:]
+    private var readerThread: Thread?
+    private var reconnectTimer: Timer?
+
+    /// agent 的 socket 路径（agent 未沙盒化，与主程序共享真实家目录）
+    static var socketPath: String {
+        let base = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/DayBar")
+        return base.appendingPathComponent("agent.sock").path
+    }
+
+    // MARK: 生命周期
+
+    func start() {
+        reconnectTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, !self.connected else { return }
+                await self.reconnect()
+            }
+        }
+        Task { await bootstrapAndConnect() }
+    }
+
+    /// 首次启动：把 LaunchAgent 装好并加载（登录自启靠它），然后连上。
+    ///
+    /// 注意这里不能因为「agent 已经在跑」就跳过安装：那个 agent 可能是上次运行
+    /// 残留的孤儿进程（主程序直接 spawn 的），跳过安装就等于丢了开机自启注册。
+    private func bootstrapAndConnect() async {
+        await AgentLauncher.bootstrap()
+        _ = await AgentLauncher.ensureRunning()
+        connectOnce()
+    }
+
+    /// 掉线后的重连：agent 没了就把它拉起来（launchd 的 KeepAlive 也会兜底）。
+    private func reconnect() async {
+        if !AgentLauncher.isRunning() {
+            if AgentLauncher.relaunch() {
+                _ = await AgentLauncher.waitUntilReady()
+            } else {
+                _ = await AgentLauncher.ensureRunning()
+            }
+        }
+        connectOnce()
+    }
+
+    private func connectOnce() {
+        do {
+            try socket.connect(path: DayBarClient.socketPath)
+            connected = true
+            startReader()
+            Task { await reloadAll() }
+        } catch {
+            connected = false
+            // agent 未启动是常态（首次运行/未开机自启），不当作错误弹给用户
+            if lastError == nil { lastError = nil }
+        }
+    }
+
+    private func startReader() {
+        let sock = socket
+        let t = Thread { [weak self] in
+            while true {
+                do {
+                    guard let line = try sock.readLine(), !line.isEmpty else { break }
+                    Task { @MainActor in self?.handle(line) }
+                } catch {
+                    break
+                }
+            }
+            Task { @MainActor in self?.connected = false }
+        }
+        t.name = "daybar.agent.reader"
+        t.start()
+        readerThread = t
+    }
+
+    private func handle(_ line: Data) {
+        guard let resp = try? JSONDecoder().decode(IPCResponse.self, from: line) else { return }
+
+        if let event = resp.event {
+            Task { await handleEvent(event, payload: resp.data) }
+            return
+        }
+        guard let id = resp.id else { return }
+        guard let cont = pending.removeValue(forKey: id) else { return }
+        if resp.ok {
+            cont.resume(returning: resp.data ?? .null)
+        } else {
+            cont.resume(throwing: NSError(
+                domain: "DayBarAgent", code: -1,
+                userInfo: [NSLocalizedDescriptionKey: resp.error ?? "未知错误"]))
+        }
+    }
+
+    private func handleEvent(_ event: String, payload: JSONValue?) async {
+        switch event {
+        case "tasks.changed":
+            await reloadTasks()
+        case "settings.changed":
+            await reloadSettings()
+        case "sync.status":
+            await reloadSync()
+        case "reminder":
+            if let data = payload?.decode(TaskDTO.self) { pendingReminder = data }
+        case "conflict":
+            await reloadConflicts()
+        default:
+            break
+        }
+    }
+
+    // MARK: 调用
+
+    func call(_ cmd: String, _ args: [String: JSONValue]? = nil) async throws -> JSONValue {
+        guard connected else { throw UnixSocketError.notConnected }
+        let id = nextId
+        nextId += 1
+        let req = IPCRequest(id: id, cmd: cmd, args: args)
+        let data = try JSONEncoder().encode(req)
+        var line = data
+        line.append(0x0A)
+
+        return try await withCheckedThrowingContinuation { cont in
+            pending[id] = cont
+            do {
+                try socket.send(line)
+            } catch {
+                pending.removeValue(forKey: id)
+                cont.resume(throwing: error)
+            }
+        }
+    }
+
+    // MARK: 业务封装
+
+    func reloadAll() async {
+        await reloadTasks()
+        await reloadSettings()
+        await reloadSync()
+    }
+
+    func reloadTasks() async {
+        do {
+            let v = try await call("tasks.list")
+            tasks = v.decode([TaskDTO].self) ?? []
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    func reloadSettings() async {
+        do {
+            let v = try await call("settings.get")
+            if let s = v.decode(SettingsDTO.self) { settings = s }
+        } catch { lastError = error.localizedDescription }
+    }
+
+    func reloadSync() async {
+        do {
+            let v = try await call("sync.status")
+            if let s = v.decode(SyncStatusDTO.self) { syncStatus = s }
+        } catch { lastError = error.localizedDescription }
+    }
+
+    func reloadConflicts() async {
+        do {
+            let v = try await call("conflicts.list")
+            conflicts = v.decode([ConflictDTO].self) ?? []
+        } catch { lastError = error.localizedDescription }
+    }
+
+    func addTask(_ t: TaskDTO) async {
+        await mutate("tasks.add", ["task": .of(t)])
+    }
+
+    func updateTask(_ t: TaskDTO) async {
+        await mutate("tasks.update", ["task": .of(t)])
+    }
+
+    func toggleDone(_ t: TaskDTO) async {
+        await mutate("tasks.toggleDone", ["id": .number(Double(t.id))])
+    }
+
+    func removeTask(_ t: TaskDTO) async {
+        await mutate("tasks.remove", ["id": .number(Double(t.id))])
+    }
+
+    func toggleSubtask(taskId: Int64, subtaskId: Int64) async {
+        await mutate("tasks.toggleSubtask", [
+            "taskId": .number(Double(taskId)),
+            "subtaskId": .number(Double(subtaskId)),
+        ])
+    }
+
+    func saveSettings(_ s: SettingsDTO) async {
+        await mutate("settings.save", ["settings": .of(s)])
+    }
+
+    func quickParse(_ text: String) async -> QuickParseDTO? {
+        guard let v = try? await call("quickParse", ["text": .string(text)]) else { return nil }
+        return v.decode(QuickParseDTO.self)
+    }
+
+    func forceSync() async {
+        await mutate("sync.now")
+    }
+
+    func logout() async {
+        await mutate("sync.logout")
+    }
+
+    func login(serverUrl: String, email: String, password: String, inviteCode: String?) async throws {
+        var args: [String: JSONValue] = [
+            "serverUrl": .string(serverUrl),
+            "email": .string(email),
+            "password": .string(password),
+        ]
+        if let inviteCode, !inviteCode.isEmpty { args["inviteCode"] = .string(inviteCode) }
+        _ = try await call("sync.login", args)
+    }
+
+    func exportICS() async -> String? {
+        guard let v = try? await call("export.ics") else { return nil }
+        return v.stringValue
+    }
+
+    func backup() async -> String? {
+        guard let v = try? await call("backup") else { return nil }
+        return v.stringValue
+    }
+
+    func openDataDir() async {
+        _ = try? await call("dataDir")
+    }
+
+    private func mutate(_ cmd: String, _ args: [String: JSONValue]? = nil) async {
+        do {
+            _ = try await call(cmd, args)
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+}

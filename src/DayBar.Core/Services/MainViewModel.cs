@@ -27,13 +27,16 @@ public class MainViewModel
     public string FilterCategory { get; set; } = "全部";
     public bool ShowDone { get; set; }
 
-    public MainViewModel(Store store)
+    /// <param name="themeApplier">
+    /// 主题落地回调，由 UI 层注入（把设置套到调色板）。Core 不依赖 Avalonia，
+    /// 无 UI 的宿主（daybar-agent）传 null 即可。
+    /// </param>
+    public MainViewModel(Store store, Action<AppSettings>? themeApplier = null)
     {
         Store = store;
-        Settings = new AppSettings();
+        Settings = new AppSettings { ThemeApplier = themeApplier };
         Settings.Load(store);
         Settings.Apply();
-        Palette.FontScale = Settings.FontScale;
         Reload();
     }
 
@@ -126,14 +129,12 @@ public class MainViewModel
 
     public void PreviewSettings()
     {
-        Palette.FontScale = Settings.FontScale;
         Settings.Apply();
         SettingsPreview?.Invoke();
     }
 
     public void SaveSettings()
     {
-        Palette.FontScale = Settings.FontScale;
         Settings.Apply();
         Settings.Save(Store);
         SettingsChanged?.Invoke();
@@ -146,7 +147,6 @@ public class MainViewModel
     public void SyncReload()
     {
         Settings.Load(Store);
-        Palette.FontScale = Settings.FontScale;
         Settings.Apply();
         Reload();
         NotifySettings();

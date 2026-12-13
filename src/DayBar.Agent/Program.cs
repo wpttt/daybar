@@ -1,0 +1,261 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using DayBar.Models;
+using DayBar.Services;
+
+namespace DayBar.Agent;
+
+/// <summary>
+/// daybar-agent 入口：macOS 版的后台常驻进程。
+///
+/// 它持有本地数据库并跑同步循环，SwiftUI 主程序与 WidgetKit 小组件都只是它的客户端。
+/// 这样安排的好处：业务逻辑（DayBar.Core）与 Windows 端完全同源，
+/// 且数据库只有一个写入者，不存在多进程并发写的风险。
+///
+/// 启动：LaunchAgent（开机自启）或由主程序按需拉起。
+/// </summary>
+internal static class Program
+{
+    /// <summary>单实例锁的文件句柄。必须保持为静态字段：
+    /// 一旦被 GC 回收，文件锁随之释放，另一个实例就能同时开库。</summary>
+    private static FileStream? _lockFile;
+
+    private static int Main(string[] args)
+    {
+        var dataDir = ArgValue(args, "--data-dir");
+        var widgetDir = ArgValue(args, "--widget-dir");
+        var foreground = args.Contains("--foreground");
+
+        try
+        {
+            if (!string.IsNullOrEmpty(dataDir))
+                AgentPaths.DataDir = Path.GetFullPath(dataDir);
+            if (!string.IsNullOrEmpty(widgetDir))
+                AgentPaths.WidgetSharedDir = Path.GetFullPath(widgetDir);
+            AgentPaths.EnsureDirs();
+            Directory.CreateDirectory(AgentPaths.DataDir);
+
+            if (!TryAcquireLock())
+            {
+                // 已经有实例在跑（主程序拉起 + LaunchAgent 自启可能撞车），安静退出。
+                Log.Info("another agent instance is already running, exiting");
+                return 0;
+            }
+
+            var store = new Store(AgentPaths.DataDir);
+            // 无 UI 宿主：主题落地回调留空（agent 只用设置的数据，不上色）
+            var vm = new MainViewModel(store);
+
+            var sync = new SyncService(new SyncStore(store), store);
+            vm.Sync = sync;
+
+            using var cts = new CancellationTokenSource();
+
+            AgentServer? server = null;
+            WidgetBridge? widget = null;
+            AgentCore? core = null;
+
+            server = new AgentServer(AgentPaths.SocketPath, req => core!.Dispatch(req));
+            widget = new WidgetBridge(() => BuildGroups(vm), cmd => ExecuteWidgetCommand(vm, core!, cmd));
+            core = new AgentCore(store, vm, sync, server, widget);
+
+            // 同步事件 → 广播给 GUI
+            sync.Events.DataChanged += () =>
+            {
+                server.Broadcast("tasks.changed");
+                widget.WriteSnapshot();
+            };
+            sync.Events.StatusChanged += _ => server.Broadcast("sync.status");
+            sync.Events.ConflictOccurred += (entity, id, reason) =>
+            {
+                server.Broadcast("conflict", new ConflictDTO { Entity = entity, EntityId = id, Reason = reason });
+                Log.Info($"sync conflict: {entity}/{id} ({reason})");
+            };
+
+            server.Start();
+            sync.ResumeSession();
+            widget.WriteSnapshot(force: true);
+
+            var reminderThread = new Thread(() => ReminderLoop(vm, core, server, cts.Token))
+            { IsBackground = true, Name = "agent.reminder" };
+            reminderThread.Start();
+
+            var widgetThread = new Thread(() => WidgetLoop(widget, cts.Token))
+            { IsBackground = true, Name = "agent.widget" };
+            widgetThread.Start();
+
+            Log.Info($"agent started, socket={AgentPaths.SocketPath}");
+
+            if (foreground)
+                WaitForExit(cts);
+            else
+                WaitForExit(cts);
+
+            cts.Cancel();
+            sync.Dispose();
+            server.Dispose();
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Log.Err("AgentStartup", ex);
+            Console.Error.WriteLine("daybar-agent 启动失败：" + ex.Message);
+            return 1;
+        }
+    }
+
+    private static void WaitForExit(CancellationTokenSource cts)
+    {
+        var exit = new ManualResetEventSlim(false);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => exit.Set();
+        // launchd 停止服务时发 SIGTERM
+        PosixSignalRegistration.Create(PosixSignal.SIGTERM, ctx => { ctx.Cancel = true; exit.Set(); });
+        PosixSignalRegistration.Create(PosixSignal.SIGINT, ctx => { ctx.Cancel = true; exit.Set(); });
+        exit.Wait();
+        cts.Cancel();
+        // 兜底：SignalReceived 里 Cancel=true 会取消默认终止行为，
+        // 这里确保进程一定退出，否则 launchd 会认为服务还活着。
+        Environment.Exit(0);
+    }
+
+    // MARK: - 单实例锁
+
+    /// <summary>抢占单实例锁。抢不到说明已有 agent 在跑，返回 false 让本进程退出。</summary>
+    private static bool TryAcquireLock()
+    {
+        try
+        {
+            // FileShare.None 在 Unix 上落到 flock(LOCK_EX|LOCK_NB)，互斥有效。
+            _lockFile = new FileStream(
+                AgentPaths.LockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            var pid = Encoding.UTF8.GetBytes(Environment.ProcessId + "\n");
+            _lockFile.Write(pid, 0, pid.Length);
+            _lockFile.Flush();
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // 拿不到锁权限时不阻塞使用，直接放行（最坏情况是重复进程，由 socket 占用兜底）
+            Log.Err("AgentLock", new IOException("lock file not accessible"));
+            return true;
+        }
+    }
+
+    // MARK: - 提醒
+
+    /// <summary>到期检测：找到该提醒的任务就推事件给主程序（由主程序弹原生通知）。</summary>
+    private static void ReminderLoop(MainViewModel vm, AgentCore core, AgentServer server, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                if (vm.Settings.RemindEnabled)
+                {
+                    var due = TaskReminder.FindDue(vm.Tasks, DateTime.Now);
+                    if (due != null)
+                    {
+                        // 落提醒状态，避免 20 秒一次地重复推
+                        var draft = due.Clone();
+                        draft.RemindedAt = DateTime.Now;
+                        vm.Update(draft);
+                        server.Broadcast("reminder", AgentCore.ToDto(draft));
+                        core.AfterChange();
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Err("Reminder", ex);
+            }
+            Thread.Sleep(20_000);
+        }
+    }
+
+    // MARK: - 小组件
+
+    private static void WidgetLoop(WidgetBridge widget, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            { widget.PollCommands(); }
+            catch (Exception ex) { Log.Err("WidgetLoop", ex); }
+            Thread.Sleep(1000);
+        }
+    }
+
+    /// <summary>组装小组件快照的四个分组（与 Windows 常驻条一致）。</summary>
+    private static List<TaskGroupDTO> BuildGroups(MainViewModel vm)
+    {
+        return new List<TaskGroupDTO>
+        {
+            Group("today", "今日到期", vm.Today),
+            Group("week", "本周内", vm.ThisWeek),
+            Group("recent", "待安排", vm.Recent),
+            Group("done", "已完成", vm.Done.Take(20)),
+        };
+    }
+
+    private static TaskGroupDTO Group(string key, string title, IEnumerable<TaskItem> tasks)
+    {
+        return new TaskGroupDTO
+        {
+            Key = key,
+            Title = title,
+            Tasks = tasks.Select(t => new WidgetTaskDTO
+            {
+                Id = t.Id,
+                Uid = t.Uid,
+                Title = t.Title,
+                Category = t.Category,
+                Priority = t.Priority,
+                HasDeadline = t.HasDeadline,
+                DueAt = IpcJson.Ms(t.DueAt),
+                IsDone = t.IsDone,
+            }).ToList(),
+        };
+    }
+
+    private static void ExecuteWidgetCommand(MainViewModel vm, AgentCore core, WidgetCommand cmd)
+    {
+        Log.Info($"widget exec op={cmd.Op} id={cmd.Id} vmTasks={vm.Tasks.Count}");
+        switch (cmd.Op)
+        {
+            case "toggleDone":
+                {
+                    var t = vm.Tasks.FirstOrDefault(x => x.Id == cmd.Id);
+                    Log.Info($"widget toggleDone found={(t != null)}");
+                    if (t == null)
+                        break;
+                    vm.ToggleDone(t);
+                    core.AfterChange();
+                    break;
+                }
+            case "openTask":
+                // 深链由主程序处理（agent 不弹窗）
+                break;
+        }
+    }
+
+    // MARK: - 参数
+
+    private static string? ArgValue(string[] args, string name)
+    {
+        for (int i = 0; i < args.Length - 1; i++)
+        {
+            if (args[i] == name)
+                return args[i + 1];
+        }
+        return null;
+    }
+}

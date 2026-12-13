@@ -36,7 +36,8 @@ public partial class App : Application
             try
             {
                 var store = new Store();
-                var vm = new MainViewModel(store);
+                // 主题落地回调由 UI 层注入：Core 不依赖 Avalonia，调色板怎么上色在这一侧决定。
+                var vm = new MainViewModel(store, Palette.ApplySettings);
                 if (Environment.GetEnvironmentVariable("DAYBAR_THEME") == "dark")
                     vm.Settings.DarkTheme = true;
                 if (Environment.GetEnvironmentVariable("DAYBAR_THEME") == "light")

@@ -1,0 +1,201 @@
+import Foundation
+
+// DayBar 数据模型 —— 与 C# 端 daybar-agent 的 IPC 契约一一对应。
+//
+// 约定：
+//   · 日期一律用「epoch 毫秒」(Int64?)，避免时区与格式歧义；
+//   · 字段名用 camelCase，与 C# 的 JsonPropertyName 对齐；
+//   · 任务用 uid（跨设备稳定 id）做身份，本地 id 只在本机有效。
+
+// MARK: - 任务
+
+struct SubtaskDTO: Codable, Identifiable, Hashable {
+    var id: Int64
+    var uid: String
+    var title: String
+    var isDone: Bool
+    var doneAt: Int64?
+}
+
+struct TaskDTO: Codable, Identifiable, Hashable {
+    var id: Int64
+    var uid: String
+    var title: String
+    var notes: String
+    var category: String
+    /// 0 高 / 1 中 / 2 低
+    var priority: Int
+    var project: String?
+    /// false = 「最近完成即可」，不设截止
+    var hasDeadline: Bool
+    var startAt: Int64?
+    var dueAt: Int64?
+    var softDue: Int64?
+    var isDone: Bool
+    var doneAt: Int64?
+    var createdAt: Int64?
+    var subtasks: [SubtaskDTO]
+
+    var deadline: Date? { dueAt.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
+    var start: Date? { startAt.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
+    var soft: Date? { softDue.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
+    var isOverdue: Bool {
+        guard !isDone, hasDeadline, let due = deadline else { return false }
+        return due < Date()
+    }
+    var priorityLabel: String {
+        switch priority {
+        case 0: return "高"
+        case 1: return "中"
+        default: return "低"
+        }
+    }
+    /// 子任务完成比例（0...1）；无子任务时按自身完成状态。
+    var progress: Double {
+        guard !subtasks.isEmpty else { return isDone ? 1 : 0 }
+        let done = subtasks.filter(\.isDone).count
+        return Double(done) / Double(subtasks.count)
+    }
+}
+
+// MARK: - 设置
+
+struct SettingsDTO: Codable {
+    var fontScale: Double = 1.0
+    var darkTheme: Bool = false
+    var textColorIndex: Int = 0
+    var leftNavCollapsed: Bool = false
+    var remindEnabled: Bool = true
+    var sidebarOpacity: Double = 0.72
+    var sidebarBlur: Double = 0
+    var sidebarRowGap: Double = 6
+    var sidebarTintMode: Int = 0
+    var sidebarLocked: Bool = true
+    var sidebarCalendarMode: Bool = false
+}
+
+// MARK: - 同步状态
+
+struct SyncStatusDTO: Codable {
+    /// disabled / idle / syncing / error / conflict
+    var state: String
+    var serverUrl: String?
+    var account: String?
+    var lastSyncAt: Int64?
+    var lastError: String?
+    var pendingOps: Int?
+}
+
+struct ConflictDTO: Codable, Identifiable {
+    var entity: String
+    var entityId: String
+    var reason: String
+    var at: Int64?
+    var payload: String?
+
+    var id: String { "\(entity)/\(entityId)/\(reason)" }
+}
+
+// MARK: - 自然语言录入的解析结果
+
+struct QuickParseDTO: Codable {
+    var title: String
+    var hasDeadline: Bool
+    var startAt: Int64?
+    var dueAt: Int64?
+    var category: String
+    var priority: Int
+    var project: String?
+    /// 给用户看的解析摘要（与 Windows 版一致）
+    var summary: String
+}
+
+// MARK: - IPC 信封
+
+struct IPCRequest: Codable {
+    var id: Int
+    var cmd: String
+    var args: [String: JSONValue]?
+}
+
+struct IPCResponse: Codable {
+    var id: Int?
+    var ok: Bool
+    var data: JSONValue?
+    var error: String?
+    /// 事件推送时携带（无 id）
+    var event: String?
+}
+
+/// 任意 JSON 值——IPC 参数与返回都用它承载，避免为每个命令定义一堆包装类型。
+enum JSONValue: Codable {
+    case null
+    case bool(Bool)
+    case number(Double)
+    case string(String)
+    case array([JSONValue])
+    case object([String: JSONValue])
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let v = try? c.decode(Bool.self) { self = .bool(v) }
+        else if let v = try? c.decode(Double.self) { self = .number(v) }
+        else if let v = try? c.decode(String.self) { self = .string(v) }
+        else if let v = try? c.decode([JSONValue].self) { self = .array(v) }
+        else { self = .object(try c.decode([String: JSONValue].self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .null: try c.encodeNil()
+        case .bool(let v): try c.encode(v)
+        case .number(let v): try c.encode(v)
+        case .string(let v): try c.encode(v)
+        case .array(let v): try c.encode(v)
+        case .object(let v): try c.encode(v)
+        }
+    }
+
+    // MARK: 取值便捷方法
+
+    var stringValue: String? { if case .string(let v) = self { return v }; return nil }
+    var boolValue: Bool? { if case .bool(let v) = self { return v }; return nil }
+    var numberValue: Double? { if case .number(let v) = self { return v }; return nil }
+    var intValue: Int? { numberValue.map { Int($0) } }
+    var int64Value: Int64? { numberValue.map { Int64($0) } }
+    var arrayValue: [JSONValue]? { if case .array(let v) = self { return v }; return nil }
+    var objectValue: [String: JSONValue]? { if case .object(let v) = self { return v }; return nil }
+
+    /// 解析成具体类型。
+    func decode<T: Decodable>(_ type: T.Type) -> T? {
+        guard let data = try? JSONEncoder().encode(self) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+
+    // MARK: 构造便捷方法
+
+    static func of<T: Encodable>(_ value: T) -> JSONValue {
+        guard let data = try? JSONEncoder().encode(value),
+              let v = try? JSONDecoder().decode(JSONValue.self, from: data)
+        else { return .null }
+        return v
+    }
+}
+
+// MARK: - 日期工具
+
+enum Epoch {
+    /// 毫秒时间戳 → Date
+    static func date(_ ms: Int64?) -> Date? {
+        guard let ms else { return nil }
+        return Date(timeIntervalSince1970: Double(ms) / 1000)
+    }
+
+    /// Date → 毫秒时间戳
+    static func ms(_ d: Date?) -> Int64? {
+        guard let d else { return nil }
+        return Int64((d.timeIntervalSince1970 * 1000).rounded())
+    }
+}

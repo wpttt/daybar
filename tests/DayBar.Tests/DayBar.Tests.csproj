@@ -1,7 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <!--
+      测试的是业务层（DayBar.Core），不碰 UI。
+      因此这里用 net10.0 而不是 net10.0-windows：
+      测试可以在 macOS 与 Linux 上跑，CI 也能多平台回归。
+    -->
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>14.0</LangVersion>
@@ -18,7 +23,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\DayBar\DayBar.csproj" />
+    <ProjectReference Include="..\..\src\DayBar.Core\DayBar.Core.csproj" />
   </ItemGroup>
 
   <ItemGroup>

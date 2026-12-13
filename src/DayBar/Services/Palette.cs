@@ -139,7 +139,23 @@ public static class Palette
 
     public static Color PriorityColor(int p) => p switch { 0 => Red, 1 => Color.Parse("#D69A2D"), _ => Text3 };
 
-    public static string PriorityLabel(int p) => p switch { 0 => "高", 1 => "中", _ => "低" };
+    public static string PriorityLabel(int p) => TaskLabels.PriorityLabel(p);
 
-    public static string[] Categories => new[] { "工作", "学习", "生活", "个人" };
+    public static string[] Categories => TaskLabels.Categories;
+
+    /// <summary>
+    /// 把 AppSettings 套到调色板上。
+    /// UI 层注入给 Core 的「主题落地回调」——Core 不认识 Avalonia 的 Color，
+    /// 具体怎么上色由这一侧决定（见 DayBar.Core.Services.AppSettings.ThemeApplier）。
+    /// </summary>
+    public static void ApplySettings(AppSettings s)
+    {
+        FontScale = s.FontScale;
+        ApplyTheme(s.DarkTheme);
+        var idx = Math.Clamp(s.TextColorIndex, 0, TextChoices.Length - 1);
+        // 深色主题下默认用白字，避免黑字看不见
+        if (s.DarkTheme && idx < 4)
+            idx += 4;
+        ApplyTextColor(TextChoices[idx]);
+    }
 }

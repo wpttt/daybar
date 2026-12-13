@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, mac]
   pull_request:
   workflow_dispatch:
 
@@ -50,4 +50,50 @@ jobs:
         with:
           name: DayBar-win-x64
           path: artifacts/publish/win-x64
+          retention-days: 7
+
+  # macOS 原生版：SwiftUI 工作台 + WidgetKit 小组件 + daybar-agent。
+  #
+  # 与 Windows job 的分工：
+  #   · Avalonia 主程序是 net10.0-windows，只能在 Windows 上编，所以这里不碰它；
+  #   · 业务层 DayBar.Core、后台进程 DayBar.Agent、测试工程都是跨平台的，两边都跑；
+  #   · Swift 源码在这里做类型检查 + 打包 .app。
+  build-test-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: |
+            src/DayBar.Core/packages.lock.json
+            src/DayBar.Agent/packages.lock.json
+            tests/DayBar.Tests/packages.lock.json
+      - name: Restore
+        run: dotnet restore src/DayBar.Agent/DayBar.Agent.csproj
+      - name: Build with warnings as errors
+        run: |
+          dotnet build src/DayBar.Core/DayBar.Core.csproj -c Release -warnaserror
+          dotnet build src/DayBar.Agent/DayBar.Agent.csproj -c Release -warnaserror
+      - name: Run tests
+        run: dotnet test tests/DayBar.Tests/DayBar.Tests.csproj -c Release
+      - name: Type-check Swift sources
+        run: |
+          swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 -typecheck \
+            macos/Sources/Shared/*.swift macos/Sources/App/*.swift
+          swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 -typecheck \
+            macos/Sources/Widget/*.swift
+      - name: Build the .app bundle
+        run: ./macos/build.sh artifacts/macos
+      - name: Verify the widget extension is registered
+        run: |
+          # 免签名的 appex 也必须能被 PlugInKit 接受，否则小组件在桌面上出不来
+          codesign -d --entitlements - artifacts/macos/DayBar.app/Contents/PlugIns/DayBarWidget.appex 2>&1 \
+            | grep -q "com.apple.security.app-sandbox"
+          codesign --verify --deep --strict artifacts/macos/DayBar.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DayBar-macos-arm64
+          path: artifacts/macos/DayBar.app
           retention-days: 7

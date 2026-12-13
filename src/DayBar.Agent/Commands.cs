@@ -1,0 +1,418 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using DayBar.Models;
+using DayBar.Services;
+
+namespace DayBar.Agent;
+
+/// <summary>
+/// 命令分发：把 socket 上的请求翻译成 DayBar.Core 的调用。
+///
+/// 这一层刻意做得很薄——所有业务规则（分组、自然语言解析、同步、冲突处理、
+/// .ics 导出、备份）都在 DayBar.Core 里，与 Windows 端共用同一份实现，
+/// 这里只负责参数搬运与结果整形。
+/// </summary>
+internal sealed class AgentCore
+{
+    private readonly Store _store;
+    private readonly MainViewModel _vm;
+    private readonly SyncService _sync;
+    private readonly AgentServer _server;
+    private readonly WidgetBridge _widget;
+    private readonly object _gate = new();
+
+    public AgentCore(Store store, MainViewModel vm, SyncService sync, AgentServer server, WidgetBridge widget)
+    {
+        _store = store;
+        _vm = vm;
+        _sync = sync;
+        _server = server;
+        _widget = widget;
+    }
+
+    public IpcResponse Dispatch(IpcRequest req)
+    {
+        lock (_gate)
+        {
+            return req.Cmd switch
+            {
+                "tasks.list" => Ok(TaskList()),
+                "tasks.add" => TasksAdd(req),
+                "tasks.update" => TasksUpdate(req),
+                "tasks.toggleDone" => TasksToggleDone(req),
+                "tasks.remove" => TasksRemove(req),
+                "tasks.toggleSubtask" => TasksToggleSubtask(req),
+                "settings.get" => Ok(ToDto(_vm.Settings)),
+                "settings.save" => SettingsSave(req),
+                "quickParse" => QuickParse(req),
+                "sync.status" => Ok(SyncStatus()),
+                "sync.login" => SyncLogin(req),
+                "sync.register" => SyncRegister(req),
+                "sync.logout" => SyncLogout(),
+                "sync.now" => SyncNow(),
+                "conflicts.list" => Ok(ConflictList()),
+                "export.ics" => ExportIcs(),
+                "backup" => Backup(),
+                "dataDir" => Ok(AgentPaths.DataDir),
+                "ping" => Ok("pong"),
+                _ => Fail($"未知命令：{req.Cmd}"),
+            };
+        }
+    }
+
+    // MARK: - 任务
+
+    private List<TaskDTO> TaskList()
+    {
+        // 读内存里的列表（MainViewModel 已在数据变化时 Reload）
+        return _vm.Tasks.Select(ToDto).ToList();
+    }
+
+    private IpcResponse TasksAdd(IpcRequest req)
+    {
+        var dto = Read<TaskDTO>(req, "task");
+        if (dto == null)
+            return Fail("缺少 task 参数");
+
+        var t = new TaskItem
+        {
+            Uid = string.IsNullOrEmpty(dto.Uid) ? SyncJson.NewUid() : dto.Uid,
+            Title = dto.Title,
+            Notes = dto.Notes,
+            Category = dto.Category,
+            Priority = dto.Priority,
+            Project = dto.Project,
+            HasDeadline = dto.HasDeadline,
+            StartAt = IpcJson.FromMs(dto.StartAt),
+            DueAt = IpcJson.FromMs(dto.DueAt),
+            SoftDue = IpcJson.FromMs(dto.SoftDue),
+            CreatedAt = DateTime.Now,
+        };
+        foreach (var s in dto.Subtasks)
+        {
+            t.Subtasks.Add(new Subtask
+            {
+                Uid = string.IsNullOrEmpty(s.Uid) ? SyncJson.NewUid() : s.Uid,
+                Title = s.Title,
+                IsDone = s.IsDone,
+                DoneAt = IpcJson.FromMs(s.DoneAt),
+            });
+        }
+        _vm.Add(t);
+        AfterChange();
+        return Ok(t.Id);
+    }
+
+    private IpcResponse TasksUpdate(IpcRequest req)
+    {
+        var dto = Read<TaskDTO>(req, "task");
+        if (dto == null)
+            return Fail("缺少 task 参数");
+
+        var current = _vm.Tasks.FirstOrDefault(x => x.Id == dto.Id);
+        if (current == null)
+            return Fail($"任务不存在：{dto.Id}");
+
+        var draft = current.Clone();
+        draft.Title = dto.Title;
+        draft.Notes = dto.Notes;
+        draft.Category = dto.Category;
+        draft.Priority = dto.Priority;
+        draft.Project = dto.Project;
+        draft.HasDeadline = dto.HasDeadline;
+        draft.StartAt = IpcJson.FromMs(dto.StartAt);
+        draft.DueAt = IpcJson.FromMs(dto.DueAt);
+        draft.SoftDue = IpcJson.FromMs(dto.SoftDue);
+        draft.Subtasks.Clear();
+        foreach (var s in dto.Subtasks)
+        {
+            draft.Subtasks.Add(new Subtask
+            {
+                Id = s.Id,
+                Uid = string.IsNullOrEmpty(s.Uid) ? SyncJson.NewUid() : s.Uid,
+                Title = s.Title,
+                IsDone = s.IsDone,
+                DoneAt = IpcJson.FromMs(s.DoneAt),
+            });
+        }
+
+        _vm.Update(draft);
+        AfterChange();
+        return Ok(true);
+    }
+
+    private IpcResponse TasksToggleDone(IpcRequest req)
+    {
+        var id = ReadLong(req, "id");
+        var t = _vm.Tasks.FirstOrDefault(x => x.Id == id);
+        if (t == null)
+            return Fail($"任务不存在：{id}");
+        _vm.ToggleDone(t);
+        AfterChange();
+        return Ok(true);
+    }
+
+    private IpcResponse TasksRemove(IpcRequest req)
+    {
+        var id = ReadLong(req, "id");
+        var t = _vm.Tasks.FirstOrDefault(x => x.Id == id);
+        if (t == null)
+            return Fail($"任务不存在：{id}");
+        _vm.Remove(t);
+        AfterChange();
+        return Ok(true);
+    }
+
+    private IpcResponse TasksToggleSubtask(IpcRequest req)
+    {
+        var taskId = ReadLong(req, "taskId");
+        var subId = ReadLong(req, "subtaskId");
+        var t = _vm.Tasks.FirstOrDefault(x => x.Id == taskId);
+        if (t == null)
+            return Fail($"任务不存在：{taskId}");
+        var s = t.Subtasks.FirstOrDefault(x => x.Id == subId);
+        if (s == null)
+            return Fail($"子任务不存在：{subId}");
+        _vm.ToggleSubtask(t, s);
+        AfterChange();
+        return Ok(true);
+    }
+
+    // MARK: - 设置
+
+    private IpcResponse SettingsSave(IpcRequest req)
+    {
+        var dto = Read<SettingsDTO>(req, "settings");
+        if (dto == null)
+            return Fail("缺少 settings 参数");
+
+        var s = _vm.Settings;
+        s.FontScale = dto.FontScale;
+        s.DarkTheme = dto.DarkTheme;
+        s.TextColorIndex = dto.TextColorIndex;
+        s.LeftNavCollapsed = dto.LeftNavCollapsed;
+        s.RemindEnabled = dto.RemindEnabled;
+        s.SidebarOpacity = dto.SidebarOpacity;
+        s.SidebarBlur = dto.SidebarBlur;
+        s.SidebarRowGap = dto.SidebarRowGap;
+        s.SidebarTintMode = dto.SidebarTintMode;
+        s.SidebarLocked = dto.SidebarLocked;
+        s.SidebarCalendarMode = dto.SidebarCalendarMode;
+        _vm.SaveSettings();
+        _server.Broadcast("settings.changed");
+        _widget.WriteSnapshot();
+        return Ok(true);
+    }
+
+    // MARK: - 自然语言录入
+
+    private IpcResponse QuickParse(IpcRequest req)
+    {
+        var text = ReadString(req, "text") ?? "";
+        var r = DayBar.Services.QuickParse.Parse(text);
+        return Ok(new QuickParseDTO
+        {
+            Title = r.Title,
+            HasDeadline = r.HasDeadline,
+            StartAt = IpcJson.Ms(r.Start),
+            DueAt = IpcJson.Ms(r.Due),
+            Category = r.Category,
+            Priority = r.Priority,
+            Project = r.Project,
+            Summary = r.Summary,
+        });
+    }
+
+    // MARK: - 同步
+
+    private SyncStatusDTO SyncStatus()
+    {
+        return new SyncStatusDTO
+        {
+            State = _sync.Status.ToString().ToLowerInvariant(),
+            ServerUrl = _sync.SavedServerUrl(),
+            Account = string.IsNullOrEmpty(_sync.AccountEmail) ? null : _sync.AccountEmail,
+            LastSyncAt = IpcJson.Ms(_sync.LastSyncAt),
+            LastError = _sync.LastError,
+            PendingOps = _sync.PendingOps(),
+        };
+    }
+
+    private IpcResponse SyncLogin(IpcRequest req)
+    {
+        var url = ReadString(req, "serverUrl") ?? "";
+        var email = ReadString(req, "email") ?? "";
+        var password = ReadString(req, "password") ?? "";
+        var invite = ReadString(req, "inviteCode");
+
+        AuthResult result;
+        if (string.IsNullOrEmpty(invite))
+            result = _sync.LoginAsync(url, email, password).GetAwaiter().GetResult();
+        else
+            result = _sync.RegisterAsync(url, email, password, null, invite).GetAwaiter().GetResult();
+
+        if (!result.Success)
+            return Fail(result.Error);
+        AfterChange();
+        return Ok(true);
+    }
+
+    private IpcResponse SyncRegister(IpcRequest req)
+    {
+        var url = ReadString(req, "serverUrl") ?? "";
+        var email = ReadString(req, "email") ?? "";
+        var password = ReadString(req, "password") ?? "";
+        var name = ReadString(req, "displayName");
+        var invite = ReadString(req, "inviteCode");
+
+        var result = _sync.RegisterAsync(url, email, password, name, invite).GetAwaiter().GetResult();
+        if (!result.Success)
+            return Fail(result.Error);
+        AfterChange();
+        return Ok(true);
+    }
+
+    private IpcResponse SyncLogout()
+    {
+        _sync.LogoutAsync().GetAwaiter().GetResult();
+        AfterChange();
+        return Ok(true);
+    }
+
+    private IpcResponse SyncNow()
+    {
+        _sync.RequestSoon();
+        return Ok(true);
+    }
+
+    private List<ConflictDTO> ConflictList()
+    {
+        return _sync.ListConflicts().Select(c => new ConflictDTO
+        {
+            Entity = c.Entity,
+            EntityId = c.EntityId,
+            Reason = c.Reason,
+            At = IpcJson.Ms(c.CreatedAt),
+            Payload = c.LocalPayload,
+        }).ToList();
+    }
+
+    // MARK: - 导出与备份
+
+    private IpcResponse ExportIcs()
+    {
+        var path = Path.Combine(AgentPaths.DataDir, $"daybar-{DateTime.Now:yyyyMMdd-HHmm}.ics");
+        var ics = Ics.Build(_vm.Tasks);
+        File.WriteAllText(path, ics);
+        return Ok(path);
+    }
+
+    private IpcResponse Backup()
+    {
+        var path = Path.Combine(AgentPaths.DataDir, $"backup-{DateTime.Now:yyyyMMdd-HHmmss-fff}.db");
+        _store.Backup(path);
+        return Ok(path);
+    }
+
+    // MARK: - 变更后的统一收尾
+
+    /// <summary>数据变了：广播给 GUI、刷新小组件快照。</summary>
+    public void AfterChange()
+    {
+        _server.Broadcast("tasks.changed");
+        _widget.WriteSnapshot();
+    }
+
+    // MARK: - DTO 映射
+
+    internal static TaskDTO ToDto(TaskItem t) => new()
+    {
+        Id = t.Id,
+        Uid = t.Uid,
+        Title = t.Title,
+        Notes = t.Notes,
+        Category = t.Category,
+        Priority = t.Priority,
+        Project = t.Project,
+        HasDeadline = t.HasDeadline,
+        StartAt = IpcJson.Ms(t.StartAt),
+        DueAt = IpcJson.Ms(t.DueAt),
+        SoftDue = IpcJson.Ms(t.SoftDue),
+        IsDone = t.IsDone,
+        DoneAt = IpcJson.Ms(t.DoneAt),
+        CreatedAt = IpcJson.Ms(t.CreatedAt),
+        Subtasks = t.Subtasks.Select(s => new SubtaskDTO
+        {
+            Id = s.Id,
+            Uid = s.Uid,
+            Title = s.Title,
+            IsDone = s.IsDone,
+            DoneAt = IpcJson.Ms(s.DoneAt),
+        }).ToList(),
+    };
+
+    internal static SettingsDTO ToDto(AppSettings s) => new()
+    {
+        FontScale = s.FontScale,
+        DarkTheme = s.DarkTheme,
+        TextColorIndex = s.TextColorIndex,
+        LeftNavCollapsed = s.LeftNavCollapsed,
+        RemindEnabled = s.RemindEnabled,
+        SidebarOpacity = s.SidebarOpacity,
+        SidebarBlur = s.SidebarBlur,
+        SidebarRowGap = s.SidebarRowGap,
+        SidebarTintMode = s.SidebarTintMode,
+        SidebarLocked = s.SidebarLocked,
+        SidebarCalendarMode = s.SidebarCalendarMode,
+    };
+
+    // MARK: - 参数读取
+
+    private static IpcResponse Ok(object? data)
+    {
+        var resp = new IpcResponse { Ok = true };
+        if (data != null)
+            resp.Data = JsonSerializer.SerializeToElement(data, IpcJson.Options);
+        return resp;
+    }
+
+    private static IpcResponse Fail(string error) => new() { Ok = false, Error = error };
+
+    private static JsonElement? Args(IpcRequest req) =>
+        req.Args.HasValue && req.Args.Value.ValueKind == JsonValueKind.Object ? req.Args.Value : null;
+
+    private static T? Read<T>(IpcRequest req, string key) where T : class
+    {
+        var args = Args(req);
+        if (args == null || !args.Value.TryGetProperty(key, out var el))
+            return null;
+        if (el.ValueKind != JsonValueKind.Object)
+            return null;
+        return el.Deserialize<T>(IpcJson.Options);
+    }
+
+    private static string? ReadString(IpcRequest req, string key)
+    {
+        var args = Args(req);
+        if (args == null || !args.Value.TryGetProperty(key, out var el))
+            return null;
+        return el.ValueKind == JsonValueKind.String ? el.GetString() : null;
+    }
+
+    private static long ReadLong(IpcRequest req, string key)
+    {
+        var args = Args(req);
+        if (args == null || !args.Value.TryGetProperty(key, out var el))
+            return 0;
+        if (el.ValueKind == JsonValueKind.Number)
+            return el.GetInt64();
+        if (el.ValueKind == JsonValueKind.String && long.TryParse(el.GetString(), out var v))
+            return v;
+        return 0;
+    }
+}

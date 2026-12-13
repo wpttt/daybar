@@ -163,6 +163,74 @@ v3.7 历史包：`release/DayBar-3.7-win64.zip`。
 | `DAYBAR_QUICKADD=1` | 启动即打开快速录入窗（验收用） |
 | `DAYBAR_TOAST_SEC=90` | 提醒卡自动关闭秒数（默认 12，调试可加长） |
 
+## macOS 原生版（v4.1）
+
+macOS 上是**原生 SwiftUI 重写版**：工作台 + WidgetKit 桌面小组件，与 Windows 版功能对等
+（日历 / 甘特图 / 全部任务 / 已完成 / 回顾与总结 / 设置、云同步、到期提醒、全局热键、登录自启）。
+
+**常驻形态的差别**：Windows 端是自绘的贴边悬浮条；macOS 端换成**系统桌面小组件**
+（小 / 中 / 大三种尺寸，分「今日到期 / 本周内 / 待安排 / 已完成」四组，可直接勾选完成，
+点标题唤起主程序编辑）。
+
+### 架构：一个业务层，两个前端
+
+```
+src/DayBar.Core/     业务层（数据 / 同步 / 自然语言解析 / ics 导出）——Windows 与 macOS 共用
+src/DayBar/          Windows 端 Avalonia 界面（net10.0-windows）
+src/DayBar.Agent/    macOS 后台进程 daybar-agent（.NET）：持库、跑同步、提供 socket
+macos/Sources/       macOS 前端（SwiftUI 工作台 + WidgetKit 小组件）
+```
+
+macOS 端**不重写业务逻辑**：agent 是一个独立的 .NET 进程，SwiftUI 主程序和小组件都是它的客户端，
+通过 Unix domain socket 通信（一行一个 JSON）。这样同步协议里那些微妙逻辑（outbox 按 `created_at`
+折叠、首次同步「先拉后推」的引导顺序……）跟 Windows 端是**同一份代码、同一批测试**，
+不存在「两个实现行为不一致」的隐患。代价是 `.app` 里带了一份 .NET 运行时（自包含发布，约 88 MB）。
+
+### 构建
+
+需要 **.NET 10 SDK** + **完整 Xcode**（SwiftUI 的 `@State`/`@Environment` 是宏实现，
+编译期要加载 `libSwiftUIMacros` 插件，只随完整 Xcode 分发）。脚本会自动把 `DEVELOPER_DIR`
+指向 `/Applications/Xcode.app`，不用改全局 `xcode-select`。
+
+```bash
+# 一条命令产出 dist/macos/DayBar.app（含 agent、图标、签名）
+./macos/build.sh
+
+# 只做类型检查（改完 Swift 源码快速验证）
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 -typecheck \
+  macos/Sources/Shared/*.swift macos/Sources/App/*.swift
+swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 -typecheck \
+  macos/Sources/Widget/*.swift
+```
+
+产物是 **ad-hoc 签名的免签名版**（自用分发，不公证）。首次运行后：
+主程序会写入 `~/Library/LaunchAgents/top.daybar.app.agent.plist` 并用 `launchctl` 加载，
+**登录自启**由此生效；agent 挂了由 launchd 自动重启（主程序退出不影响同步，小组件照样是新的）。
+
+### macOS 上的数据位置
+
+| 内容 | 路径 |
+|---|---|
+| 数据库 | `~/Library/Application Support/DayBar/daybar.db`（与 Windows 端同一套结构，可同步） |
+| socket | `~/Library/Application Support/DayBar/agent.sock` |
+| 小组件快照 | `~/Library/Containers/top.daybar.app.widget/Data/Library/Application Support/DayBar/widget-snapshot.json` |
+| 日志 | `~/Library/Application Support/DayBar/error.log` |
+
+免签名的 App 拿不到 App Group entitlement，所以小组件与主程序**不共享容器**，
+而是「主程序直接写小组件的容器目录」——两者指向同一个文件，实测可读写。
+
+### 快捷键与深链
+
+| 操作 | macOS |
+|---|---|
+| 快速录入 | `Ctrl + Option + D`（Carbon 热键，**不需要**辅助功能权限） |
+| 立即同步 | `Cmd + Shift + R` |
+| 快速录入面板 | `Cmd + Shift + D` |
+| 打开某条任务 | `daybar://task/<uid>`（小组件点标题即走这条） |
+
+架构决策与踩坑记录见 [`docs/macOS开发计划.md`](docs/macOS开发计划.md)。
+
 ## 数据位置
 
 `%LOCALAPPDATA%\DayBar\daybar.db`（SQLite）。删除该文件会重新生成示例数据。测试和 UI 自动化可用 `DAYBAR_DATA_DIR` 指向隔离目录。
@@ -179,6 +247,19 @@ v3.7 历史包：`release/DayBar-3.7-win64.zip`。
 
 ```
 .github/workflows/ci.yml  Windows 锁定还原、格式、零警告构建、测试、漏洞检查、发布验收
+                        （另有 macOS job：Core/Agent/测试 + Swift 类型检查 + .app 打包）
+src/DayBar.Core/        业务层（Windows 与 macOS 共用，不依赖任何 UI 框架）
+  Models/TaskItem.cs    任务 / 子任务模型
+  Services/Store.cs     SQLite 数据层
+  Services/SyncService.cs / SyncStore.cs / SyncJson.cs   云同步引擎与协议
+  Services/QuickParse.cs / Ics.cs / Log.cs / MainViewModel.cs
+  Services/TaskLabels.cs    分类与优先级的文本标签（替代 UI 层的 Palette 依赖）
+  Services/TaskReminder.cs  到期判定（Windows 端与 agent 共用同一份逻辑）
+src/DayBar.Agent/       macOS 后台进程 daybar-agent
+  Program.cs            入口：持库、跑同步、提醒轮询、小组件命令轮询
+  AgentServer.cs        Unix domain socket 服务端（一行一个 JSON）
+  Commands.cs           命令分发与 DTO 映射
+  WidgetBridge.cs       小组件快照写出 / 命令读取
 src/DayBar/
   Program.cs            应用入口
   App.axaml(.cs)        Avalonia 应用与启动、全局异常捕获
@@ -206,7 +287,13 @@ src/DayBar/
   Views/ReminderToast.cs     右下角提醒卡（M5）
   Views/LoginWindow.cs       云同步登录/注册窗（M8）
   Views/Charts.cs            甘特图 / 柱状图（自绘）
-tests/DayBar.Tests/     解析、事务、ViewModel 原子性、提醒窗口、云同步端到端协议测试
+macos/                  macOS 原生版
+  build.sh              编译 + 组装 .app/.appex + ad-hoc 签名 + 校验
+  Sources/Shared/       Models（IPC 契约）/ DayBarClient（socket 客户端）/ AgentLauncher / Palette
+  Sources/App/          SwiftUI 工作台：AppMain / WorkbenchView / 五个视图 / 编辑器 / 设置 / 登录 / 快速录入
+  Sources/Widget/       WidgetKit 小组件：快照读取、勾选意图（AppIntents）、三种尺寸视图
+  Tools/WidgetPreview.swift  离线把小组件渲染成 PNG（开发用，不进 .app）
+tests/DayBar.Tests/     解析、事务、ViewModel 原子性、提醒窗口、云同步端到端协议测试（net10.0，Windows/macOS 都能跑）
 server/
   daybar-api.js          同步服务端：零依赖 Cloudflare Worker（单文件）
   schema.sql             D1 表结构（幂等可重复执行）
@@ -233,4 +320,4 @@ tools/
 - M7（已完成 v3.7）：版本号与页脚、开机自启、数据备份、便携版 zip 打包
 - M8（已完成 v4.0）：云同步——自部署 Cloudflare Worker + D1、多设备任务/偏好同步、冲突归档
 - 后续可做：真正的自动更新（需发布渠道/签名）、已完成任务按周/按项目归档视图、Outlook 双向同步
-- macOS 适配（Avalonia 已留余地，当前无需求）
+- macOS 适配：v4.1 已完成原生 SwiftUI 版（工作台 + WidgetKit 小组件 + agent 进程），详见上文与 `docs/macOS开发计划.md`

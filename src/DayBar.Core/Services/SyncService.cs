@@ -54,6 +54,15 @@ public class SyncService : IDisposable
 
     /// <summary>当前同步状态（最近一次广播值）。</summary>
     public SyncStatus Status => _events.Last;
+
+    /// <summary>最近一次成功同步的时刻（未同步过为 null）。</summary>
+    public DateTime? LastSyncAt { get; private set; }
+
+    /// <summary>最近一次同步失败的原因（成功时清空）。</summary>
+    public string? LastError { get; private set; }
+
+    /// <summary>待推送的本地操作数（outbox 积压量）。</summary>
+    public int PendingOps() => _sync.OutboxCount();
     /// <summary>已登录账号的邮箱（未登录为空）。</summary>
     public string AccountEmail => _sync.LoadAccount()?.Email ?? "";
     /// <summary>上次登录用的服务器地址（登录窗预填用）。</summary>
@@ -251,6 +260,7 @@ public class SyncService : IDisposable
             {
                 await SyncNowAsync(ct);
                 ok = true;
+                LastSyncAt = DateTime.Now;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -317,20 +327,24 @@ public class SyncService : IDisposable
                 await PushAllAsync(ct);
                 await PullApplyAsync(ct);
             }
+            LastError = null;
             _events.RaiseStatus(SyncStatus.Idle);
         }
-        catch (AuthExpiredException)
+        catch (AuthExpiredException ex)
         {
+            LastError = ex.Message;
             _events.RaiseStatus(SyncStatus.Error);
             throw;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or OperationCanceledException)
         {
+            LastError = ex.Message;
             _events.RaiseStatus(SyncStatus.Offline);
             throw;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            LastError = ex.Message;
             if (_events.Last == SyncStatus.Syncing)
                 _events.RaiseStatus(SyncStatus.Error);
             throw;

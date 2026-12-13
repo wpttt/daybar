@@ -75,17 +75,15 @@ public class AppSettings
         });
     }
 
-    /// <summary>把主题、字号、字体颜色套用到全局调色板（重建 UI 前调用）。</summary>
-    public void Apply()
-    {
-        Palette.FontScale = FontScale;
-        Palette.ApplyTheme(DarkTheme);
-        var idx = Math.Clamp(TextColorIndex, 0, Palette.TextChoices.Length - 1);
-        // 深色主题下默认用白字，避免黑字看不见
-        if (DarkTheme && idx < 4)
-            idx += 4;
-        Palette.ApplyTextColor(Palette.TextChoices[idx]);
-    }
+    /// <summary>
+    /// 主题落地回调，由 UI 层注入（把设置套到调色板上）。
+    /// Core 不引用 Avalonia，因此这里只负责「通知」，具体怎么上色由 UI 决定；
+    /// agent 这类无 UI 的宿主留空即可（它只需要设置的数据本身）。
+    /// </summary>
+    public Action<AppSettings>? ThemeApplier { get; set; }
+
+    /// <summary>应用主题（转发给 UI 层注入的 ThemeApplier）。</summary>
+    public void Apply() => ThemeApplier?.Invoke(this);
 
     private static double GetD(Dictionary<string, string> d, string k, double f)
         => d.TryGetValue(k, out var v) && double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var r) ? r : f;

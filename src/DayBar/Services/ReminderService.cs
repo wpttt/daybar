@@ -10,7 +10,7 @@ namespace DayBar.Services;
 /// <summary>到期提醒：显示失败不落提醒状态；忽略后每个任务最多每两分钟再提醒一次。</summary>
 public sealed class ReminderService : IDisposable
 {
-    internal static readonly TimeSpan RepeatAfter = TimeSpan.FromMinutes(2);
+    internal static readonly TimeSpan RepeatAfter = TaskReminder.RepeatAfter;
 
     private readonly MainViewModel _vm;
     private readonly DispatcherTimer _timer;
@@ -24,15 +24,8 @@ public sealed class ReminderService : IDisposable
         _timer.Start();
     }
 
-    internal static TaskItem? FindDue(IEnumerable<TaskItem> tasks, DateTime now)
-    {
-        return tasks
-            .Where(t => !t.IsDone && t.HasDeadline && t.DueAt.HasValue)
-            .Where(t => t.DueAt!.Value <= now.AddSeconds(5) && now - t.DueAt.Value <= TimeSpan.FromMinutes(10))
-            .Where(t => t.RemindedAt == null || now - t.RemindedAt.Value >= RepeatAfter)
-            .OrderBy(t => t.DueAt)
-            .FirstOrDefault();
-    }
+    /// <summary>判定逻辑在 DayBar.Core（macOS 端 agent 共用同一份实现）。</summary>
+    internal static TaskItem? FindDue(IEnumerable<TaskItem> tasks, DateTime now) => TaskReminder.FindDue(tasks, now);
 
     private void Tick()
     {

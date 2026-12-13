@@ -120,7 +120,7 @@ public class SyncTests
         var conflict = a.Sync.ListConflicts().Single();
         Assert.Equal("conflict", conflict.Reason);
         // payload/snapshot 是 JSON 文本（非 ASCII 默认转义为 \uXXXX），按字段解析后断言。
-        Assert.Equal("A改", JsonTitle(conflict.LocalPayload));
+        Assert.Equal("A改", JsonTitle(conflict.LocalPayload!));
         Assert.Equal("B改", JsonTitle(JsonDocument.Parse(conflict.ServerSnapshot!).RootElement.GetProperty("data")));
         Assert.Equal(0, b.Sync.ConflictsCount());
     }
@@ -157,7 +157,7 @@ public class SyncTests
         Assert.Equal(0, a.Store.GetEntityVersion("task", uid));
         var conflict = Assert.Single(b.Sync.ListConflicts());
         Assert.Equal("server-deleted", conflict.Reason);
-        Assert.Equal("B 的未推修改", JsonTitle(conflict.LocalPayload));
+        Assert.Equal("B 的未推修改", JsonTitle(conflict.LocalPayload!));
     }
 
     /// <summary>从任务 DTO JSON（或其根元素）里取 title 字段，规避非 ASCII 转义差异。</summary>

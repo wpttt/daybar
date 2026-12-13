@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    DayBar.Core：业务层（数据 / 同步 / 解析 / 导出），不依赖任何 UI 框架。
+
+    放在独立程序集里的目的：让 macOS 原生版（SwiftUI + WidgetKit）能复用同一份业务逻辑。
+    macOS 版通过独立进程 daybar-agent 引用本程序集，经 Unix socket 通信——
+    详见 docs/macOS开发计划.md。
+
+    命名空间刻意保持 DayBar.Models / DayBar.Services 不变：
+    迁移后 Windows 端与测试工程无需改动任何 using。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>14.0</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>DayBar.Core</AssemblyName>
+    <RootNamespace>DayBar</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DayBar.Tests" />
+    <InternalsVisibleTo Include="DayBar.Agent" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
+  </ItemGroup>
+
+</Project>

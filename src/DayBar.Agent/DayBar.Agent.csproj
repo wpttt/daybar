@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    daybar-agent：macOS 版的后台常驻进程。
+
+    职责：
+      · 持有 DayBar.Core（数据 / 同步 / 解析 / 导出），是本地数据库的唯一写入者；
+      · 在 Unix domain socket 上给 SwiftUI 主程序提供命令接口；
+      · 把任务快照写到小组件容器目录，供 WidgetKit 扩展读取；
+      · 轮询小组件写下的命令文件并执行；
+      · 检测到期任务，通过 socket 把提醒事件推给主程序弹原生通知。
+
+    详见 docs/macOS开发计划.md。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>14.0</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>daybar-agent</AssemblyName>
+    <RootNamespace>DayBar.Agent</RootNamespace>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DayBar.Core\DayBar.Core.csproj" />
+  </ItemGroup>
+
+</Project>

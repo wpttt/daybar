@@ -92,10 +92,10 @@ public sealed class ViewModelAndReminderTests
         var task = DueTask(now.AddMinutes(-1));
         task.RemindedAt = now.AddMinutes(-3);
 
-        Assert.Same(task, ReminderService.FindDue(new[] { task }, now));
+        Assert.Same(task, TaskReminder.FindDue(new[] { task }, now));
 
         task.RemindedAt = now.AddSeconds(-30);
-        Assert.Null(ReminderService.FindDue(new[] { task }, now));
+        Assert.Null(TaskReminder.FindDue(new[] { task }, now));
     }
 
     [Fact]
@@ -108,9 +108,9 @@ public sealed class ViewModelAndReminderTests
         completed.IsDone = true;
         var noDeadline = new TaskItem { Title = "无期限" };
 
-        Assert.Null(ReminderService.FindDue(new[] { tooLate, tooEarly, completed, noDeadline }, now));
+        Assert.Null(TaskReminder.FindDue(new[] { tooLate, tooEarly, completed, noDeadline }, now));
         var upcoming = DueTask(now.AddSeconds(4));
-        Assert.Same(upcoming, ReminderService.FindDue(new[] { upcoming }, now));
+        Assert.Same(upcoming, TaskReminder.FindDue(new[] { upcoming }, now));
     }
 
     [Fact]
@@ -120,7 +120,7 @@ public sealed class ViewModelAndReminderTests
         var later = DueTask(now.AddMinutes(-1));
         var earlier = DueTask(now.AddMinutes(-2));
 
-        Assert.Same(earlier, ReminderService.FindDue(new[] { later, earlier }, now));
+        Assert.Same(earlier, TaskReminder.FindDue(new[] { later, earlier }, now));
     }
 
     private static TaskItem DueTask(DateTime due) => new()

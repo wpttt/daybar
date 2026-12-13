@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	  WidgetKit 扩展强制要求 App Sandbox：PlugInKit 会以
+	  "plug-ins must be sandboxed" 直接拒绝未沙盒化的 appex。
+	  这一项是硬性要求，不能去掉。
+
+	  files.user.read.read-only / read-write：让小组件能直接读写用户主目录下的
+	  ~/Library/Application Support/DayBar/（沙盒下即其容器内的同名路径）。
+	  是否真的生效需要实机验证——见 docs/macOS开发计划.md 第 5 节风险项。
+	-->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<key>com.apple.security.files.user.read.read-only</key>
+	<true/>
+	<key>com.apple.security.files.user.read-write</key>
+	<true/>
+</dict>
+</plist>

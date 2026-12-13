@@ -1,0 +1,139 @@
+using System;
+using System.Collections.Generic;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace DayBar.Agent;
+
+/// <summary>IPC 请求：{"id":1,"cmd":"tasks.list","args":{...}}</summary>
+internal sealed class IpcRequest
+{
+    [JsonPropertyName("id")] public int Id { get; set; }
+    [JsonPropertyName("cmd")] public string Cmd { get; set; } = "";
+    [JsonPropertyName("args")] public JsonElement? Args { get; set; }
+}
+
+/// <summary>IPC 响应 / 事件：
+/// 响应 {"id":1,"ok":true,"data":...} 或 {"id":1,"ok":false,"error":"..."}
+/// 事件 {"event":"tasks.changed"}（无 id）
+/// </summary>
+internal sealed class IpcResponse
+{
+    [JsonPropertyName("id")] public int? Id { get; set; }
+    [JsonPropertyName("ok")] public bool Ok { get; set; } = true;
+    [JsonPropertyName("data")] public JsonElement? Data { get; set; }
+    [JsonPropertyName("error")] public string? Error { get; set; }
+    [JsonPropertyName("event")] public string? Event { get; set; }
+}
+
+/// <summary>与 Swift 侧 TaskDTO 对应。</summary>
+internal sealed class TaskDTO
+{
+    [JsonPropertyName("id")] public long Id { get; set; }
+    [JsonPropertyName("uid")] public string Uid { get; set; } = "";
+    [JsonPropertyName("title")] public string Title { get; set; } = "";
+    [JsonPropertyName("notes")] public string Notes { get; set; } = "";
+    [JsonPropertyName("category")] public string Category { get; set; } = "";
+    [JsonPropertyName("priority")] public int Priority { get; set; }
+    [JsonPropertyName("project")] public string? Project { get; set; }
+    [JsonPropertyName("hasDeadline")] public bool HasDeadline { get; set; }
+    [JsonPropertyName("startAt")] public long? StartAt { get; set; }
+    [JsonPropertyName("dueAt")] public long? DueAt { get; set; }
+    [JsonPropertyName("softDue")] public long? SoftDue { get; set; }
+    [JsonPropertyName("isDone")] public bool IsDone { get; set; }
+    [JsonPropertyName("doneAt")] public long? DoneAt { get; set; }
+    [JsonPropertyName("createdAt")] public long? CreatedAt { get; set; }
+    [JsonPropertyName("subtasks")] public List<SubtaskDTO> Subtasks { get; set; } = new();
+}
+
+internal sealed class SubtaskDTO
+{
+    [JsonPropertyName("id")] public long Id { get; set; }
+    [JsonPropertyName("uid")] public string Uid { get; set; } = "";
+    [JsonPropertyName("title")] public string Title { get; set; } = "";
+    [JsonPropertyName("isDone")] public bool IsDone { get; set; }
+    [JsonPropertyName("doneAt")] public long? DoneAt { get; set; }
+}
+
+/// <summary>与 Swift 侧 SettingsDTO 对应。</summary>
+internal sealed class SettingsDTO
+{
+    [JsonPropertyName("fontScale")] public double FontScale { get; set; } = 1.0;
+    [JsonPropertyName("darkTheme")] public bool DarkTheme { get; set; }
+    [JsonPropertyName("textColorIndex")] public int TextColorIndex { get; set; }
+    [JsonPropertyName("leftNavCollapsed")] public bool LeftNavCollapsed { get; set; }
+    [JsonPropertyName("remindEnabled")] public bool RemindEnabled { get; set; } = true;
+    [JsonPropertyName("sidebarOpacity")] public double SidebarOpacity { get; set; } = 0.72;
+    [JsonPropertyName("sidebarBlur")] public double SidebarBlur { get; set; }
+    [JsonPropertyName("sidebarRowGap")] public double SidebarRowGap { get; set; } = 6;
+    [JsonPropertyName("sidebarTintMode")] public int SidebarTintMode { get; set; }
+    [JsonPropertyName("sidebarLocked")] public bool SidebarLocked { get; set; } = true;
+    [JsonPropertyName("sidebarCalendarMode")] public bool SidebarCalendarMode { get; set; }
+}
+
+/// <summary>与 Swift 侧 SyncStatusDTO 对应。</summary>
+internal sealed class SyncStatusDTO
+{
+    [JsonPropertyName("state")] public string State { get; set; } = "disabled";
+    [JsonPropertyName("serverUrl")] public string? ServerUrl { get; set; }
+    [JsonPropertyName("account")] public string? Account { get; set; }
+    [JsonPropertyName("lastSyncAt")] public long? LastSyncAt { get; set; }
+    [JsonPropertyName("lastError")] public string? LastError { get; set; }
+    [JsonPropertyName("pendingOps")] public int? PendingOps { get; set; }
+}
+
+/// <summary>与 Swift 侧 ConflictDTO 对应。</summary>
+internal sealed class ConflictDTO
+{
+    [JsonPropertyName("entity")] public string Entity { get; set; } = "";
+    [JsonPropertyName("entityId")] public string EntityId { get; set; } = "";
+    [JsonPropertyName("reason")] public string Reason { get; set; } = "";
+    [JsonPropertyName("at")] public long? At { get; set; }
+    [JsonPropertyName("payload")] public string? Payload { get; set; }
+}
+
+/// <summary>与 Swift 侧 QuickParseDTO 对应。</summary>
+internal sealed class QuickParseDTO
+{
+    [JsonPropertyName("title")] public string Title { get; set; } = "";
+    [JsonPropertyName("hasDeadline")] public bool HasDeadline { get; set; }
+    [JsonPropertyName("startAt")] public long? StartAt { get; set; }
+    [JsonPropertyName("dueAt")] public long? DueAt { get; set; }
+    [JsonPropertyName("category")] public string Category { get; set; } = "工作";
+    [JsonPropertyName("priority")] public int Priority { get; set; }
+    [JsonPropertyName("project")] public string? Project { get; set; }
+    [JsonPropertyName("summary")] public string Summary { get; set; } = "";
+}
+
+/// <summary>JSON 工具：序列化选项与 epoch 毫秒换算。</summary>
+internal static class IpcJson
+{
+    public static readonly JsonSerializerOptions Options = new()
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        PropertyNamingPolicy = null,
+    };
+
+    public static byte[] Encode<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value, Options);
+
+    public static T? Decode<T>(byte[] data) => JsonSerializer.Deserialize<T>(data, Options);
+
+    /// <summary>本地时间 → epoch 毫秒。DateTime 若是 Unspecified 按本地时间理解。</summary>
+    public static long? Ms(DateTime? d)
+    {
+        if (!d.HasValue)
+            return null;
+        var dt = d.Value;
+        if (dt.Kind == DateTimeKind.Unspecified)
+            dt = DateTime.SpecifyKind(dt, DateTimeKind.Local);
+        return (long)Math.Round((dt.ToUniversalTime() - DateTime.UnixEpoch).TotalMilliseconds);
+    }
+
+    /// <summary>epoch 毫秒 → 本地时间。</summary>
+    public static DateTime? FromMs(long? ms)
+    {
+        if (!ms.HasValue)
+            return null;
+        return DateTime.UnixEpoch.AddMilliseconds(ms.Value).ToLocalTime();
+    }
+}
