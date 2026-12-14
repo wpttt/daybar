@@ -1,0 +1,137 @@
+#!/bin/bash
+# DayBar macOS：打包 → 签名 → DMG 一条龙
+#   macos/package-dmg.sh                     用 dist/macos/DayBar.app，ad-hoc 签名，产出 dist/DayBar-<版本>.dmg
+#   macos/package-dmg.sh --build             先跑 macos/build.sh 再打包
+#   macos/package-dmg.sh --identity "Developer ID Application: 名字 (TEAMID)"
+#   macos/package-dmg.sh --notarize --keychain-profile daybar
+#   macos/package-dmg.sh --no-sign           只打 DMG，不重签
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SRC_APP="${SRC_APP:-$ROOT/dist/macos/DayBar.app}"
+OUT_DIR="${OUT_DIR:-$ROOT/dist}"
+VOL_NAME="${VOL_NAME:-DayBar}"
+IDENTITY="${IDENTITY:--}"
+NOTARY_PROFILE="${NOTARY_PROFILE:-daybar}"
+DO_BUILD=0
+DO_SIGN=1
+DO_NOTARIZE=0
+
+log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*" >&2; }
+die()  { printf '\033[1;31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
+usage() { sed -n '2,7p' "$0"; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --build) DO_BUILD=1 ;;
+    --no-sign) DO_SIGN=0 ;;
+    --notarize) DO_NOTARIZE=1 ;;
+    --identity) IDENTITY="${2:-}"; shift ;;
+    --keychain-profile) NOTARY_PROFILE="${2:-}"; shift ;;
+    --app) SRC_APP="${2:-}"; shift ;;
+    --out) OUT_DIR="${2:-}"; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "未知参数：$1（--help 看用法）" ;;
+  esac
+  shift
+done
+
+[ -n "$IDENTITY" ] || die "--identity 需要一个值（ad-hoc 用 -）"
+[ -n "$SRC_APP" ] || die "--app 需要一个值"
+[ -n "$OUT_DIR" ] || die "--out 需要一个值"
+
+command -v hdiutil >/dev/null || die "缺少 hdiutil"
+command -v codesign >/dev/null || die "缺少 codesign"
+command -v ditto >/dev/null || die "缺少 ditto"
+
+if [ "$DO_BUILD" -eq 1 ]; then
+  [ -f "$ROOT/macos/build.sh" ] || die "找不到 macos/build.sh"
+  log "执行 macos/build.sh"
+  bash "$ROOT/macos/build.sh"
+fi
+
+[ -d "$SRC_APP" ] || die "找不到 App：$SRC_APP"
+PLIST="$SRC_APP/Contents/Info.plist"
+[ -f "$PLIST" ] || die "缺少 Info.plist"
+BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PLIST" 2>/dev/null || true)"
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST" 2>/dev/null || echo 0.0.0)"
+[ -n "$BUNDLE_ID" ] || die "读不到 CFBundleIdentifier"
+
+shopt -s nullglob
+APPEXES=("$SRC_APP"/Contents/PlugIns/*.appex)
+shopt -u nullglob
+[ ${#APPEXES[@]} -gt 0 ] || die "Contents/PlugIns 下没有 .appex：桌面小组件不会被系统登记，先修打包流程"
+
+for a in "${APPEXES[@]}"; do
+  ep="$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$a/Contents/Info.plist" 2>/dev/null || true)"
+  [ "$ep" = "com.apple.widgetkit-extension" ] || die "$(basename "$a") 扩展点不是 com.apple.widgetkit-extension（当前：${ep:-无}）"
+  wid="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$a/Contents/Info.plist" 2>/dev/null || true)"
+  case "$wid" in "$BUNDLE_ID".*) ;; *) die "扩展 bundle id（${wid}）必须是宿主（${BUNDLE_ID}）的前缀延伸" ;; esac
+done
+log "产物检查通过：${BUNDLE_ID} ${VERSION}，内嵌扩展 ${#APPEXES[@]} 个"
+
+STAGE="$(mktemp -d "${TMPDIR:-/tmp}/daybar-dmg.XXXXXX")"
+ENT_TMP="$(mktemp -d "${TMPDIR:-/tmp}/daybar-ent.XXXXXX")"
+trap 'rm -rf "$STAGE" "$ENT_TMP"' EXIT
+
+APP_NAME="$(basename "$SRC_APP")"
+APP="$STAGE/$APP_NAME"
+log "复制到暂存目录（不动 ${SRC_APP}）"
+ditto "$SRC_APP" "$APP"
+
+SIGN_ARGS=(--force --sign "$IDENTITY")
+if [ "$IDENTITY" != "-" ]; then
+  SIGN_ARGS+=(--options runtime --timestamp)
+fi
+
+sign_bundle() {
+  target="$1"
+  if codesign "${SIGN_ARGS[@]}" --preserve-metadata=entitlements,requirements,flags "$target" 2>/dev/null; then
+    return 0
+  fi
+  ent="$ENT_TMP/$(basename "$target").entitlements.plist"
+  if codesign -d --entitlements - --xml "$target" >"$ent" 2>/dev/null && [ -s "$ent" ]; then
+    codesign "${SIGN_ARGS[@]}" --entitlements "$ent" "$target"
+  else
+    codesign "${SIGN_ARGS[@]}" "$target"
+  fi
+}
+
+if [ "$DO_SIGN" -eq 1 ]; then
+  for a in "$APP"/Contents/PlugIns/*.appex; do
+    log "签名扩展 $(basename "$a")"
+    sign_bundle "$a"
+  done
+  log "签名宿主 $APP_NAME"
+  sign_bundle "$APP"
+fi
+
+log "校验签名"
+codesign --verify --deep --strict --verbose=2 "$APP" || die "签名校验失败"
+codesign -dv "$APP" 2>&1 | sed -n '1,12p'
+if spctl -a -t exec -vv "$APP" >/dev/null 2>&1; then
+  log "Gatekeeper 放行"
+else
+  warn "spctl 未放行（ad-hoc 签名必然如此）；发给别人需要 Developer ID + 公证"
+fi
+
+mkdir -p "$OUT_DIR"
+DMG="$OUT_DIR/DayBar-$VERSION.dmg"
+rm -f "$DMG"
+ln -s /Applications "$STAGE/Applications"
+log "生成 DMG：$DMG"
+hdiutil create -srcfolder "$STAGE" -volname "$VOL_NAME" -fs HFS+ -format UDZO "$DMG"
+hdiutil verify "$DMG" >/dev/null || die "DMG 校验失败"
+
+if [ "$DO_NOTARIZE" -eq 1 ]; then
+  [ "$IDENTITY" != "-" ] || die "公证需要 Developer ID 身份，不能用 ad-hoc"
+  log "提交公证（profile：${NOTARY_PROFILE}）"
+  xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait || die "公证失败"
+  xcrun stapler staple "$DMG" || die "staple 失败"
+fi
+
+log "完成"
+ls -lh "$DMG"
+printf '\n安装：双击 %s，把 DayBar 拖进 Applications。\n首次启动后右键桌面 → 编辑小组件 → 搜 DayBar，手动拖到桌面（系统不允许 App 自动摆放小组件）。\n' "$(basename "$DMG")"

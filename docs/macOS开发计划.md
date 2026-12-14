@@ -224,7 +224,7 @@ DayBar.app/Contents/
 - 手工组装 `.app` / `.appex` 完全可行：`swiftc` 编译 + `iconutil`/`sips` 生成资源 +
   `codesign` 签名，四个工具 `/usr/bin` 下都有。
 
-### 5.2 三个「不报错但功能是坏的」坑
+### 5.2 四个「不报错但功能是坏的」坑
 
 macOS 上这类问题特别费时间，因为**所有步骤都显示成功**：
 
@@ -237,6 +237,15 @@ macOS 上这类问题特别费时间，因为**所有步骤都显示成功**：
 2. **`--deep` 抹掉嵌套代码的 entitlements**：见 4.1。
 3. **`ImageRenderer` 渲染不出 `Link`**：`Link` 在 ImageRenderer 里会被画成「不支持」的黄色占位块，
    看起来像布局坏了。离线预览小组件要用 `NSHostingView` + `cacheDisplay`。
+4. **从构建目录直接运行 → 工作台能开，但小组件画廊里搜不到**（2026-12-14 实测）：
+   macOS 的「编辑小组件」面板只收录**已安装**（在 `/Applications` 或 `~/Applications`）的 App。
+   从 `dist/macos/DayBar.app` 直接双击时，主程序一切正常，但 `pluginkit` 虽能列出
+   `top.daybar.app.widget`，画廊面板里却搜不到 DayBar——**扩展本身完全正常，位置不对而已**。
+   排查：`pluginkit -mAvv | grep -i daybar` 看 `Path` 指向哪儿；
+   移到 `/Applications` 后 `killall chronod` 刷新缓存即可。
+   注意 `chronod` 的日志才是真相：
+   `log show --predicate 'eventMessage CONTAINS[c] "daybar"' --last 10m`
+   看到 `Updated extension` + `Launching process` 才算系统真的接管了扩展。
 
 ### 5.3 离线渲染小组件（开发用）
 

@@ -97,3 +97,12 @@ jobs:
           name: DayBar-macos-arm64
           path: artifacts/macos/DayBar.app
           retention-days: 7
+      # DMG 安装包：双击后把 DayBar 拖进 Applications 即可（macOS 的「安装」就是拖拽）。
+      # 注意小组件必须装进 /Applications 才会出现在「编辑小组件」面板里。
+      - name: Package the .dmg installer
+        run: ./macos/package-dmg.sh --app artifacts/macos/DayBar.app --out artifacts/dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DayBar-macos-dmg
+          path: artifacts/dmg/DayBar-*.dmg
+          retention-days: 7

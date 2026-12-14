@@ -208,6 +208,29 @@ swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 -typech
 主程序会写入 `~/Library/LaunchAgents/top.daybar.app.agent.plist` 并用 `launchctl` 加载，
 **登录自启**由此生效；agent 挂了由 launchd 自动重启（主程序退出不影响同步，小组件照样是新的）。
 
+### 安装（图形化拖拽）
+
+macOS 上没有「安装程序」，把 `.app` 拖进 `/Applications` 就是安装。仓库带了一个 DMG 打包脚本，
+产出标准镜像，**双击后把 DayBar 拖进 Applications 图标即可**，全程图形界面：
+
+```bash
+# 一条龙：构建 → 校验 → 签名 → 生成 dist/DayBar-<版本>.dmg
+./macos/package-dmg.sh --build
+
+# 发给别人时需要 Developer ID 签名 + 公证（自用可跳过）
+./macos/package-dmg.sh --identity "Developer ID Application: 名字 (TEAMID)" --notarize --keychain-profile daybar
+```
+
+**装完还差最后一步：把小组件拖到桌面。** macOS 不允许 App 自行摆放小组件，必须手动添加：
+
+1. 首次启动一次 DayBar（宿主 App 必须运行过，系统才会把它的 widget 收进画廊）；
+2. 右键桌面空白处 → **编辑小组件** → 搜 **DayBar** → 拖到桌面；
+3. 小 / 中 / 大三种尺寸，可在同一面板里切换。
+
+> ⚠️ **必须装进 `/Applications`**（或 `~/Applications`）。直接从 `dist/macos/` 这类构建目录运行，
+> 工作台能正常打开，但小组件画廊里**搜不到**——macOS 的画廊只收录已安装的 App。
+> 排查命令：`pluginkit -mAvv | grep -i daybar`，看 `Path` 是否指向 `/Applications`。
+
 ### macOS 上的数据位置
 
 | 内容 | 路径 |

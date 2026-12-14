@@ -131,6 +131,8 @@ cat > "${WIDGET}/Contents/Info.plist" <<PLIST
 	<key>CFBundleIdentifier</key><string>${WIDGET_ID}</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 	<key>CFBundleName</key><string>DayBarWidget</string>
+	<!-- 画廊里显示的名字：没有这一项时「编辑小组件」面板只显示 DayBarWidget -->
+	<key>CFBundleDisplayName</key><string>DayBar</string>
 	<key>CFBundlePackageType</key><string>XPC!</string>
 	<key>CFBundleShortVersionString</key><string>${VERSION}</string>
 	<key>CFBundleVersion</key><string>${VERSION}</string>
