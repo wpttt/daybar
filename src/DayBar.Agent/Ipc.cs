@@ -60,6 +60,8 @@ internal sealed class SettingsDTO
 {
     [JsonPropertyName("fontScale")] public double FontScale { get; set; } = 1.0;
     [JsonPropertyName("darkTheme")] public bool DarkTheme { get; set; }
+    /// <summary>macOS 专用外观模式：system / light / dark（跟随系统 / 强制浅色 / 强制深色）。</summary>
+    [JsonPropertyName("themeMode")] public string ThemeMode { get; set; } = "system";
     [JsonPropertyName("textColorIndex")] public int TextColorIndex { get; set; }
     [JsonPropertyName("leftNavCollapsed")] public bool LeftNavCollapsed { get; set; }
     [JsonPropertyName("remindEnabled")] public bool RemindEnabled { get; set; } = true;

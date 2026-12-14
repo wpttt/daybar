@@ -49,7 +49,7 @@ struct CalendarMonthView: View {
             navButton("chevron.left", help: "上个月") { shiftMonth(-1) }
 
             Text(CalFmt.month.string(from: monthStart))
-                .font(.system(size: 16, weight: .semibold))
+                .font(Palette.font(16, weight: .semibold))
                 .foregroundStyle(Palette.text)
                 .frame(minWidth: 110, alignment: .leading)
 
@@ -57,7 +57,7 @@ struct CalendarMonthView: View {
 
             Button("今天") { jumpToToday() }
                 .buttonStyle(.plain)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(Palette.font(11.5, weight: .medium))
                 .foregroundStyle(Palette.accent)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
@@ -67,7 +67,7 @@ struct CalendarMonthView: View {
             Spacer(minLength: 12)
 
             Text(summaryText)
-                .font(.system(size: 11))
+                .font(Palette.font(11))
                 .foregroundStyle(Palette.text3)
                 .lineLimit(1)
         }
@@ -77,7 +77,7 @@ struct CalendarMonthView: View {
     private func navButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 11, weight: .semibold))
+                .font(Palette.font(11, weight: .semibold))
                 .frame(width: 22, height: 22)
                 .contentShape(Rectangle())
         }
@@ -98,7 +98,7 @@ struct CalendarMonthView: View {
         HStack(spacing: 1) {
             ForEach(Array(orderedWeekdaySymbols.enumerated()), id: \.offset) { _, name in
                 Text(name)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(Palette.font(11, weight: .medium))
                     .foregroundStyle(Palette.text3)
                     .frame(maxWidth: .infinity)
             }
@@ -148,7 +148,7 @@ struct CalendarMonthView: View {
 
             if barsHere.count > 2 {
                 Text("+\(barsHere.count - 2)")
-                    .font(.system(size: 9, weight: .medium))
+                    .font(Palette.font(9, weight: .medium))
                     .foregroundStyle(Palette.text3)
                     .padding(.leading, 4)
             }
@@ -170,7 +170,7 @@ struct CalendarMonthView: View {
 
     private func dayNumber(_ day: Date, isToday: Bool, inMonth: Bool) -> some View {
         Text("\(cal.component(.day, from: day))")
-            .font(.system(size: 11, weight: isToday ? .bold : .regular))
+            .font(Palette.font(11, weight: isToday ? .bold : .regular))
             .foregroundStyle(isToday ? Color.white : (inMonth ? Palette.text2 : Palette.text3.opacity(0.7)))
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
@@ -193,7 +193,7 @@ struct CalendarMonthView: View {
             }
             if tasks.count > 4 {
                 Text("+\(tasks.count - 4)")
-                    .font(.system(size: 8.5, weight: .medium))
+                    .font(Palette.font(8.5, weight: .medium))
                     .foregroundStyle(Palette.text3)
             }
             Spacer(minLength: 0)
@@ -224,7 +224,7 @@ struct CalendarMonthView: View {
             .overlay(alignment: .leading) {
                 if showsTitle {
                     Text(span.task.title)
-                        .font(.system(size: 9.5, weight: .medium))
+                        .font(Palette.font(9.5, weight: .medium))
                         .foregroundStyle(Color.white)
                         .lineLimit(1)
                         .padding(.horizontal, 4)
@@ -247,10 +247,10 @@ struct CalendarMonthView: View {
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(CalFmt.day.string(from: selectedDate))
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(Palette.font(13, weight: .semibold))
                     .foregroundStyle(Palette.text)
                 Text(panelSubtitle(items: items, pending: pending))
-                    .font(.system(size: 11))
+                    .font(Palette.font(11))
                     .foregroundStyle(Palette.text3)
             }
             .padding(.bottom, 9)
@@ -289,7 +289,7 @@ struct CalendarMonthView: View {
     private func section(_ title: String, _ items: [TaskDTO]) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text("\(title) · \(items.count)")
-                .font(.system(size: 10, weight: .semibold))
+                .font(Palette.font(10, weight: .semibold))
                 .foregroundStyle(Palette.text3)
             ForEach(items) { t in
                 taskRow(t)
@@ -304,14 +304,14 @@ struct CalendarMonthView: View {
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(t.title)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(Palette.font(12, weight: .medium))
                     .foregroundStyle(t.isDone ? Palette.text3 : Palette.text)
                     .strikethrough(t.isDone, color: Palette.text3)
                     .lineLimit(2)
                 HStack(spacing: 6) {
                     CategoryDot(category: t.category, size: 6)
                     Text(metaText(t))
-                        .font(.system(size: 10))
+                        .font(Palette.font(10))
                         .foregroundStyle(t.isOverdue ? Palette.red : Palette.text3)
                     PriorityLabel(priority: t.priority)
                 }
@@ -327,10 +327,10 @@ struct CalendarMonthView: View {
     private var emptyHint: some View {
         VStack(spacing: 6) {
             Image(systemName: "calendar.badge.plus")
-                .font(.system(size: 18))
+                .font(Palette.font(18))
                 .foregroundStyle(Palette.text3)
             Text("双击空白格新建任务")
-                .font(.system(size: 11))
+                .font(Palette.font(11))
                 .foregroundStyle(Palette.text3)
         }
         .frame(maxWidth: .infinity)

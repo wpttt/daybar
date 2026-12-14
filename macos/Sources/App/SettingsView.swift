@@ -3,20 +3,19 @@ import Combine
 
 // 设置页 —— 对应 Windows 端 Views/SettingsView.cs。
 //
-// 分组：外观 / 常驻条 / 提醒与日历共享 / 云同步 / 冲突归档。
+// 分组：外观 / 提醒与日历共享 / 云同步 / 冲突归档。
 // 改动走「本地 @State 副本 + onChange 同步」：拖动时只动本地值，停下来才落盘，
 // 避免每个 tick 一次 IPC 把后台刷爆（也避免回灌把正在拖的滑块拽回去）。
+//
+// ⚠️ Windows 端的「常驻条」设置（不透明度/模糊度/行间距/锁定）在 macOS **不适用**——
+// 常驻形态是 WidgetKit 桌面小组件 + 菜单栏，没有贴边悬浮窗，所以这里不再提供。
 
 struct SettingsView: View {
     @ObservedObject var client: DayBarClient
 
-    @State private var darkTheme = false
+    @State private var themeMode = "system"
     @State private var fontScale = 1.0
     @State private var textColorIndex = 0
-    @State private var sidebarOpacity = 0.72
-    @State private var sidebarBlur = 0.0
-    @State private var sidebarRowGap = 6.0
-    @State private var sidebarLocked = true
     @State private var remindEnabled = true
 
     @State private var showLogin = false
@@ -24,30 +23,17 @@ struct SettingsView: View {
     @State private var backupHint = ""
     @State private var commitTask: Task<Void, Never>?
 
-    /// 字体颜色候选：全部取自 Palette，不另造色值。
-    private static let textChoices: [(String, Color)] = [
-        ("墨黑", Palette.text),
-        ("藏蓝", Palette.accent),
-        ("朱红", Palette.red),
-        ("暖橙", Palette.orange),
-        ("松绿", Palette.green),
-        ("黛紫", Palette.purple),
-        ("中灰", Palette.text2),
-        ("浅灰", Palette.text3),
-    ]
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text("设置")
-                    .font(.system(size: 22, weight: .bold))
+                    .font(Palette.font(22, weight: .bold))
                     .foregroundStyle(Palette.text)
-                Text("个性化外观与常驻条行为，修改后自动保存。")
-                    .font(.system(size: 11.5))
+                Text("个性化外观与提醒，修改后自动保存。")
+                    .font(Palette.font(11.5))
                     .foregroundStyle(Palette.text3)
 
                 appearanceCard
-                sidebarCard
                 reminderCard
                 syncCard
                 if !client.conflicts.isEmpty {
@@ -55,7 +41,7 @@ struct SettingsView: View {
                 }
 
                 Text("DayBar 4.1.0 (macOS)")
-                    .font(.system(size: 10.5))
+                    .font(Palette.font(10.5))
                     .foregroundStyle(Palette.text3)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.top, 4)
@@ -67,13 +53,9 @@ struct SettingsView: View {
         .background(Palette.bg)
         .onAppear(perform: syncFromClient)
         .onReceive(client.$settings) { _ in syncFromClient() }
-        .onChange(of: darkTheme) { _, _ in pushSettings() }
+        .onChange(of: themeMode) { _, _ in pushSettings() }
         .onChange(of: fontScale) { _, _ in scheduleCommit() }
         .onChange(of: textColorIndex) { _, _ in pushSettings() }
-        .onChange(of: sidebarOpacity) { _, _ in scheduleCommit() }
-        .onChange(of: sidebarBlur) { _, _ in scheduleCommit() }
-        .onChange(of: sidebarRowGap) { _, _ in scheduleCommit() }
-        .onChange(of: sidebarLocked) { _, _ in pushSettings() }
         .onChange(of: remindEnabled) { _, _ in pushSettings() }
         .task {
             await client.reloadSync()
@@ -88,30 +70,31 @@ struct SettingsView: View {
     // MARK: 外观
 
     private var appearanceCard: some View {
-        SettingsCard("外观", "深色主题会同时切换工作台与常驻条的底色。") {
+        SettingsCard("外观", "外观会立即作用于工作台、菜单栏与设置页。") {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Text("主题")
-                        .font(.system(size: 11))
+                        .font(Palette.font(11))
                         .foregroundStyle(Palette.text3)
                         .frame(width: 72, alignment: .leading)
-                    themeButton("浅色", active: !darkTheme) { darkTheme = false }
-                    themeButton("深色", active: darkTheme) { darkTheme = true }
+                    themeButton("跟随系统", active: themeMode == "system") { themeMode = "system" }
+                    themeButton("浅色", active: themeMode == "light") { themeMode = "light" }
+                    themeButton("深色", active: themeMode == "dark") { themeMode = "dark" }
                 }
-                sliderRow("字体大小", value: $fontScale, range: 0.85...1.5,
+                sliderRow("字体大小", value: $fontScale, range: ThemeRuntime.fontScaleRange,
                           display: String(format: "%.2f×", fontScale))
                 HStack(spacing: 10) {
                     Text("字体颜色")
-                        .font(.system(size: 11))
+                        .font(Palette.font(11))
                         .foregroundStyle(Palette.text3)
                         .frame(width: 72, alignment: .leading)
-                    ForEach(Self.textChoices.indices, id: \.self) { i in
-                        let choice = Self.textChoices[i]
+                    ForEach(Palette.textChoices.indices, id: \.self) { i in
+                        let choice = Palette.textChoices[i]
                         Button {
                             textColorIndex = i
                         } label: {
                             Circle()
-                                .fill(choice.1)
+                                .fill(choice.color)
                                 .frame(width: 26, height: 26)
                                 .overlay(
                                     Circle().stroke(
@@ -121,29 +104,10 @@ struct SettingsView: View {
                                 )
                         }
                         .buttonStyle(.plain)
-                        .help(choice.0)
+                        .help(choice.name)
                     }
                     Spacer(minLength: 0)
                 }
-            }
-        }
-    }
-
-    // MARK: 常驻条
-
-    private var sidebarCard: some View {
-        SettingsCard("常驻条", "常驻条的外观与本机桌面融合；0 = 不糊的纯色半透明，越大越像磨砂玻璃。") {
-            VStack(alignment: .leading, spacing: 12) {
-                sliderRow("不透明度", value: $sidebarOpacity, range: 0.35...1.0,
-                          display: String(format: "%.0f%%", sidebarOpacity * 100))
-                sliderRow("模糊度", value: $sidebarBlur, range: 0...100,
-                          display: String(format: "%.0f", sidebarBlur))
-                sliderRow("行间距", value: $sidebarRowGap, range: 0...12,
-                          display: String(format: "%.0f", sidebarRowGap))
-                Toggle("锁定常驻条位置（锁定后不可拖动 / 缩放）", isOn: $sidebarLocked)
-                    .toggleStyle(.switch)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Palette.text2)
             }
         }
     }
@@ -155,7 +119,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Toggle("任务到期时弹提醒", isOn: $remindEnabled)
                     .toggleStyle(.switch)
-                    .font(.system(size: 12))
+                    .font(Palette.font(12))
                     .foregroundStyle(Palette.text2)
 
                 HStack(spacing: 8) {
@@ -187,18 +151,18 @@ struct SettingsView: View {
 
                 if !icsHint.isEmpty {
                     Text(icsHint)
-                        .font(.system(size: 10.5))
+                        .font(Palette.font(10.5))
                         .foregroundStyle(icsHint.hasPrefix("已导出") ? Palette.green : Palette.text3)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if !backupHint.isEmpty {
                     Text(backupHint)
-                        .font(.system(size: 10.5))
+                        .font(Palette.font(10.5))
                         .foregroundStyle(backupHint.hasPrefix("已备份") ? Palette.green : Palette.text3)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Text("数据目录：~/Library/Application Support/DayBar")
-                    .font(.system(size: 10.5))
+                    .font(Palette.font(10.5))
                     .foregroundStyle(Palette.text3)
             }
         }
@@ -218,7 +182,7 @@ struct SettingsView: View {
                 }
                 if let err = client.syncStatus.lastError, !err.isEmpty {
                     Text(err)
-                        .font(.system(size: 10.5))
+                        .font(Palette.font(10.5))
                         .foregroundStyle(Palette.red)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -242,7 +206,7 @@ struct SettingsView: View {
 
                 if !isLoggedIn {
                     Text("多台电脑同步：登录你自己部署的 DayBar 服务器；凭据只保存在本机。")
-                        .font(.system(size: 10.5))
+                        .font(Palette.font(10.5))
                         .foregroundStyle(Palette.text3)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -258,19 +222,19 @@ struct SettingsView: View {
                 ForEach(client.conflicts) { c in
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "exclamationmark.triangle")
-                            .font(.system(size: 11))
+                            .font(Palette.font(11))
                             .foregroundStyle(Palette.orange)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(c.entity) · \(c.reason)")
-                                .font(.system(size: 11.5))
+                                .font(Palette.font(11.5))
                                 .foregroundStyle(Palette.text)
                             Text(conflictTime(c))
-                                .font(.system(size: 10))
+                                .font(Palette.font(10))
                                 .foregroundStyle(Palette.text3)
                         }
                         Spacer(minLength: 0)
                         Text(c.entityId)
-                            .font(.system(size: 10, design: .monospaced))
+                            .font(Palette.font(10, design: .monospaced))
                             .foregroundStyle(Palette.text3)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -323,7 +287,7 @@ struct SettingsView: View {
     private func themeButton(_ label: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label)
-                .font(.system(size: 12, weight: active ? .semibold : .regular))
+                .font(Palette.font(12, weight: active ? .semibold : .regular))
                 .foregroundStyle(active ? Color.white : Palette.text2)
                 .padding(.horizontal, 18)
                 .padding(.vertical, 6)
@@ -338,13 +302,13 @@ struct SettingsView: View {
     private func sliderRow(_ label: String, value: Binding<Double>, range: ClosedRange<Double>, display: String) -> some View {
         HStack(spacing: 12) {
             Text(label)
-                .font(.system(size: 11))
+                .font(Palette.font(11))
                 .foregroundStyle(Palette.text3)
                 .frame(width: 72, alignment: .leading)
             Slider(value: value, in: range)
                 .frame(width: 260)
             Text(display)
-                .font(.system(size: 12, weight: .semibold))
+                .font(Palette.font(12, weight: .semibold))
                 .foregroundStyle(Palette.accent)
                 .frame(width: 56, alignment: .leading)
             Spacer(minLength: 0)
@@ -354,11 +318,11 @@ struct SettingsView: View {
     private func kvRow(_ key: String, _ value: String, tint: Color = Palette.text2) -> some View {
         HStack(spacing: 8) {
             Text(key)
-                .font(.system(size: 11))
+                .font(Palette.font(11))
                 .foregroundStyle(Palette.text3)
                 .frame(width: 72, alignment: .leading)
             Text(value)
-                .font(.system(size: 12))
+                .font(Palette.font(12))
                 .foregroundStyle(tint)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -369,7 +333,7 @@ struct SettingsView: View {
     private func plainButton(_ label: String, tint: Color = Palette.text2, primary: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label)
-                .font(.system(size: 11.5, weight: primary ? .semibold : .regular))
+                .font(Palette.font(11.5, weight: primary ? .semibold : .regular))
                 .foregroundStyle(primary ? Color.white : tint)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 5)
@@ -391,12 +355,8 @@ struct SettingsView: View {
     private func syncFromClient() {
         let s = client.settings
         if abs(fontScale - s.fontScale) > 0.0001 { fontScale = s.fontScale }
-        if darkTheme != s.darkTheme { darkTheme = s.darkTheme }
+        if themeMode != s.themeMode { themeMode = s.themeMode }
         if textColorIndex != s.textColorIndex { textColorIndex = s.textColorIndex }
-        if abs(sidebarOpacity - s.sidebarOpacity) > 0.0001 { sidebarOpacity = s.sidebarOpacity }
-        if abs(sidebarBlur - s.sidebarBlur) > 0.0001 { sidebarBlur = s.sidebarBlur }
-        if abs(sidebarRowGap - s.sidebarRowGap) > 0.0001 { sidebarRowGap = s.sidebarRowGap }
-        if sidebarLocked != s.sidebarLocked { sidebarLocked = s.sidebarLocked }
         if remindEnabled != s.remindEnabled { remindEnabled = s.remindEnabled }
     }
 
@@ -412,14 +372,12 @@ struct SettingsView: View {
 
     private func pushSettings() {
         var s = client.settings
-        s.darkTheme = darkTheme
+        s.themeMode = themeMode
         s.fontScale = (fontScale * 100).rounded() / 100
         s.textColorIndex = textColorIndex
-        s.sidebarOpacity = (sidebarOpacity * 100).rounded() / 100
-        s.sidebarBlur = sidebarBlur.rounded()
-        s.sidebarRowGap = sidebarRowGap.rounded()
-        s.sidebarLocked = sidebarLocked
         s.remindEnabled = remindEnabled
+        // 常驻条相关字段（sidebar*）macOS 不用，但原样带回，
+        // 免得在多设备同步时把 Windows 端的值抹掉。
         guard differs(s) else { return }
         Task { await client.saveSettings(s) }
     }
@@ -427,12 +385,8 @@ struct SettingsView: View {
     private func differs(_ s: SettingsDTO) -> Bool {
         let old = client.settings
         return abs(s.fontScale - old.fontScale) > 0.0001
-            || s.darkTheme != old.darkTheme
+            || s.themeMode != old.themeMode
             || s.textColorIndex != old.textColorIndex
-            || abs(s.sidebarOpacity - old.sidebarOpacity) > 0.0001
-            || abs(s.sidebarBlur - old.sidebarBlur) > 0.0001
-            || abs(s.sidebarRowGap - old.sidebarRowGap) > 0.0001
-            || s.sidebarLocked != old.sidebarLocked
             || s.remindEnabled != old.remindEnabled
     }
 }
@@ -453,10 +407,10 @@ private struct SettingsCard<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.system(size: 14, weight: .semibold))
+                .font(Palette.font(14, weight: .semibold))
                 .foregroundStyle(Palette.text)
             Text(subtitle)
-                .font(.system(size: 11))
+                .font(Palette.font(11))
                 .foregroundStyle(Palette.text3)
                 .fixedSize(horizontal: false, vertical: true)
             content

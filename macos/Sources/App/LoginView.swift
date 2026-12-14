@@ -26,43 +26,43 @@ struct LoginView: View {
                     field("服务器地址") {
                         TextField("https://你的服务器地址", text: $serverUrl)
                             .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12.5))
+                            .font(Palette.font(12.5))
                             .onSubmit { submit(register: false) }
                     }
                     field("邮箱") {
                         TextField("you@example.com", text: $email)
                             .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12.5))
+                            .font(Palette.font(12.5))
                             .focused($emailFocused)
                             .onSubmit { submit(register: false) }
                     }
                     field("密码（至少 8 位）") {
                         SecureField("至少 8 位", text: $password)
                             .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12.5))
+                            .font(Palette.font(12.5))
                             .onSubmit { submit(register: false) }
                     }
                     field("邀请码（可选）") {
                         VStack(alignment: .leading, spacing: 4) {
                             TextField("服务器开启邀请时填写", text: $inviteCode)
                                 .textFieldStyle(.roundedBorder)
-                                .font(.system(size: 12.5))
+                                .font(Palette.font(12.5))
                                 .onSubmit { submit(register: false) }
                             Text("首次登录新账号即注册；服务器关闭邀请时留空即可。")
-                                .font(.system(size: 10.5))
+                                .font(Palette.font(10.5))
                                 .foregroundStyle(Palette.text3)
                         }
                     }
 
                     if !errorText.isEmpty {
                         Text(errorText)
-                            .font(.system(size: 11))
+                            .font(Palette.font(11))
                             .foregroundStyle(Palette.red)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
                     Text("任务与偏好经你自己的服务器同步；本地始终保留完整数据，不登录则完全本地使用。")
-                        .font(.system(size: 10.5))
+                        .font(Palette.font(10.5))
                         .foregroundStyle(Palette.text3)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -82,10 +82,10 @@ struct LoginView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("登录云同步")
-                .font(.system(size: 16, weight: .semibold))
+                .font(Palette.font(16, weight: .semibold))
                 .foregroundStyle(Palette.text)
             Text("多台电脑之间同步任务与账号级偏好。")
-                .font(.system(size: 11))
+                .font(Palette.font(11))
                 .foregroundStyle(Palette.text3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -110,7 +110,7 @@ struct LoginView: View {
     private func field<C: View>(_ label: String, @ViewBuilder content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
-                .font(.system(size: 11))
+                .font(Palette.font(11))
                 .foregroundStyle(Palette.text2)
             content()
         }
@@ -119,7 +119,7 @@ struct LoginView: View {
     private func plainButton(_ label: String, primary: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label)
-                .font(.system(size: 12, weight: primary ? .semibold : .regular))
+                .font(Palette.font(12, weight: primary ? .semibold : .regular))
                 .foregroundStyle(primary ? Color.white : Palette.text2)
                 .padding(.horizontal, 18)
                 .padding(.vertical, 6)

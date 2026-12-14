@@ -14,14 +14,22 @@ import Carbon.HIToolbox
 struct DayBarApp: App {
     @StateObject private var client = DayBarClient()
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @Environment(\.openWindow) private var openWindow
+
+    /// 菜单栏图标：左键待办列表、右键操作菜单。
+    @State private var statusItem = StatusItemController()
 
     var body: some Scene {
-        WindowGroup {
+        // id "main"：菜单栏要能把已关闭的工作台窗口叫回来（openWindow(id:)）
+        WindowGroup(id: "main") {
             WorkbenchView(client: client)
                 .frame(minWidth: 980, minHeight: 640)
                 .onAppear {
                     delegate.client = client
                     client.start()
+                    statusItem.install(client: client)
+                    // 工作台窗口可能被用户关掉，菜单栏各项要能把它叫回来
+                    statusItem.onRevealMain = { openWindow(id: "main") }
                 }
                 .onChange(of: client.pendingReminder) { _, task in
                     guard let task else { return }
@@ -39,15 +47,12 @@ struct DayBarApp: App {
                 Button("立即同步") { Task { await client.forceSync() } }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
                     .disabled(!client.connected)
+                Divider()
+                // 和菜单栏图标右键同一个菜单
+                Button("菜单栏操作菜单…") { statusItem.showActionMenu() }
+                    .keyboardShortcut("m", modifiers: [.command, .shift])
             }
         }
-
-        MenuBarExtra {
-            MenuBarContent(client: client)
-        } label: {
-            Image(systemName: "calendar")
-        }
-        .menuBarExtraStyle(.menu)
     }
 }
 
@@ -178,56 +183,5 @@ enum NotificationPresenter {
             content: content,
             trigger: nil)
         UNUserNotificationCenter.current().add(request)
-    }
-}
-
-// MARK: - 托盘菜单
-
-struct MenuBarContent: View {
-    @ObservedObject var client: DayBarClient
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Image(systemName: "calendar")
-                Text("DayBar")
-                    .fontWeight(.semibold)
-                if !client.connected {
-                    Text("未连接")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(.bottom, 2)
-
-            Divider()
-
-            Button("打开工作台") {
-                NSApp.activate(ignoringOtherApps: true)
-                // 主窗口已存在时靠 URL Scheme 唤起不可靠，这里用通知 + AppKit 兜底
-                NotificationCenter.default.post(name: .dayBarOpenTask, object: "")
-            }
-            Button("快速录入…") {
-                NotificationCenter.default.post(name: .dayBarQuickAdd, object: nil)
-            }
-            Button("立即同步") {
-                Task { await client.forceSync() }
-            }
-            .disabled(!client.connected)
-
-            Divider()
-
-            if let err = client.lastError {
-                Text(err)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .lineLimit(2)
-            }
-
-            Button("退出 DayBar") {
-                NSApp.terminate(nil)
-            }
-        }
-        .padding(6)
     }
 }

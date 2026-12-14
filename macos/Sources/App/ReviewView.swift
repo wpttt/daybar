@@ -37,10 +37,10 @@ struct ReviewView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("回顾与总结")
-                .font(.system(size: 16, weight: .semibold))
+                .font(Palette.font(16, weight: .semibold))
                 .foregroundStyle(Palette.text)
             Text("今天 · \(ReviewTime.monthDay.string(from: Date())) · 今日已完成 \(todayDone) 项")
-                .font(.system(size: 11))
+                .font(Palette.font(11))
                 .foregroundStyle(Palette.text3)
         }
     }
@@ -115,7 +115,7 @@ struct ReviewView: View {
     private var detailTable: some View {
         if recentDone.isEmpty {
             Text("还没有已完成的任务")
-                .font(.system(size: 11))
+                .font(Palette.font(11))
                 .foregroundStyle(Palette.text3)
                 .padding(.vertical, 8)
         } else {
@@ -126,7 +126,7 @@ struct ReviewView: View {
                     Text("完成时间")
                         .frame(width: 92, alignment: .trailing)
                 }
-                .font(.system(size: 10))
+                .font(Palette.font(10))
                 .foregroundStyle(Palette.text3)
                 .padding(.bottom, 6)
 
@@ -134,12 +134,12 @@ struct ReviewView: View {
                     HStack(spacing: 8) {
                         CategoryDot(category: task.category, size: 7)
                         Text(task.title)
-                            .font(.system(size: 12))
+                            .font(Palette.font(12))
                             .foregroundStyle(Palette.text)
                             .lineLimit(1)
                         Spacer(minLength: 8)
                         Text(ReviewTime.stampText(task.doneAt))
-                            .font(.system(size: 11))
+                            .font(Palette.font(11))
                             .foregroundStyle(Palette.text3)
                             .frame(width: 92, alignment: .trailing)
                     }
@@ -164,17 +164,17 @@ private struct KPICard: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: icon)
-                .font(.system(size: 14, weight: .medium))
+                .font(Palette.font(14, weight: .medium))
                 .foregroundStyle(tint)
                 .frame(width: 30, height: 30)
                 .background(Circle().fill(tint.opacity(0.18)))
 
             VStack(alignment: .leading, spacing: 1) {
                 Text("\(value)")
-                    .font(.system(size: 22, weight: .semibold, design: .rounded))
+                    .font(Palette.font(22, weight: .semibold, design: .rounded))
                     .foregroundStyle(tint)
                 Text(label)
-                    .font(.system(size: 11))
+                    .font(Palette.font(11))
                     .foregroundStyle(Palette.text3)
             }
             Spacer(minLength: 0)
@@ -210,11 +210,11 @@ private struct ReviewPanel<Content: View>: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Text(title)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(Palette.font(12, weight: .semibold))
                     .foregroundStyle(Palette.text)
                 if let subtitle {
                     Text(subtitle)
-                        .font(.system(size: 10))
+                        .font(Palette.font(10))
                         .foregroundStyle(Palette.text3)
                 }
                 Spacer(minLength: 0)
@@ -267,13 +267,13 @@ private struct WeeklyBarChart: View {
 
         return VStack(spacing: 4) {
             Text("\(item.count)")
-                .font(.system(size: 10, weight: isToday ? .semibold : .regular))
+                .font(Palette.font(10, weight: isToday ? .semibold : .regular))
                 .foregroundStyle(isToday ? Palette.accent : Palette.text3)
             RoundedRectangle(cornerRadius: 3, style: .continuous)
                 .fill(barColor)
                 .frame(width: 20, height: barHeight)
             Text(isToday ? "今天" : ReviewTime.weekdayName(item.day))
-                .font(.system(size: 10))
+                .font(Palette.font(10))
                 .foregroundStyle(isToday ? Palette.accent : Palette.text3)
         }
         .frame(maxWidth: .infinity)
@@ -344,7 +344,7 @@ private struct CategoryBreakdown: View {
     var body: some View {
         if slices.isEmpty {
             Text("还没有已完成的任务")
-                .font(.system(size: 11))
+                .font(Palette.font(11))
                 .foregroundStyle(Palette.text3)
                 .padding(.vertical, 8)
         } else {
@@ -369,10 +369,10 @@ private struct CategoryBreakdown: View {
             }
             VStack(spacing: 0) {
                 Text("\(total)")
-                    .font(.system(size: 18, weight: .semibold, design: .rounded))
+                    .font(Palette.font(18, weight: .semibold, design: .rounded))
                     .foregroundStyle(Palette.text)
                 Text("已完成")
-                    .font(.system(size: 10))
+                    .font(Palette.font(10))
                     .foregroundStyle(Palette.text3)
             }
         }
@@ -388,14 +388,14 @@ private struct CategoryBreakdown: View {
                         .fill(Palette.category(slice.name))
                         .frame(width: 8, height: 8)
                     Text(slice.name)
-                        .font(.system(size: 11))
+                        .font(Palette.font(11))
                         .foregroundStyle(Palette.text2)
                     Spacer(minLength: 12)
                     Text("\(slice.count)")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(Palette.font(11, weight: .medium))
                         .foregroundStyle(Palette.text)
                     Text(percentText(slice))
-                        .font(.system(size: 10))
+                        .font(Palette.font(10))
                         .foregroundStyle(Palette.text3)
                         .frame(width: 38, alignment: .trailing)
                 }

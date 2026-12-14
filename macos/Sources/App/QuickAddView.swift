@@ -17,15 +17,15 @@ struct QuickAddView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("快速录入")
-                .font(.system(size: 16, weight: .semibold))
+                .font(Palette.font(16, weight: .semibold))
                 .foregroundStyle(Palette.text)
             Text("一句话就能建任务，回车保存，Esc 取消。")
-                .font(.system(size: 11))
+                .font(Palette.font(11))
                 .foregroundStyle(Palette.text3)
 
             TextField("例：明天 10:00 预算评审 90分钟 工作 高", text: $text)
                 .textFieldStyle(.roundedBorder)
-                .font(.system(size: 14))
+                .font(Palette.font(14))
                 .focused($inputFocused)
                 .onSubmit { save() }
 
@@ -33,7 +33,7 @@ struct QuickAddView: View {
                 .frame(maxWidth: .infinity, minHeight: 34, alignment: .topLeading)
 
             Text("可用写法：今天/明天/周三/12月20日 · 10:00 / 10点半 · 30分钟 / 1小时 · 工作 学习 生活 个人 · 高 中 低 · #项目")
-                .font(.system(size: 10))
+                .font(Palette.font(10))
                 .foregroundStyle(Palette.text3)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -57,16 +57,16 @@ struct QuickAddView: View {
     private var preview: some View {
         if !errorText.isEmpty {
             Text(errorText)
-                .font(.system(size: 11))
+                .font(Palette.font(11))
                 .foregroundStyle(Palette.red)
                 .fixedSize(horizontal: false, vertical: true)
         } else if let p = parsed, !p.title.isEmpty {
             summary(p)
-                .font(.system(size: 11.5))
+                .font(Palette.font(11.5))
                 .fixedSize(horizontal: false, vertical: true)
         } else {
             Text("输入后可实时看到解析结果")
-                .font(.system(size: 11))
+                .font(Palette.font(11))
                 .foregroundStyle(Palette.text3)
         }
     }
@@ -124,7 +124,7 @@ struct QuickAddView: View {
     private func plainButton(_ label: String, primary: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label)
-                .font(.system(size: 12, weight: primary ? .semibold : .regular))
+                .font(Palette.font(12, weight: primary ? .semibold : .regular))
                 .foregroundStyle(primary ? Color.white : Palette.text2)
                 .padding(.horizontal, 18)
                 .padding(.vertical, 6)

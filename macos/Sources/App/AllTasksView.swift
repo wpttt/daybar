@@ -60,13 +60,13 @@ struct AllTasksView: View {
 
             Toggle("显示已完成", isOn: $showDone)
                 .toggleStyle(.switch)
-                .font(.system(size: 11))
+                .font(Palette.font(11))
                 .foregroundStyle(Palette.text2)
 
             Spacer(minLength: 8)
 
             Text("共 \(visibleTasks.count) 项")
-                .font(.system(size: 11))
+                .font(Palette.font(11))
                 .foregroundStyle(Palette.text3)
         }
         .padding(.horizontal, 12)
@@ -109,10 +109,10 @@ struct AllTasksView: View {
     private var emptyState: some View {
         VStack(spacing: 8) {
             Image(systemName: "tray")
-                .font(.system(size: 24, weight: .light))
+                .font(Palette.font(24, weight: .light))
                 .foregroundStyle(Palette.text3)
             Text(emptyMessage)
-                .font(.system(size: 12))
+                .font(Palette.font(12))
                 .foregroundStyle(Palette.text3)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -198,9 +198,9 @@ private struct AllTasksRow: View {
             Button(action: onToggleExpand) {
                 HStack(spacing: 2) {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 8, weight: .bold))
+                        .font(Palette.font(8, weight: .bold))
                     Text("\(task.subtasks.count)")
-                        .font(.system(size: 10))
+                        .font(Palette.font(10))
                 }
                 .foregroundStyle(Palette.text3)
                 .frame(width: 18, height: 14, alignment: .leading)
@@ -215,7 +215,7 @@ private struct AllTasksRow: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 Text(task.title)
-                    .font(.system(size: 12, weight: task.isDone ? .regular : .medium))
+                    .font(Palette.font(12, weight: task.isDone ? .regular : .medium))
                     .foregroundStyle(task.isDone ? Palette.text3 : Palette.text)
                     .strikethrough(task.isDone, color: Palette.text3)
                     .lineLimit(2)
@@ -236,9 +236,9 @@ private struct AllTasksRow: View {
                !project.trimmingCharacters(in: .whitespaces).isEmpty {
                 HStack(spacing: 3) {
                     Image(systemName: "folder")
-                        .font(.system(size: 9))
+                        .font(Palette.font(9))
                     Text(project)
-                        .font(.system(size: 10))
+                        .font(Palette.font(10))
                         .lineLimit(1)
                 }
                 .foregroundStyle(Palette.text3)
@@ -246,9 +246,9 @@ private struct AllTasksRow: View {
 
             HStack(spacing: 3) {
                 Image(systemName: task.isOverdue ? "exclamationmark.circle" : "clock")
-                    .font(.system(size: 9))
+                    .font(Palette.font(9))
                 Text(deadlineText)
-                    .font(.system(size: 10))
+                    .font(Palette.font(10))
             }
             .foregroundStyle(deadlineColor)
 
@@ -282,7 +282,7 @@ private struct AllTasksRow: View {
                     .frame(width: 36 * CGFloat(task.progress), height: 3)
             }
             Text("\(Int((task.progress * 100).rounded()))%")
-                .font(.system(size: 10))
+                .font(Palette.font(10))
                 .foregroundStyle(Palette.text3)
         }
     }
@@ -295,7 +295,7 @@ private struct AllTasksRow: View {
                         onToggleSubtask(sub.id)
                     }
                     Text(sub.title)
-                        .font(.system(size: 11))
+                        .font(Palette.font(11))
                         .foregroundStyle(sub.isDone ? Palette.text3 : Palette.text2)
                         .strikethrough(sub.isDone, color: Palette.text3)
                         .lineLimit(1)

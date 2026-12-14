@@ -144,6 +144,9 @@ final class DayBarClient: ObservableObject {
     // MARK: 生命周期
 
     func start() {
+        // 幂等：工作台窗口可能被 openWindow 再次触发 onAppear，
+        // 重复 start 会多挂一个重连定时器。
+        guard reconnectTimer == nil else { return }
         reconnectTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, !self.connected else { return }
@@ -301,7 +304,11 @@ final class DayBarClient: ObservableObject {
     func reloadSettings() async {
         do {
             let v = try await call("settings.get")
-            if let s = v.decode(SettingsDTO.self) { settings = s }
+            if let s = v.decode(SettingsDTO.self) {
+                settings = s
+                // 外观设置要落到运行时（字体缩放 / 字体颜色 / 深浅色），否则存了也不生效
+                ThemeRuntime.apply(s)
+            }
         } catch { lastError = error.localizedDescription }
     }
 

@@ -63,6 +63,8 @@ struct TaskDTO: Codable, Identifiable, Hashable {
 struct SettingsDTO: Codable {
     var fontScale: Double = 1.0
     var darkTheme: Bool = false
+    /// 外观模式：system（跟随系统）/ light / dark。Windows 端用 darkTheme，两套并存。
+    var themeMode: String = "system"
     var textColorIndex: Int = 0
     var leftNavCollapsed: Bool = false
     var remindEnabled: Bool = true

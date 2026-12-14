@@ -48,7 +48,7 @@ struct TaskEditorView: View {
                     row("标题") {
                         TextField("任务标题（必填）", text: $title)
                             .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 13))
+                            .font(Palette.font(13))
                             .focused($titleFocused)
                     }
                     row("备注") { notesEditor }
@@ -58,14 +58,14 @@ struct TaskEditorView: View {
                         column("项目") {
                             TextField("项目标签（可选）", text: $project)
                                 .textFieldStyle(.roundedBorder)
-                                .font(.system(size: 12))
+                                .font(Palette.font(12))
                         }
                     }
                     deadlineSection
                     subtaskSection
                     if !errorText.isEmpty {
                         Text(errorText)
-                            .font(.system(size: 11.5))
+                            .font(Palette.font(11.5))
                             .foregroundStyle(Palette.red)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -85,10 +85,10 @@ struct TaskEditorView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(task == nil ? "新建任务" : "编辑任务")
-                .font(.system(size: 18, weight: .bold))
+                .font(Palette.font(18, weight: .bold))
                 .foregroundStyle(Palette.text)
             Text("任务会进入日历，并在常驻条上实时显示。")
-                .font(.system(size: 11))
+                .font(Palette.font(11))
                 .foregroundStyle(Palette.text3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -114,12 +114,12 @@ struct TaskEditorView: View {
     private var notesEditor: some View {
         ZStack(alignment: .topLeading) {
             TextEditor(text: $notes)
-                .font(.system(size: 12))
+                .font(Palette.font(12))
                 .scrollContentBackground(.hidden)
                 .padding(4)
             if notes.isEmpty {
                 Text("备注（可选）")
-                    .font(.system(size: 12))
+                    .font(Palette.font(12))
                     .foregroundStyle(Palette.text3)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 8)
@@ -138,7 +138,7 @@ struct TaskEditorView: View {
                     Text(name)
                 } icon: {
                     Image(systemName: "circle.fill")
-                        .font(.system(size: 8))
+                        .font(Palette.font(8))
                         .foregroundStyle(Palette.category(name))
                 }
                 .tag(name)
@@ -192,7 +192,7 @@ struct TaskEditorView: View {
                     HStack(spacing: 10) {
                         Toggle("设软期限（仅轻提示）", isOn: $softOn)
                             .toggleStyle(.switch)
-                            .font(.system(size: 11.5))
+                            .font(Palette.font(11.5))
                             .foregroundStyle(Palette.text2)
                         DatePicker("", selection: $softDate, displayedComponents: [.date])
                             .datePickerStyle(.compact)
@@ -209,7 +209,7 @@ struct TaskEditorView: View {
     private var subtaskSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("子任务")
-                .font(.system(size: 12))
+                .font(Palette.font(12))
                 .foregroundStyle(Palette.text2)
 
             if !subtasks.isEmpty {
@@ -219,13 +219,13 @@ struct TaskEditorView: View {
                             DoneCheckbox(isDone: subtasks[i].isDone) { toggleSubtask(at: i) }
                             TextField("子任务", text: $subtasks[i].title)
                                 .textFieldStyle(.plain)
-                                .font(.system(size: 12))
+                                .font(Palette.font(12))
                                 .foregroundStyle(subtasks[i].isDone ? Palette.text3 : Palette.text)
                             Button {
                                 removeSubtask(at: i)
                             } label: {
                                 Image(systemName: "xmark")
-                                    .font(.system(size: 10))
+                                    .font(Palette.font(10))
                                     .foregroundStyle(Palette.text3)
                             }
                             .buttonStyle(.plain)
@@ -242,7 +242,7 @@ struct TaskEditorView: View {
             HStack(spacing: 8) {
                 TextField("输入子任务后回车（或点 + 添加）", text: $newSubtask)
                     .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12))
+                    .font(Palette.font(12))
                     .onSubmit { addSubtask() }
                 smallButton("+ 添加") { addSubtask() }
             }
@@ -254,7 +254,7 @@ struct TaskEditorView: View {
     private func row<C: View>(_ label: String, @ViewBuilder content: () -> C) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Text(label)
-                .font(.system(size: 11))
+                .font(Palette.font(11))
                 .foregroundStyle(Palette.text3)
                 .frame(width: 52, alignment: .trailing)
                 .padding(.top, 4)
@@ -266,7 +266,7 @@ struct TaskEditorView: View {
     private func column<C: View>(_ label: String, @ViewBuilder content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
-                .font(.system(size: 11))
+                .font(Palette.font(11))
                 .foregroundStyle(Palette.text3)
             content()
         }
@@ -276,7 +276,7 @@ struct TaskEditorView: View {
     private func plainButton(_ label: String, tint: Color = Palette.text2, primary: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label)
-                .font(.system(size: 12, weight: primary ? .semibold : .regular))
+                .font(Palette.font(12, weight: primary ? .semibold : .regular))
                 .foregroundStyle(primary ? Color.white : tint)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 6)
@@ -295,7 +295,7 @@ struct TaskEditorView: View {
     private func smallButton(_ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label)
-                .font(.system(size: 11))
+                .font(Palette.font(11))
                 .foregroundStyle(Palette.text2)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)

@@ -194,6 +194,7 @@ internal sealed class AgentCore
         var s = _vm.Settings;
         s.FontScale = dto.FontScale;
         s.DarkTheme = dto.DarkTheme;
+        s.ThemeMode = dto.ThemeMode;
         s.TextColorIndex = dto.TextColorIndex;
         s.LeftNavCollapsed = dto.LeftNavCollapsed;
         s.RemindEnabled = dto.RemindEnabled;
@@ -360,6 +361,7 @@ internal sealed class AgentCore
     {
         FontScale = s.FontScale,
         DarkTheme = s.DarkTheme,
+        ThemeMode = s.ThemeMode,
         TextColorIndex = s.TextColorIndex,
         LeftNavCollapsed = s.LeftNavCollapsed,
         RemindEnabled = s.RemindEnabled,

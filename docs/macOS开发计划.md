@@ -129,11 +129,11 @@ PlugInKit 会直接拒绝未沙盒化的 appex：
 | `.ics` 导出 / 数据备份 | `Ics.cs` / `VACUUM INTO` | agent | ✅ 原样 |
 | 日历 / 甘特 / 回顾 / 全部任务 四视图 | Avalonia 自绘 | **SwiftUI 重写** | ❌ 重写 |
 | 任务编辑器 / 设置页 / 登录页 | Avalonia | **SwiftUI 重写** | ❌ 重写 |
-| 桌面常驻 | 无边框悬浮窗（沉桌面层） | **WidgetKit 小组件** | ❌ 换形态 |
+| 桌面常驻 | 无边框悬浮窗（沉桌面层） | **WidgetKit 小组件 + 菜单栏图标** | ❌ 换形态 |
 | 到点提醒 | 自绘 toast 窗 | **UNUserNotificationCenter**（原生通知） | ❌ 换实现 |
 | 全局热键 | `WH_KEYBOARD_LL` | **Carbon `RegisterEventHotKey`**（免辅助功能权限） | ❌ 重写 |
 | 开机自启 | `HKCU\...\Run` | **LaunchAgent** | ❌ 重写 |
-| 托盘 | `TrayIcon` | **`MenuBarExtra`** | ❌ 重写 |
+| 托盘 | `TrayIcon` | **自写 `NSStatusItem`**（左键待办列表 / 右键操作菜单） | ❌ 重写 |
 | 打开数据目录 | `explorer.exe` | `NSWorkspace.open` | ❌ 重写 |
 
 **业务逻辑复用率约 100%**；被重写的是 UI 层与平台集成层。
@@ -224,7 +224,7 @@ DayBar.app/Contents/
 - 手工组装 `.app` / `.appex` 完全可行：`swiftc` 编译 + `iconutil`/`sips` 生成资源 +
   `codesign` 签名，四个工具 `/usr/bin` 下都有。
 
-### 5.2 六个「不报错但功能是坏的」坑
+### 5.2 七个「不报错但功能是坏的」坑
 
 macOS 上这类问题特别费时间，因为**所有步骤都显示成功**：
 
@@ -265,6 +265,18 @@ macOS 上这类问题特别费时间，因为**所有步骤都显示成功**：
    期间定时器还会再触发，两次重连叠加就会互杀）。
    排查线索：`launchctl print gui/$(id -u)/top.daybar.app.agent | grep -E 'state|runs'`，
    `runs` 持续增长就是 churn。
+7. **外观设置全是死的**（2026-12-14 实测）：设置页有「主题 / 字体大小 / 字体颜色」，
+   值也确实存进了 `settings_kv`，但**没有任何代码读它们**——
+   视图里 121 处 `.font(.system(size:))` 全写死，颜色固定 `Palette.text`，
+   深浅色则由 `NSColor` 按**系统**外观解析（没人设过 `NSApp.appearance`）。
+   表现：设置页滑块拖得动、存得下，界面上一点变化都没有。
+   修法：`Palette` 增加运行时的 `fontScale` / `textColorOverride`，
+   视图统一走 `Palette.font(...)`；`ThemeRuntime.apply` 在设置加载时落到运行时，
+   主题则设 `NSApp.appearance`（`nil` = 跟随系统）。
+   **新增外观项时别再写死字号**——一律用 `Palette.font(size)`，
+   否则下次改设置又会「存得下但不生效」。
+   验证：`macos/Tools/AppearancePreview.swift` 用真实 Palette 离屏渲染不同
+   fontScale / textColorIndex 的对比图（macos/Tools/ 下，和 WidgetPreview 一个路子）。
 
 ### 5.3 离线渲染小组件（开发用）
 

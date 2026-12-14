@@ -46,7 +46,7 @@ struct GanttChartView: View {
     private var topBar: some View {
         HStack(spacing: 8) {
             Text(rangeText)
-                .font(.system(size: 11))
+                .font(Palette.font(11))
                 .foregroundStyle(Palette.text3)
                 .lineLimit(1)
 
@@ -59,7 +59,7 @@ struct GanttChartView: View {
                     Image(systemName: "scope")
                     Text("今天")
                 }
-                .font(.system(size: 11, weight: .medium))
+                .font(Palette.font(11, weight: .medium))
                 .foregroundStyle(Palette.accent)
                 .contentShape(Rectangle())
             }
@@ -117,7 +117,7 @@ struct GanttChartView: View {
 
             if chart.bars.isEmpty {
                 Text("这段时间没有安排任务；左右拖动可平移时间轴。")
-                    .font(.system(size: 11))
+                    .font(Palette.font(11))
                     .foregroundStyle(Palette.text3)
                     .position(x: m.width / 2, y: m.axisY / 2)
             }
@@ -157,7 +157,7 @@ struct GanttChartView: View {
                 .stroke(Palette.red, style: StrokeStyle(lineWidth: 1.4, dash: [5, 4]))
 
                 Text("今天")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(Palette.font(10, weight: .semibold))
                     .foregroundStyle(Palette.red)
                     .fixedSize()
                     .position(x: min(max(x, 16), m.width - 16), y: m.axisY + 15)
@@ -171,7 +171,7 @@ struct GanttChartView: View {
                 HStack(spacing: 5) {
                     CategoryDot(category: g.name, size: 6)
                     Text("\(g.name) · \(g.count)")
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(Palette.font(9.5, weight: .semibold))
                         .foregroundStyle(Palette.text3)
                 }
                 .fixedSize()
@@ -200,7 +200,7 @@ struct GanttChartView: View {
                 if b.showsLabel {
                     // 方点右侧的标题只用正文色，避免彩色底上的白字溢出到网格上
                     Text(b.title)
-                        .font(.system(size: 10))
+                        .font(Palette.font(10))
                         .foregroundStyle(Palette.text2)
                         .lineLimit(1)
                 }
@@ -214,7 +214,7 @@ struct GanttChartView: View {
                 .overlay(alignment: .leading) {
                     if b.showsLabel {
                         Text(b.title)
-                            .font(.system(size: 10, weight: .medium))
+                            .font(Palette.font(10, weight: .medium))
                             .foregroundStyle(Color.white)
                             .lineLimit(1)
                             .padding(.leading, 6)
@@ -232,7 +232,7 @@ struct GanttChartView: View {
                 if i != tIdx {
                     let d = cal.date(byAdding: .day, value: i, to: m.base) ?? m.base
                     Text(axisLabel(d))
-                        .font(.system(size: 10))
+                        .font(Palette.font(10))
                         .foregroundStyle(cal.component(.day, from: d) == 1 ? Palette.text2 : Palette.text3)
                         .fixedSize()
                         .position(x: m.padL + (CGFloat(i) + 0.5) * m.dayW, y: m.axisY + 15)

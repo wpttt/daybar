@@ -11,6 +11,12 @@ public class AppSettings
     public bool SidebarLocked { get; set; } = true;
     public int TextColorIndex { get; set; } = 0;
     public bool DarkTheme { get; set; }
+
+    /// <summary>
+    /// macOS 端的外观模式：system（跟随系统）/ light / dark。
+    /// Windows 端仍用 DarkTheme 布尔量，两套并存互不影响。
+    /// </summary>
+    public string ThemeMode { get; set; } = "system";
     public bool SidebarCalendarMode { get; set; }
     public bool LeftNavCollapsed { get; set; }
     public double SidebarWidthTodo { get; set; }
@@ -37,6 +43,7 @@ public class AppSettings
         SidebarLocked = GetB(d, "sidebarLocked", SidebarLocked);
         TextColorIndex = GetI(d, "textColorIndex", TextColorIndex);
         DarkTheme = GetB(d, "darkTheme", DarkTheme);
+        ThemeMode = GetS(d, "themeMode", ThemeMode);
         SidebarCalendarMode = GetB(d, "sidebarCalendarMode", SidebarCalendarMode);
         LeftNavCollapsed = GetB(d, "leftNavCollapsed", LeftNavCollapsed);
         SidebarWidthTodo = GetD(d, "sidebarWidthTodo", SidebarWidthTodo);
@@ -60,6 +67,7 @@ public class AppSettings
             ["sidebarLocked"] = SidebarLocked ? "1" : "0",
             ["textColorIndex"] = TextColorIndex.ToString(CultureInfo.InvariantCulture),
             ["darkTheme"] = DarkTheme ? "1" : "0",
+            ["themeMode"] = ThemeMode,
             ["sidebarCalendarMode"] = SidebarCalendarMode ? "1" : "0",
             ["leftNavCollapsed"] = LeftNavCollapsed ? "1" : "0",
             ["sidebarWidthTodo"] = SidebarWidthTodo.ToString("0", CultureInfo.InvariantCulture),
@@ -93,4 +101,7 @@ public class AppSettings
 
     private static bool GetB(Dictionary<string, string> d, string k, bool f)
         => d.TryGetValue(k, out var v) ? v == "1" : f;
+
+    private static string GetS(Dictionary<string, string> d, string k, string f)
+        => d.TryGetValue(k, out var v) && !string.IsNullOrWhiteSpace(v) ? v : f;
 }

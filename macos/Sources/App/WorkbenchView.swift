@@ -185,7 +185,7 @@ struct DoneListView: View {
             if done.isEmpty {
                 VStack(spacing: 6) {
                     Image(systemName: "checkmark.circle")
-                        .font(.system(size: 30))
+                        .font(Palette.font(30))
                         .foregroundStyle(.tertiary)
                     Text("还没有完成的任务")
                         .foregroundStyle(.secondary)
@@ -239,9 +239,9 @@ struct SyncBadge: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: icon)
-                .font(.system(size: 10))
+                .font(Palette.font(10))
             Text(label)
-                .font(.system(size: 11))
+                .font(Palette.font(11))
         }
         .foregroundStyle(.secondary)
         .padding(.vertical, 4)
