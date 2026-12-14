@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import WidgetKit
 
 // DayBar 客户端：与 daybar-agent（.NET 进程）通过 Unix domain socket 通信。
 //
@@ -182,6 +183,14 @@ final class DayBarClient: ObservableObject {
         connectOnce()
     }
 
+    /// 小组件快照内容变了 → 让 WidgetKit 重新渲染。
+    ///
+    /// WidgetKit 只有 .app 进程能调（agent 是 .NET 进程，调不了），
+    /// 所以由 agent 广播 `widget.changed`，主程序收到后转成 reloadAllTimelines()。
+    private func reloadWidgetTimelines() {
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
     private func connectOnce() {
         do {
             try socket.connect(path: DayBarClient.socketPath)
@@ -239,6 +248,8 @@ final class DayBarClient: ObservableObject {
             await reloadSettings()
         case "sync.status":
             await reloadSync()
+        case "widget.changed":
+            reloadWidgetTimelines()
         case "reminder":
             if let data = payload?.decode(TaskDTO.self) { pendingReminder = data }
         case "conflict":

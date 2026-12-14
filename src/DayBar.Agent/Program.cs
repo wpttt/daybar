@@ -60,13 +60,41 @@ internal static class Program
             WidgetBridge? widget = null;
             AgentCore? core = null;
 
-            server = new AgentServer(AgentPaths.SocketPath, req => core!.Dispatch(req));
-            widget = new WidgetBridge(() => BuildGroups(vm), cmd => ExecuteWidgetCommand(vm, core!, cmd));
+            // ── agent 里的线程模型与锁顺序 ──
+            //
+            // 每个 socket 连接一个线程（命令就在各自的线程上处理），
+            // 另有小组件线程、提醒线程、同步线程。
+            // 同步会把变更直接写库（Store.ApplyServerTask…），
+            // 而内存表 Tasks 是 ObservableCollection —— 刷新它要 Clear + 重建，
+            // 和别的线程并发枚举会抛「集合已被修改」。
+            //
+            // 所以所有对 vm 的访问都过同一把锁（直接锁 vm 实例），
+            // 锁顺序固定为：**vm → WidgetBridge._gate → AgentServer._gate**。
+            // WidgetBridge 里的 _snapshotSource / _execute 因此必须在它自己的锁之外调用。
+            server = new AgentServer(AgentPaths.SocketPath, req =>
+            {
+                lock (vm) { return core!.Dispatch(req); }
+            });
+            widget = new WidgetBridge(
+                () => { lock (vm) { return BuildGroups(vm); } },
+                cmd => { lock (vm) { ExecuteWidgetCommand(vm, core!, cmd); } },
+                // 快照内容变了 → 广播给 GUI，由它去 reloadAllTimelines。
+                // WidgetKit 只有 .app 进程能调，agent（.NET）调不了。
+                () => server.Broadcast("widget.changed"));
             core = new AgentCore(store, vm, sync, server, widget);
 
-            // 同步事件 → 广播给 GUI
+            // 同步事件 → 刷新内存表 → 广播给 GUI
             sync.Events.DataChanged += () =>
             {
+                // 同步的变更直接落库，不会更新 vm 的内存表。
+                // 不刷新的话，GUI 的 tasks.list 和小组件快照都还是同步前的旧数据
+                // （Windows 端在 App.axaml.cs 里做的是同一件事）。
+                try
+                {
+                    lock (vm) { vm.ReloadFromStore(); }
+                }
+                catch (Exception ex) { Log.Err("SyncApply", ex); }
+
                 server.Broadcast("tasks.changed");
                 widget.WriteSnapshot();
             };
@@ -85,7 +113,7 @@ internal static class Program
             { IsBackground = true, Name = "agent.reminder" };
             reminderThread.Start();
 
-            var widgetThread = new Thread(() => WidgetLoop(widget, cts.Token))
+            var widgetThread = new Thread(() => WidgetLoop(widget, vm, cts.Token))
             { IsBackground = true, Name = "agent.widget" };
             widgetThread.Start();
 
@@ -159,17 +187,20 @@ internal static class Program
         {
             try
             {
-                if (vm.Settings.RemindEnabled)
+                lock (vm)
                 {
-                    var due = TaskReminder.FindDue(vm.Tasks, DateTime.Now);
-                    if (due != null)
+                    if (vm.Settings.RemindEnabled)
                     {
-                        // 落提醒状态，避免 20 秒一次地重复推
-                        var draft = due.Clone();
-                        draft.RemindedAt = DateTime.Now;
-                        vm.Update(draft);
-                        server.Broadcast("reminder", AgentCore.ToDto(draft));
-                        core.AfterChange();
+                        var due = TaskReminder.FindDue(vm.Tasks, DateTime.Now);
+                        if (due != null)
+                        {
+                            // 落提醒状态，避免 20 秒一次地重复推
+                            var draft = due.Clone();
+                            draft.RemindedAt = DateTime.Now;
+                            vm.Update(draft);
+                            server.Broadcast("reminder", AgentCore.ToDto(draft));
+                            core.AfterChange();
+                        }
                     }
                 }
             }
@@ -183,12 +214,33 @@ internal static class Program
 
     // MARK: - 小组件
 
-    private static void WidgetLoop(WidgetBridge widget, CancellationToken ct)
+    private static void WidgetLoop(WidgetBridge widget, MainViewModel vm, CancellationToken ct)
     {
+        // 「今日到期 / 本周内」是按当前时间分组的：任务数据没动，
+        // 过了某个截止时间分组也会变。所以要周期性重算快照，
+        // 不能只在数据变更时写（否则小组件上的分组会一直停在旧状态）。
+        var nextSnapshotAt = DateTime.MinValue;
+        var nextReloadAt = DateTime.MinValue;
         while (!ct.IsCancellationRequested)
         {
             try
-            { widget.PollCommands(); }
+            {
+                widget.PollCommands();
+
+                if (DateTime.Now >= nextReloadAt)
+                {
+                    // 定期从库重读一次内存表：同步落库的变更、其他路径写进来的变更都能看到。
+                    // 用 ReloadFromStore（不灌示例数据），否则用户把任务删空后会被重新种回来。
+                    lock (vm) { vm.ReloadFromStore(); }
+                    nextReloadAt = DateTime.Now.AddSeconds(30);
+                }
+
+                if (DateTime.Now >= nextSnapshotAt)
+                {
+                    widget.WriteSnapshot();
+                    nextSnapshotAt = DateTime.Now.AddSeconds(10);
+                }
+            }
             catch (Exception ex) { Log.Err("WidgetLoop", ex); }
             Thread.Sleep(1000);
         }

@@ -24,8 +24,10 @@ struct DayBarProvider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<DayBarEntry>) -> Void) {
         let entry = DayBarEntry(date: .now, snapshot: WidgetShared.loadSnapshot())
-        // agent 在数据变化时会主动调 WidgetCenter.reloadAllTimelines()，
-        // 这里的刷新间隔只是兜底（系统也可能自行调度）。
+        // 刷新靠两条路：
+        //   ① agent 检测到快照内容变了 → 广播 widget.changed → 主程序调
+        //      WidgetCenter.reloadAllTimelines()（WidgetKit 只有 .app 进程能调）；
+        //   ② 这里的 15 分钟兜底，主程序没在跑时也能刷新。
         let next = Calendar.current.date(byAdding: .minute, value: 15, to: .now) ?? .now.addingTimeInterval(900)
         completion(Timeline(entries: [entry], policy: .after(next)))
     }

@@ -55,6 +55,25 @@ public class MainViewModel
         Changed?.Invoke();
     }
 
+    /// <summary>
+    /// 从数据库重新载入任务，但**不灌示例数据**。
+    ///
+    /// 与 Reload 的区别：Reload 在库为空时会 Seed()——那是给「首次启动」用的。
+    /// 但在运行期（比如同步把变更落库后刷新内存表）调用 Reload，
+    /// 会把用户刚删光的任务又变成示例任务。运行期的刷新一律走这里。
+    /// </summary>
+    public void ReloadFromStore()
+    {
+        Tasks.Clear();
+        foreach (var t in Store.LoadTasks())
+        {
+            if (t.NormalizeRange())
+                Store.UpdateTask(t);
+            Tasks.Add(t);
+        }
+        Changed?.Invoke();
+    }
+
     private void Seed()
     {
         var today = DateTime.Today;
