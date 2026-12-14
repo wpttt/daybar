@@ -130,6 +130,8 @@ final class DayBarClient: ObservableObject {
     private var pending: [Int: CheckedContinuation<JSONValue, Error>] = [:]
     private var readerThread: Thread?
     private var reconnectTimer: Timer?
+    /// 正在重连中：防止定时器触发与上一次重连叠加（见 reconnect()）
+    private var reconnecting = false
 
     /// agent 的 socket 路径（agent 未沙盒化，与主程序共享真实家目录）
     static var socketPath: String {
@@ -161,7 +163,15 @@ final class DayBarClient: ObservableObject {
     }
 
     /// 掉线后的重连：agent 没了就把它拉起来（launchd 的 KeepAlive 也会兜底）。
+    ///
+    /// ⚠️ 必须防重入：定时器每 5 秒触发一次，而一次重连要 `waitUntilReady` 等最多 10 秒。
+    /// 不加锁的话两次重连会叠在一起，各自去 kickstart，把刚启动的 agent 反复杀掉，
+    /// 结果 agent 永远起不来（launchd 的 runs 一直涨、socket 一直连不上）。
     private func reconnect() async {
+        guard !reconnecting else { return }
+        reconnecting = true
+        defer { reconnecting = false }
+
         if !AgentLauncher.isRunning() {
             if AgentLauncher.relaunch() {
                 _ = await AgentLauncher.waitUntilReady()

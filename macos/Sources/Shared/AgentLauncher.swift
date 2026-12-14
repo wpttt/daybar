@@ -50,8 +50,10 @@ enum AgentLauncher {
     static func ensureRunning(timeout: TimeInterval = 10) async -> Bool {
         if isRunning() { return true }
 
-        if installLaunchAgent(), startViaLaunchctl(), await waitUntilReady(timeout: timeout) {
-            return true
+        let install = installLaunchAgent()
+        if install.installed {
+            _ = startViaLaunchctl(reload: install.changed)
+            if await waitUntilReady(timeout: timeout) { return true }
         }
         // 兜底：直接 spawn bundle 内的 agent
         spawnDirect()
@@ -64,18 +66,30 @@ enum AgentLauncher {
     /// （主程序上次直接 spawn 的），它占着单实例锁。这时候如果因为「agent 在跑」就
     /// 跳过安装，登录自启的注册就丢了——重启电脑后 agent 不会自己起来。
     static func bootstrap() async {
-        guard installLaunchAgent() else { return }
-        _ = startViaLaunchctl()
+        let install = installLaunchAgent()
+        guard install.installed else { return }
+        _ = startViaLaunchctl(reload: install.changed)
     }
 
     /// agent 掉了时调用：服务还加载着就 kickstart，否则重新 bootstrap。
+    ///
+    /// ⚠️ 这里**不能用 `kickstart -k`**（-k = kill 后重启）。重连定时器每 5 秒跑一次，
+    /// 而 agent 从被拉起到 socket 就绪要好几秒；带 -k 的话每次重连都会把正在启动的
+    /// agent 杀掉再拉一个新的，agent 永远起不来。表现为 launchd 的 `runs` 一直涨、
+    /// socket 一直 connection refused、launchd 的 KeepAlive 根本没机会生效。
+    ///
+    /// job 已经加载着 → launchd 的 KeepAlive 本来就会负责重启它，这里只需要 nudge 一下；
+    /// 没加载 → 装 plist 再 bootstrap。
     @discardableResult
     static func relaunch() -> Bool {
         let service = "gui/\(getuid())/\(label)"
         if runLaunchctl(["print", service]).status == 0 {
-            return runLaunchctl(["kickstart", "-k", service]).status == 0
+            _ = runLaunchctl(["kickstart", service])
+            return true
         }
-        return installLaunchAgent() && startViaLaunchctl()
+        let install = installLaunchAgent()
+        guard install.installed else { return false }
+        return startViaLaunchctl(reload: install.changed)
     }
 
     /// 等 socket 出现（agent 起来需要一点时间）。
@@ -91,43 +105,70 @@ enum AgentLauncher {
     // MARK: - LaunchAgent
 
     /// 写 ~/Library/LaunchAgents/top.daybar.app.agent.plist。
-    /// 返回 false 表示没法写（没有 bundle 内的 agent 可执行文件等）。
+    ///
+    /// 返回值：
+    ///   · installed —— 是否成功写入（false 表示 bundle 里没有 agent 可执行文件等）
+    ///   · changed   —— 内容是否变了。变了就必须让 launchd 重新加载这个 job，
+    ///                  否则 launchd 还在用旧的 ProgramArguments（.app 挪过位置时最典型）。
     @discardableResult
-    static func installLaunchAgent() -> Bool {
+    static func installLaunchAgent() -> (installed: Bool, changed: Bool) {
         let exe = bundledAgentPath
-        guard FileManager.default.isExecutableFile(atPath: exe) else { return false }
+        guard FileManager.default.isExecutableFile(atPath: exe) else { return (false, false) }
 
         let content = launchAgentPlist(executable: exe)
         let url = URL(fileURLWithPath: launchAgentPath)
 
         // 内容没变就别重写：plist 变了 launchd 需要重新加载，反而更啰嗦
         if let existing = try? String(contentsOf: url, encoding: .utf8), existing == content {
-            return true
+            return (true, false)
         }
         do {
             try FileManager.default.createDirectory(
                 at: home.appendingPathComponent("Library/LaunchAgents"),
                 withIntermediateDirectories: true)
             try content.write(to: url, atomically: true, encoding: .utf8)
-            return true
+            return (true, true)
         } catch {
-            return false
+            return (false, false)
         }
     }
 
-    /// 加载并启动 LaunchAgent。已加载就先 bootout 再 bootstrap（plist 改过路径时必须重来）。
+    /// 让 launchd 把这个 job 跑起来。
+    ///
+    /// `reload` 传 true 表示 plist 内容变了（比如 .app 换了位置），必须先 bootout 再
+    /// bootstrap，否则 launchd 会继续用旧的 ProgramArguments。
+    ///
+    /// ⚠️ `reload` 传 false 时**绝不能先 bootout**：那会把 launchd 刚拉起来的 agent 杀掉。
+    /// 启动流程里 bootstrap() 和 ensureRunning() 都会走到这里，bootout 两次的结果是
+    /// agent 被自己人杀掉 → ensureRunning 等不到 socket → 回退到 spawnDirect() →
+    /// agent 变成主程序的子进程，launchd 不再监管它（崩了也不会自动重启）。
     @discardableResult
-    static func startViaLaunchctl() -> Bool {
+    static func startViaLaunchctl(reload: Bool) -> Bool {
         let uid = getuid()
         let domain = "gui/\(uid)"
         let service = "\(domain)/\(label)"
 
-        // 先卸载旧的（没加载过会报错，忽略）
-        _ = runLaunchctl(["bootout", service])
+        if reload {
+            // 先卸载旧的（没加载过会报错，忽略）
+            _ = runLaunchctl(["bootout", service])
+            let boot = runLaunchctl(["bootstrap", domain, launchAgentPath])
+            if boot.status != 0 {
+                // bootstrap 失败时再试一次 kickstart（plist 之前就加载过的情况）
+                let kick = runLaunchctl(["kickstart", "-k", service])
+                return kick.status == 0
+            }
+            _ = runLaunchctl(["enable", service])
+            return true
+        }
 
+        // plist 没变：job 已经加载着就别动它（agent 可能正跑着），
+        // 没加载才 bootstrap。
+        if runLaunchctl(["print", service]).status == 0 {
+            _ = runLaunchctl(["enable", service])
+            return true
+        }
         let boot = runLaunchctl(["bootstrap", domain, launchAgentPath])
         if boot.status != 0 {
-            // bootstrap 失败时再试一次 kickstart（plist 之前就加载过的情况）
             let kick = runLaunchctl(["kickstart", "-k", service])
             return kick.status == 0
         }

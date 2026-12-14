@@ -224,7 +224,7 @@ DayBar.app/Contents/
 - 手工组装 `.app` / `.appex` 完全可行：`swiftc` 编译 + `iconutil`/`sips` 生成资源 +
   `codesign` 签名，四个工具 `/usr/bin` 下都有。
 
-### 5.2 四个「不报错但功能是坏的」坑
+### 5.2 六个「不报错但功能是坏的」坑
 
 macOS 上这类问题特别费时间，因为**所有步骤都显示成功**：
 
@@ -246,6 +246,25 @@ macOS 上这类问题特别费时间，因为**所有步骤都显示成功**：
    注意 `chronod` 的日志才是真相：
    `log show --predicate 'eventMessage CONTAINS[c] "daybar"' --last 10m`
    看到 `Updated extension` + `Launching process` 才算系统真的接管了扩展。
+5. **agent 变成主程序的子进程，launchd 失去监管**（2026-12-14 实测）：启动流程里
+   `bootstrap()` 和 `ensureRunning()` 都会走到 `startViaLaunchctl()`，而它原本**每次都先
+   `bootout`**。第二次 bootout 把 launchd 刚拉起来的 agent 杀了 → `waitUntilReady` 等不到
+   socket → 回退到 `spawnDirect()` → agent 的 PPID 变成主程序，launchd 那边
+   `launchctl print` 显示 `state = not running` + `last exit code = 0`
+   （`KeepAlive` 的 `SuccessfulExit=false` 意味着退出码 0 就不重启）。
+   表面完全正常：agent 在跑、socket 通、同步正常，但**「agent 崩了 launchd 自动重启」的保证
+   没了**。修法：`installLaunchAgent()` 返回「内容是否变了」，只有变了才 bootout 重新加载；
+   没变时 job 已加载就绝不能动它。
+6. **重连把 agent 反复杀掉，agent 永远起不来**（2026-12-14 实测）：`DayBarClient` 的重连
+   定时器每 5 秒跑一次，只要没连上就 `relaunch()` → `launchctl kickstart -k`（**先杀后起**）。
+   而 agent 从被拉起到 socket 就绪要好几秒，下一次 tick 又把它杀掉再拉一个新的 →
+   无限 churn。表现：`launchctl print` 里 `runs` 一直涨、`state = spawn scheduled`、
+   socket 文件在但 `connection refused`、launchd 的 KeepAlive 根本没机会生效。
+   修法两处：`kickstart` **去掉 `-k`**（job 已加载就交给 launchd 的 KeepAlive），
+   以及 `reconnect()` 加**防重入**标志（`await waitUntilReady()` 最长 10 秒，
+   期间定时器还会再触发，两次重连叠加就会互杀）。
+   排查线索：`launchctl print gui/$(id -u)/top.daybar.app.agent | grep -E 'state|runs'`，
+   `runs` 持续增长就是 churn。
 
 ### 5.3 离线渲染小组件（开发用）
 
