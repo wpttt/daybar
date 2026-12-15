@@ -8,10 +8,10 @@ using DayBar.Services;
 
 namespace DayBar.Views;
 
-/// <summary>M5 任务提醒：右下角小卡片，12 秒自动消失。</summary>
+/// <summary>任务提醒：右下角小卡片，12 秒自动消失。</summary>
 public class ReminderToast : Window
 {
-    public ReminderToast(TaskItem task, Action onDone, Action onSnooze)
+    public ReminderToast(TaskItem task, string headline, Action onDone, Action onSnooze)
     {
         Title = "任务提醒";
         Width = 340;
@@ -46,6 +46,9 @@ public class ReminderToast : Window
         head.Children.Add(Ui.Txt("任务提醒", 11, Palette.Text3));
         root.Children.Add(head);
         root.Children.Add(Ui.Txt(task.Title, 14, Palette.Text, FontWeight.SemiBold));
+        // 提醒档位说明（「还有 15 分钟到期」「已逾期 2 小时」…）
+        if (!string.IsNullOrEmpty(headline))
+            root.Children.Add(Ui.Txt(headline, 12, Palette.Accent, FontWeight.SemiBold));
         if (task.DueAt.HasValue)
             root.Children.Add(Ui.Txt(task.DueAt.Value.ToString("HH:mm") + " 到期 · " + task.Category, 11, Palette.Text3));
 

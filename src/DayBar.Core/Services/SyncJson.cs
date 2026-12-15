@@ -22,7 +22,10 @@ public class ServerTaskDto
     [JsonPropertyName("repeat_rule")] public string? RepeatRule { get; set; }
     [JsonPropertyName("is_done")] public bool IsDone { get; set; }
     [JsonPropertyName("done_at")] public string? DoneAt { get; set; }
-    [JsonPropertyName("reminded_at")] public string? RemindedAt { get; set; }
+    // ⚠️ 刻意**没有** reminded_at：提醒状态是设备本地的，不该跨设备同步。
+    // 以前它参与同步，结果 Windows 端提醒过就把 mac 端的提醒压掉了
+    // （2026-12「同一个任务 Windows 端已经收到提醒，mac 端毫无反应」）。
+    // 服务端仍然保留这个字段（列还在），客户端不再读写它。
     [JsonPropertyName("created_at")] public string? CreatedAt { get; set; }
     [JsonPropertyName("subtasks")] public List<ServerSubtaskDto> Subtasks { get; set; } = new();
 }
@@ -81,7 +84,6 @@ public static class SyncJson
             RepeatRule = t.RepeatRule,
             IsDone = t.IsDone,
             DoneAt = DateStr(t.DoneAt),
-            RemindedAt = DateStr(t.RemindedAt),
             CreatedAt = DateStr(t.CreatedAt),
             Subtasks = subtasks.Select(s => new ServerSubtaskDto
             {
@@ -112,7 +114,6 @@ public static class SyncJson
             RepeatRule = dto.RepeatRule,
             IsDone = dto.IsDone,
             DoneAt = ParseDate(dto.DoneAt),
-            RemindedAt = ParseDate(dto.RemindedAt),
             CreatedAt = ParseDate(dto.CreatedAt) ?? DateTime.Now,
         };
         foreach (var s in dto.Subtasks ?? new List<ServerSubtaskDto>())

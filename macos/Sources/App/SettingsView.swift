@@ -17,6 +17,8 @@ struct SettingsView: View {
     @State private var fontScale = 1.0
     @State private var textColorIndex = 0
     @State private var remindEnabled = true
+    /// 系统通知有没有被授权（没授权的话提醒一条都不会响）
+    @State private var notifyAuthorized = true
 
     /// 刚推给服务端、还没被服务端确认的那几项。
     /// 服务端回灌时若值对不上，就以本地为准（见 syncFromClient）。
@@ -79,6 +81,7 @@ struct SettingsView: View {
         .task {
             await client.reloadSync()
             await client.reloadConflicts()
+            await refreshNotifyAuthorization()
         }
         .sheet(isPresented: $showLogin) {
             LoginView(client: client, onDone: { showLogin = false })
@@ -140,6 +143,42 @@ struct SettingsView: View {
                     .toggleStyle(.switch)
                     .font(Palette.font(12))
                     .foregroundStyle(Palette.text2)
+
+                Text("无结束时间的任务提前 15 分钟提醒一次；有结束时间的提前 1 天 / 1 小时 / 15 分钟 / 到期各提醒一次，过期后每小时再提醒一次（共 5 次）。")
+                    .font(Palette.font(10.5))
+                    .foregroundStyle(Palette.text3)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                // 系统通知没授权的话，提醒一条都不会响——必须让用户看见。
+                if !notifyAuthorized {
+                    HStack(spacing: 8) {
+                        Image(systemName: "bell.slash")
+                            .font(Palette.font(11, weight: .medium))
+                            .foregroundStyle(Palette.red)
+                        Text("系统通知未授权，DayBar 到期时不会弹提醒。")
+                            .font(Palette.font(11))
+                            .foregroundStyle(Palette.text2)
+                        Spacer(minLength: 0)
+                        plainButton("去开启") { NotificationPresenter.openNotificationSettings() }
+                    }
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Palette.red.opacity(0.08))
+                    )
+                }
+
+                HStack(spacing: 8) {
+                    plainButton("发送测试通知") {
+                        NotificationPresenter.postTest()
+                        Task {
+                            try? await Task.sleep(nanoseconds: 600_000_000)
+                            await refreshNotifyAuthorization()
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
 
                 HStack(spacing: 8) {
                     plainButton("导出日历 .ics") {
@@ -430,6 +469,13 @@ struct SettingsView: View {
             || s.themeMode != old.themeMode
             || s.textColorIndex != old.textColorIndex
             || s.remindEnabled != old.remindEnabled
+    }
+
+    /// 读系统通知授权状态：被拒了要在设置页明确告诉用户，
+    /// 否则「到期没反应」会变成一件查不出原因的事。
+    private func refreshNotifyAuthorization() async {
+        let status = await NotificationPresenter.authorizationStatus()
+        notifyAuthorized = (status == .authorized || status == .provisional)
     }
 }
 

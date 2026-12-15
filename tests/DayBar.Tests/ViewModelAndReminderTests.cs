@@ -9,7 +9,7 @@ public sealed class ViewModelAndReminderTests
     [Fact]
     public void Clone_CreatesIndependentTaskAndSubtaskDraft()
     {
-        var task = new TaskItem { Title = "原任务", Notes = "备注", RemindedAt = DateTime.Now };
+        var task = new TaskItem { Title = "原任务", Notes = "备注", RemindedAt = DateTime.Now, RemindedStage = 3 };
         task.Subtasks.Add(new Subtask { Id = 7, TaskId = 3, Title = "原子任务" });
 
         var draft = task.Clone();
@@ -23,6 +23,7 @@ public sealed class ViewModelAndReminderTests
         Assert.Equal("原子任务", task.Subtasks[0].Title);
         Assert.False(task.Subtasks[0].IsDone);
         Assert.Equal(task.RemindedAt, draft.RemindedAt);
+        Assert.Equal(task.RemindedStage, draft.RemindedStage);
     }
 
     [Fact]
@@ -86,48 +87,204 @@ public sealed class ViewModelAndReminderTests
     }
 
     [Fact]
-    public void FindDue_AllowsRetryAfterRepeatInterval()
+    public void FindDue_ExitsReminderWindowAndSkipsIneligibleTasks()
     {
         var now = new DateTime(2026, 12, 9, 12, 0, 0);
-        var task = DueTask(now.AddMinutes(-1));
-        task.RemindedAt = now.AddMinutes(-3);
+        var completed = DeadlineTask(now);
+        completed.IsDone = true;
+        var noReference = new TaskItem { Title = "无期限", HasDeadline = false };
 
-        Assert.Same(task, TaskReminder.FindDue(new[] { task }, now));
+        Assert.Null(TaskReminder.FindDue(new[] { completed, noReference }, now));
+    }
 
-        task.RemindedAt = now.AddSeconds(-30);
+    [Fact]
+    public void FindDue_FiresEachStageOfDeadlineTask()
+    {
+        var now = new DateTime(2026, 12, 9, 12, 0, 0);
+
+        // 提前一天
+        var dayBefore = TaskReminder.FindDue(new[] { DeadlineTask(now.AddDays(1)) }, now);
+        Assert.Equal(TaskReminder.StageDayBefore, dayBefore!.Stage);
+        Assert.Equal("明天到期", dayBefore.Headline);
+
+        // 提前一小时（再往前一档的窗口已过，只弹最近的一档）
+        var hourBefore = TaskReminder.FindDue(new[] { DeadlineTask(now.AddHours(1)) }, now);
+        Assert.Equal(TaskReminder.StageHourBefore, hourBefore!.Stage);
+        Assert.Equal("还有 1 小时到期", hourBefore.Headline);
+
+        // 提前 15 分钟
+        var quarter = TaskReminder.FindDue(new[] { DeadlineTask(now.AddMinutes(15)) }, now);
+        Assert.Equal(TaskReminder.StageQuarterBefore, quarter!.Stage);
+        Assert.Equal("还有 15 分钟到期", quarter.Headline);
+
+        // 到期
+        var due = TaskReminder.FindDue(new[] { DeadlineTask(now) }, now);
+        Assert.Equal(TaskReminder.StageDue, due!.Stage);
+        Assert.Equal("已到期", due.Headline);
+    }
+
+    [Fact]
+    public void FindDue_RepeatsHourlyAfterOverdue_ThenStops()
+    {
+        var now = new DateTime(2026, 12, 9, 12, 0, 0);
+
+        // 逾期第 1 小时
+        var first = TaskReminder.FindDue(new[] { DeadlineTask(now.AddHours(-1)) }, now);
+        Assert.Equal(TaskReminder.StageOverdueFirst, first!.Stage);
+        Assert.Equal("已逾期 1 小时", first.Headline);
+
+        // 逾期第 5 小时 = 最后一档
+        var last = TaskReminder.FindDue(new[] { DeadlineTask(now.AddHours(-5)) }, now);
+        Assert.Equal(TaskReminder.StageOverdueLast, last!.Stage);
+        Assert.Equal("已逾期 5 小时", last.Headline);
+
+        // 最后一档提醒过之后就不再提醒了（最多逾期再提醒 5 次）
+        var reminded = DeadlineTask(now.AddHours(-5));
+        reminded.RemindedStage = TaskReminder.StageOverdueLast;
+        Assert.Null(TaskReminder.FindDue(new[] { reminded }, now));
+    }
+
+    [Fact]
+    public void FindDue_DoesNotRefireStageAlreadyReminded()
+    {
+        var now = new DateTime(2026, 12, 9, 12, 0, 0);
+        var task = DeadlineTask(now);
+        task.RemindedStage = TaskReminder.StageDue;
+
+        // 同一档不重复弹；下一档（逾期 1 小时）到了才弹
+        Assert.Null(TaskReminder.FindDue(new[] { task }, now));
+        Assert.Equal(
+            TaskReminder.StageOverdueFirst,
+            TaskReminder.FindDue(new[] { task }, now.AddHours(1))!.Stage);
+    }
+
+    [Fact]
+    public void FindDue_SkipsTaskThatMissedItsWindowLongAgo()
+    {
+        var now = new DateTime(2026, 12, 9, 12, 0, 0);
+        // 逾期 13 小时：早就过了补发窗口。
+        // agent 每次重启都补一遍的话，用户看到的是「一开机就十条通知」。
+        Assert.Null(TaskReminder.FindDue(new[] { DeadlineTask(now.AddHours(-13)) }, now));
+
+        // 刚过触发点不久：补一条
+        Assert.NotNull(TaskReminder.FindDue(new[] { DeadlineTask(now.AddHours(-1)) }, now));
+    }
+
+    [Fact]
+    public void FindDue_UsesSoftDueAsReferenceForTaskWithoutDeadline()
+    {
+        var now = new DateTime(2026, 12, 9, 12, 0, 0);
+        var task = new TaskItem
+        {
+            Title = "无结束时间",
+            HasDeadline = false,
+            SoftDue = now.AddMinutes(15),
+            CreatedAt = now.AddHours(-1),
+        };
+
+        var ev = TaskReminder.FindDue(new[] { task }, now);
+        Assert.Equal(TaskReminder.StageQuarterBefore, ev!.Stage);
+        Assert.Equal("还有 15 分钟到期", ev.Headline);
+    }
+
+    [Fact]
+    public void FindDue_SkipsFreshlyCreatedTaskWithoutTimeReference()
+    {
+        var now = new DateTime(2026, 12, 9, 12, 0, 0);
+        // 新任务的 StartAt 默认就是创建时刻：不该刚建就弹提醒
+        var task = new TaskItem
+        {
+            Title = "刚建的",
+            HasDeadline = false,
+            StartAt = now,
+            CreatedAt = now,
+        };
+
         Assert.Null(TaskReminder.FindDue(new[] { task }, now));
     }
 
     [Fact]
-    public void FindDue_ExitsReminderWindowAndSkipsIneligibleTasks()
+    public void FindDue_SkipsPreDeadlineStageThatPassedBeforeTaskWasCreated()
     {
         var now = new DateTime(2026, 12, 9, 12, 0, 0);
-        var tooLate = DueTask(now.AddMinutes(-10).AddSeconds(-1));
-        var tooEarly = DueTask(now.AddSeconds(6));
-        var completed = DueTask(now);
-        completed.IsDone = true;
-        var noDeadline = new TaskItem { Title = "无期限" };
+        // 1 小时后到期、但 10 分钟前才创建：不该弹「还有 1 小时」，只等「到期」
+        var task = new TaskItem
+        {
+            Title = "临时加的",
+            HasDeadline = true,
+            DueAt = now.AddHours(1),
+            StartAt = now.AddHours(1),
+            CreatedAt = now.AddMinutes(-10),
+        };
 
-        Assert.Null(TaskReminder.FindDue(new[] { tooLate, tooEarly, completed, noDeadline }, now));
-        var upcoming = DueTask(now.AddSeconds(4));
-        Assert.Same(upcoming, TaskReminder.FindDue(new[] { upcoming }, now));
+        var ev = TaskReminder.FindDue(new[] { task }, now);
+        Assert.Equal(TaskReminder.StageHourBefore, ev!.Stage);
+        Assert.Equal("还有 1 小时到期", ev.Headline);
     }
 
     [Fact]
-    public void FindDue_ReturnsEarliestEligibleDeadline()
+    public void UpdateReminderState_IsLocalOnly_AndNotPushedToServer()
     {
-        var now = new DateTime(2026, 12, 9, 12, 0, 0);
-        var later = DueTask(now.AddMinutes(-1));
-        var earlier = DueTask(now.AddMinutes(-2));
+        using var temp = new TempDirectory();
+        var store = new Store(temp.DirectoryPath);
+        var task = new TaskItem { Title = "提醒任务", HasDeadline = true, DueAt = DateTime.Now.AddHours(1) };
+        store.InsertTask(task);
 
-        Assert.Same(earlier, TaskReminder.FindDue(new[] { later, earlier }, now));
+        store.UpdateReminderState(task.Id, TaskReminder.StageDue, DateTime.Now);
+
+        var loaded = Assert.Single(store.LoadTasks());
+        Assert.Equal(TaskReminder.StageDue, loaded.RemindedStage);
+        Assert.NotNull(loaded.RemindedAt);
+
+        // 提醒状态不进同步载荷：否则另一台设备提醒过，本机就再也不会响
+        var json = SyncJson.Serialize(SyncJson.ToDto(loaded));
+        Assert.DoesNotContain("reminded", json, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static TaskItem DueTask(DateTime due) => new()
+    [Fact]
+    public void ApplyServerTask_KeepsLocalReminderState()
+    {
+        using var temp = new TempDirectory();
+        var store = new Store(temp.DirectoryPath);
+        var task = new TaskItem { Title = "任务", HasDeadline = true, DueAt = DateTime.Now.AddHours(1) };
+        store.InsertTask(task);
+        store.UpdateReminderState(task.Id, TaskReminder.StageDue, DateTime.Now);
+
+        // 服务器推来同一任务（带服务器侧的 reminded_at）——不能把本机的提醒状态覆盖掉。
+        // 服务器仍然会发这个字段（老版本客户端写进去的），客户端必须忽略它。
+        var dto = SyncJson.Deserialize<ServerTaskDto>(
+            $"{{\"title\":\"任务\",\"has_deadline\":true,\"due_at\":\"{task.DueAt:o}\",\"reminded_at\":\"{DateTime.Now:o}\"}}")!;
+        store.ApplyServerTask(task.Uid, dto, 2);
+
+        var loaded = Assert.Single(store.LoadTasks());
+        Assert.Equal(TaskReminder.StageDue, loaded.RemindedStage);
+    }
+
+    [Fact]
+    public void UpdateTask_ResetsReminderStageWhenDeadlineChanges()
+    {
+        using var temp = new TempDirectory();
+        var store = new Store(temp.DirectoryPath);
+        var task = new TaskItem { Title = "任务", HasDeadline = true, DueAt = DateTime.Now.AddHours(1) };
+        store.InsertTask(task);
+        store.UpdateReminderState(task.Id, TaskReminder.StageDue, DateTime.Now);
+
+        var draft = Assert.Single(store.LoadTasks()).Clone();
+        draft.DueAt = DateTime.Now.AddHours(5);
+        store.UpdateTask(draft);
+
+        var loaded = Assert.Single(store.LoadTasks());
+        Assert.Equal(0, loaded.RemindedStage);
+        Assert.Null(loaded.RemindedAt);
+    }
+
+    private static TaskItem DeadlineTask(DateTime due) => new()
     {
         Id = 1,
         Title = "提醒任务",
         HasDeadline = true,
         DueAt = due,
+        StartAt = due.AddDays(-3),
+        CreatedAt = due.AddDays(-3),
     };
 }

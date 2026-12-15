@@ -25,6 +25,9 @@ internal sealed class AgentServer : IDisposable
     private Thread? _acceptThread;
     private volatile bool _running = true;
 
+    /// <summary>有客户端连上来时回调（用来把「刚广播过、但那时还没连上」的事件补给它）。</summary>
+    public Action<Client>? OnClientConnected;
+
     public AgentServer(string socketPath, Func<IpcRequest, IpcResponse> dispatch)
     {
         _dispatch = dispatch;
@@ -59,6 +62,8 @@ internal sealed class AgentServer : IDisposable
                 lock (_gate)
                 { _clients.Add(client); }
                 client.Start();
+                try { OnClientConnected?.Invoke(client); }
+                catch (Exception ex) { Log.Err("ClientConnected", ex); }
             }
             catch (Exception ex)
             {
@@ -75,11 +80,24 @@ internal sealed class AgentServer : IDisposable
     /// <summary>给所有已连接客户端广播一个事件。</summary>
     public void Broadcast(string eventName, object? payload = null)
     {
-        var msg = new IpcResponse { Ok = true, Event = eventName };
+        var framed = Frame(eventName, payload);
+        lock (_gate)
+        {
+            foreach (var c in _clients)
+                c.Send(framed);
+        }
+    }
+
+    /// <summary>只发给一个客户端（补发用：不能重发给已经收到过的那些）。</summary>
+    public void SendTo(Client target, string eventName, object? payload = null)
+        => target.Send(Frame(eventName, payload));
+
+    private static byte[] Frame(string eventName, object? payload)
+    {
         byte[] line;
         if (payload is null)
         {
-            line = IpcJson.Encode(msg);
+            line = IpcJson.Encode(new IpcResponse { Ok = true, Event = eventName });
         }
         else
         {
@@ -95,12 +113,7 @@ internal sealed class AgentServer : IDisposable
         var framed = new byte[line.Length + 1];
         Buffer.BlockCopy(line, 0, framed, 0, line.Length);
         framed[^1] = 0x0A;
-
-        lock (_gate)
-        {
-            foreach (var c in _clients)
-                c.Send(framed);
-        }
+        return framed;
     }
 
     private void Remove(Client c)
@@ -125,7 +138,8 @@ internal sealed class AgentServer : IDisposable
 
     // MARK: - 单个连接
 
-    private sealed class Client : IDisposable
+    /// <summary>单个连接。</summary>
+    internal sealed class Client : IDisposable
     {
         private readonly Socket _socket;
         private readonly AgentServer _server;

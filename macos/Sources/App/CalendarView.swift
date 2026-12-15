@@ -25,6 +25,11 @@ struct CalendarMonthView: View {
 
     private let cal = Calendar.current
     private let panelWidth: CGFloat = 248
+    /// 星期行与右侧标题行共用的高度。
+    ///
+    /// 两者必须一样高：右边的日期标题才会和星期头落在同一条线上；
+    /// 而下面那行的卡片顶又会和月格顶对齐。
+    private let headerRowHeight: CGFloat = 20
 
     // MARK: - 主体
 
@@ -43,8 +48,13 @@ struct CalendarMonthView: View {
                     weekdayHeader
                     monthGrid(index: index)
                 }
-                dayPanel(index: index)
-                    .frame(width: panelWidth)
+                VStack(spacing: 0) {
+                    // 日期标题单独一行：与星期头同一水平线
+                    panelTitle
+                    // 卡片：顶边与月格顶边对齐
+                    dayPanel(index: index)
+                }
+                .frame(width: panelWidth)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -115,7 +125,20 @@ struct CalendarMonthView: View {
                     .frame(maxWidth: .infinity)
             }
         }
-        .padding(.bottom, 5)
+        // 固定高度：右边那一行的日期标题要跟这一行对齐
+        .frame(height: headerRowHeight)
+    }
+
+    /// 右侧面板的标题行：与星期头同一水平线。
+    private var panelTitle: some View {
+        HStack(spacing: 6) {
+            Text(CalFmt.day.string(from: selectedDay))
+                .font(Palette.font(13, weight: .semibold))
+                .foregroundStyle(Palette.text)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .frame(height: headerRowHeight)
     }
 
     // MARK: - 月网格
@@ -276,34 +299,29 @@ struct CalendarMonthView: View {
         let pending = items.filter { !$0.isDone }
         let done = items.filter(\.isDone)
 
-        return VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(CalFmt.day.string(from: selectedDay))
-                    .font(Palette.font(13, weight: .semibold))
-                    .foregroundStyle(Palette.text)
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 10) {
+                // 副标题跟着列表一起进卡片：卡片顶要跟月格顶对齐，
+                // 卡片上方那一行留给日期标题（跟星期头齐平）。
                 Text(panelSubtitle(items: items, pending: pending))
                     .font(Palette.font(11))
                     .foregroundStyle(Palette.text3)
-            }
-            .padding(.bottom, 9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    if !pending.isEmpty {
-                        section("当天任务", pending)
-                    }
-                    if !done.isEmpty {
-                        section("已完成", done)
-                    }
-                    if items.isEmpty {
-                        emptyHint
-                    }
+                if !pending.isEmpty {
+                    section("当天任务", pending)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.bottom, 8)
+                if !done.isEmpty {
+                    section("已完成", done)
+                }
+                if items.isEmpty {
+                    emptyHint
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .padding(.bottom, 8)
         }
-        .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Palette.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(

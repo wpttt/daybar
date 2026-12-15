@@ -117,5 +117,11 @@ struct UiSnapshotTool {
                size: CGSize(width: 560, height: 470),
                name: "editor",
                outDir: outDir)
+
+        // 设置页（提醒卡片：授权提示、规则说明、测试通知按钮）
+        render(SettingsView(client: client),
+               size: CGSize(width: 720, height: 520),
+               name: "settings",
+               outDir: outDir)
     }
 }

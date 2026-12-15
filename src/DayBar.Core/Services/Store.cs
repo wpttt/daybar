@@ -57,7 +57,8 @@ public class Store
                   repeat_rule TEXT,
                   is_done INTEGER DEFAULT 0,
                   done_at TEXT,
-                  created_at TEXT
+                  created_at TEXT,
+                  reminded_stage INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE TABLE IF NOT EXISTS subtasks(
                   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -112,6 +113,7 @@ public class Store
         foreach (var (table, column, ddl) in new[]
         {
             ("tasks", "reminded_at", "ALTER TABLE tasks ADD COLUMN reminded_at TEXT"),
+            ("tasks", "reminded_stage", "ALTER TABLE tasks ADD COLUMN reminded_stage INTEGER NOT NULL DEFAULT 0"),
             ("tasks", "uuid", "ALTER TABLE tasks ADD COLUMN uuid TEXT"),
             ("subtasks", "done_at", "ALTER TABLE subtasks ADD COLUMN done_at TEXT"),
             ("subtasks", "uid", "ALTER TABLE subtasks ADD COLUMN uid TEXT"),
@@ -175,7 +177,7 @@ public class Store
 
         using (var cmd = c.CreateCommand())
         {
-            cmd.CommandText = "SELECT id,uuid,title,notes,category,priority,project,has_deadline,start_at,due_at,soft_due,repeat_rule,is_done,done_at,created_at,reminded_at FROM tasks ORDER BY is_done, priority, due_at";
+            cmd.CommandText = "SELECT id,uuid,title,notes,category,priority,project,has_deadline,start_at,due_at,soft_due,repeat_rule,is_done,done_at,created_at,reminded_at,reminded_stage FROM tasks ORDER BY is_done, priority, due_at";
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {
@@ -196,6 +198,7 @@ public class Store
                     IsDone = r.GetInt32(12) != 0,
                     DoneAt = ParseDate(r, 13),
                     RemindedAt = ParseDate(r, 15),
+                    RemindedStage = r.IsDBNull(16) ? 0 : r.GetInt32(16),
                     CreatedAt = ParseDate(r, 14) ?? DateTime.Now,
                 });
             }
@@ -260,8 +263,8 @@ public class Store
         {
             cmd.Transaction = tx;
             cmd.CommandText = """
-                INSERT INTO tasks(uuid,title,notes,category,priority,project,has_deadline,start_at,due_at,soft_due,repeat_rule,is_done,done_at,created_at,reminded_at)
-                VALUES($u,$t,$n,$c,$p,$pr,$h,$s,$d,$sd,$rr,$dn,$da,$ca,$ra);
+                INSERT INTO tasks(uuid,title,notes,category,priority,project,has_deadline,start_at,due_at,soft_due,repeat_rule,is_done,done_at,created_at,reminded_at,reminded_stage)
+                VALUES($u,$t,$n,$c,$p,$pr,$h,$s,$d,$sd,$rr,$dn,$da,$ca,$ra,$rs);
                 SELECT last_insert_rowid();
                 """;
             AddParams(cmd, t);
@@ -283,15 +286,19 @@ public class Store
         using var c = Open();
         using var tx = c.BeginTransaction();
         var uid = EnsureUuid(c, tx, t);
+        // 时间变了 → 提醒档位清零：改完截止时间要按新时间重新走一遍提醒流程。
+        var timeChanged = HasTimeChanged(c, tx, t);
         using (var cmd = c.CreateCommand())
         {
             cmd.Transaction = tx;
             cmd.CommandText = """
                 UPDATE tasks SET title=$t,notes=$n,category=$c,priority=$p,project=$pr,
                   has_deadline=$h,start_at=$s,due_at=$d,soft_due=$sd,repeat_rule=$rr,
-                  is_done=$dn,done_at=$da,reminded_at=$ra WHERE id=$id
+                  is_done=$dn,done_at=$da,reminded_at=$ra,reminded_stage=$rs WHERE id=$id
                 """;
             AddParams(cmd, t);
+            cmd.Parameters["$rs"].Value = timeChanged ? 0 : t.RemindedStage;
+            if (timeChanged) cmd.Parameters["$ra"].Value = DBNull.Value;
             cmd.Parameters.AddWithValue("$id", t.Id);
             if (cmd.ExecuteNonQuery() != 1)
                 throw new InvalidOperationException($"任务 {t.Id} 不存在或已被删除。");
@@ -522,6 +529,51 @@ public class Store
         cmd.Parameters.AddWithValue("$da", (object?)t.DoneAt?.ToString("o") ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$ca", t.CreatedAt.ToString("o"));
         cmd.Parameters.AddWithValue("$ra", (object?)t.RemindedAt?.ToString("o") ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$rs", t.RemindedStage);
+    }
+
+    /// <summary>
+    /// 判断这次更新有没有改到「影响提醒的时间字段」。
+    ///
+    /// 改了就得把提醒档位清零：不然任务被改到 3 天后，档位还停在旧的
+    /// 「已提醒到第 4 档」，新时间点的提醒就再也不会响了。
+    /// </summary>
+    private static bool HasTimeChanged(SqliteConnection c, SqliteTransaction tx, TaskItem t)
+    {
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT has_deadline, start_at, due_at, soft_due FROM tasks WHERE id=$id";
+        cmd.Parameters.AddWithValue("$id", t.Id);
+        using var r = cmd.ExecuteReader();
+        if (!r.Read()) return false;
+        var oldHasDeadline = r.GetInt32(0) != 0;
+        var oldStart = ParseDate(r, 1);
+        var oldDue = ParseDate(r, 2);
+        var oldSoft = ParseDate(r, 3);
+        return oldHasDeadline != t.HasDeadline
+            || oldStart != t.StartAt
+            || oldDue != t.DueAt
+            || oldSoft != t.SoftDue;
+    }
+
+    /// <summary>
+    /// 只更新提醒状态（已提醒到第几档 + 提醒时刻），不动任务正文、也不进同步队列。
+    ///
+    /// 提醒状态是**设备本地**的：
+    ///   · 不参与同步（SyncJson 的 DTO 里没有这个字段），
+    ///     否则另一台设备提醒过，本机就再也不会响；
+    ///   · 不走 UpdateTask（那会把一次提醒变成一次同步推送，
+    ///     一个任务能凭空多出 6 个版本变动）。
+    /// </summary>
+    public void UpdateReminderState(long id, int stage, DateTime? remindedAt)
+    {
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "UPDATE tasks SET reminded_stage=$rs, reminded_at=$ra WHERE id=$id";
+        cmd.Parameters.AddWithValue("$rs", stage);
+        cmd.Parameters.AddWithValue("$ra", (object?)remindedAt?.ToString("o") ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.ExecuteNonQuery();
     }
 
     /* ---------------- 4.0：服务端变更应用（pull 通道，不回环 outbox） ---------------- */
@@ -545,8 +597,8 @@ public class Store
             {
                 cmd.Transaction = tx;
                 cmd.CommandText = """
-                    INSERT INTO tasks(uuid,title,notes,category,priority,project,has_deadline,start_at,due_at,soft_due,repeat_rule,is_done,done_at,created_at,reminded_at)
-                    VALUES($u,$t,$n,$c,$p,$pr,$h,$s,$d,$sd,$rr,$dn,$da,$ca,$ra);
+                    INSERT INTO tasks(uuid,title,notes,category,priority,project,has_deadline,start_at,due_at,soft_due,repeat_rule,is_done,done_at,created_at)
+                    VALUES($u,$t,$n,$c,$p,$pr,$h,$s,$d,$sd,$rr,$dn,$da,$ca);
                     SELECT last_insert_rowid();
                     """;
                 AddTaskParams(cmd, uid, dto);
@@ -561,8 +613,12 @@ public class Store
                 cmd.CommandText = """
                     UPDATE tasks SET title=$t,notes=$n,category=$c,priority=$p,project=$pr,
                       has_deadline=$h,start_at=$s,due_at=$d,soft_due=$sd,repeat_rule=$rr,
-                      is_done=$dn,done_at=$da,created_at=$ca,reminded_at=$ra WHERE id=$id
+                      is_done=$dn,done_at=$da,created_at=$ca WHERE id=$id
                     """;
+                // ⚠️ 这里**不能**写 reminded_at / reminded_stage：
+                // 提醒状态是设备本地的，服务器上的值属于另一台设备。
+                // 覆盖过去等于「别的设备提醒过，本机就别提醒了」——
+                // 这正是 2026-12「Windows 端响过、mac 端毫无反应」的根因。
                 AddTaskParams(cmd, uid, dto);
                 cmd.Parameters.AddWithValue("$id", id);
                 cmd.ExecuteNonQuery();
@@ -608,7 +664,6 @@ public class Store
         cmd.Parameters.AddWithValue("$dn", dto.IsDone ? 1 : 0);
         cmd.Parameters.AddWithValue("$da", (object?)SyncJson.ParseDate(dto.DoneAt)?.ToString("o") ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$ca", (object?)SyncJson.ParseDate(dto.CreatedAt)?.ToString("o") ?? DateTime.Now.ToString("o"));
-        cmd.Parameters.AddWithValue("$ra", (object?)SyncJson.ParseDate(dto.RemindedAt)?.ToString("o") ?? DBNull.Value);
     }
 
     /// <summary>应用服务器删除：按 uuid 删本地行与同步状态（未同步过的本地行不受影响）。</summary>

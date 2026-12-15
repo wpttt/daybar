@@ -209,7 +209,7 @@ DayBar.app/Contents/
 | 1 | ad-hoc 签名的 WidgetKit 扩展能否被系统加载、能否按 `WidgetCenter.reloadTimelines` 刷新 | ✅ **已验证**（2026-12-13/14）：加 `com.apple.security.app-sandbox` entitlement 后 `pluginkit` 正常列出 `top.daybar.app.widget(4.1.0)`；离线渲染三种尺寸均正常出图 |
 | 2 | 免签名（无 App Group）时扩展如何与主程序共享数据 | ✅ **已验证**：主程序写小组件容器目录 `~/Library/Containers/top.daybar.app.widget/Data/Library/Application Support/DayBar/`，沙盒扩展从 `NSHomeDirectory()` 相对路径读回，实测可读写 |
 | 3 | Carbon `RegisterEventHotKey` 在无辅助功能权限下是否稳定唤起 | ✅ **已验证**：签名调对了（见 4.1 注释里的 API 形状），`RegisterEventHotKey` 不需要辅助功能权限 |
-| 4 | `UNUserNotificationCenter` 在免签名 `.app` 中是否需要额外 entitlement | ✅ **已验证**：免签名 `.app` 直接弹授权框、通知正常送达，无需额外 entitlement |
+| 4 | `UNUserNotificationCenter` 在免签名 `.app` 中是否需要额外 entitlement | ✅ **已验证**：免签名 `.app` 无需额外 entitlement 就能弹通知。⚠️ 但**用户必须授权**：拒绝过之后 `add(request)` 照样返回成功、通知却被静默丢弃（见 5.2 第 13 条） |
 | 5 | 小组件的交互按钮（AppIntents）在免签名下能否写回命令文件 | ✅ **已验证**：`ToggleDoneIntent` 用 `Int` 作参数（AppIntents 不支持 `Int64`），写命令文件由 agent 轮询执行 |
 | 6 | LaunchAgent 拉起 agent 后，Unix socket 的路径长度是否触及 macOS 104 字节上限 | 用 `~/Library/Application Support/DayBar/agent.sock`，约 60 字节，安全 |
 | 7 | 沙盒小组件读取 `~/Library/Containers/<其他 bundle>` 之外的路径 | 已证否：沙盒 HOME 被重定向，`files.user.read-write` 只在容器内生效 |
@@ -224,7 +224,7 @@ DayBar.app/Contents/
 - 手工组装 `.app` / `.appex` 完全可行：`swiftc` 编译 + `iconutil`/`sips` 生成资源 +
   `codesign` 签名，四个工具 `/usr/bin` 下都有。
 
-### 5.2 十个「不报错但功能是坏的」坑
+### 5.2 十四个「不报错但功能是坏的」坑
 
 macOS 上这类问题特别费时间，因为**所有步骤都显示成功**：
 
@@ -308,6 +308,46 @@ macOS 上这类问题特别费时间，因为**所有步骤都显示成功**：
     同理，`Palette` 里的颜色必须是 `static let`：
     写成 `static var text: Color { ... }` 会每次访问都新建 Color，
     SwiftUI 认为颜色一直在变 → 视图反复重绘（窗口闪动的隐形推手）。
+11. **提醒状态参与同步 → 另一台设备提醒过，本机就再也不响**（2026-12-15 实测）：
+    `reminded_at` 原本在 `SyncJson.ToDto` 里，pull 通道的 `ApplyServerTask`
+    又会用服务端的值覆盖本地的 `reminded_at`。于是
+    **Windows 端提醒过的任务，mac 端就再也不会弹**——因为「本机提醒时刻」
+    被别的设备的提醒记录顶掉了。
+    症状：同一个任务 Windows 有 toast、mac 端毫无反应，而 agent 日志里
+    一次提醒判定都没有。
+    修法：**提醒状态是设备本地的**，既不进同步 DTO，
+    也不接受服务端下发的值；改成记「已提醒到第几档」
+    （`TaskItem.RemindedStage` + `tasks.reminded_stage` 列）。
+    写提醒状态要走专用的 `Store.UpdateReminderState`，别走 `UpdateTask`——
+    那会把一次提醒变成一次同步推送，一个任务凭空多出 6 个版本变动。
+    排查线索：`SELECT id,title,reminded_at FROM tasks` 里
+    `reminded_at` 有值、但那个任务从没在本机弹过，就是这个坑。
+12. **通知挂在窗口上 → 窗口一关，提醒跟着丢**（2026-12-15 实测）：
+    `.onChange(of: client.pendingReminder)` 挂在 `WindowGroup` 的内容上，
+    窗口一关视图就销毁，提醒事件没人接。
+    修法：通知改由 `AppDelegate` 统一弹（进程常驻，跟窗口无关），
+    窗口只是「展示」不是「接收端」。
+13. **系统通知授权被拒 → 提醒一条都不会响，而代码里一切正常**（2026-12-15 实测）：
+    `UNUserNotificationCenter.add(request)` 在没有授权时**不报错**，
+    框架照样返回 `hasError: 0`，但守护进程会把通知丢掉。
+    本机实测状态是 `authorizationStatus == .denied`（1），
+    所以「mac 端毫无反应」的真正原因不是代码，是**用户早前拒绝过通知授权**。
+    排查线索（NSLog 走 stderr，被 `open` 启动时是 /dev/null，一条都留不下，
+    必须用 os_log）：
+    `log show --info --predicate 'subsystem == "top.daybar.app"'`
+    → `通知授权状态 status=1 banner=2`（1 = 已拒绝）。
+    修法：设置页显示「系统通知未授权」+「去开启」按钮
+    （`x-apple.systempreferences:com.apple.Notifications-Settings.extension`），
+    再配一个「发送测试通知」按钮，把「系统通知这条路」和「提醒判定」分开验证。
+14. **补发没有上限 → agent 每次重启都把陈年逾期的任务弹一遍**（2026-12-15 实测）：
+    提醒判定写成「只要这一档还没提醒过就补」的话，
+    装更新/重启机器之后，一堆早就逾期的任务会一次性弹出来（实测 4 条），
+    用户看到的是「一开机就是十条通知」。
+    修法：给每一档加**补发窗口**（提前一天 12 小时 / 提前一小时 45 分钟 /
+    提前 15 分钟 20 分钟 / 到期 30 分钟 / 逾期每小时 30 分钟），
+    超窗就不补。agent 启动后还要先等 8 秒再开始扫，
+    给主程序重连的时间（否则推出去没人接），并且把最近 10 分钟的提醒留一份底，
+    等客户端连上来补发给它。
 
 ### 5.3 离线渲染小组件（开发用）
 

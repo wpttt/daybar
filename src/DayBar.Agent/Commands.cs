@@ -329,6 +329,18 @@ internal sealed class AgentCore
         _widget.WriteSnapshot();
     }
 
+    /// <summary>
+    /// 落提醒状态（已提醒到第几档）。
+    ///
+    /// 走专门的轻量接口，不经过 UpdateTask：
+    ///   · 提醒状态是设备本地的，不该进同步队列（否则每次提醒都推一版服务器）；
+    ///   · 也不该动任务正文。
+    /// </summary>
+    public void SetReminderState(long id, int stage, DateTime at)
+    {
+        _store.UpdateReminderState(id, stage, at);
+    }
+
     // MARK: - DTO 映射
 
     internal static TaskDTO ToDto(TaskItem t) => new()
@@ -355,6 +367,14 @@ internal sealed class AgentCore
             IsDone = s.IsDone,
             DoneAt = IpcJson.Ms(s.DoneAt),
         }).ToList(),
+    };
+
+    internal static ReminderEventDTO ToReminderDto(ReminderEvent ev) => new()
+    {
+        Task = ToDto(ev.Task),
+        Stage = ev.Stage,
+        Headline = ev.Headline,
+        Detail = ev.Detail,
     };
 
     internal static SettingsDTO ToDto(AppSettings s) => new()

@@ -58,10 +58,25 @@ struct TaskDTO: Codable, Identifiable, Hashable {
     }
 }
 
+// MARK: - 到期提醒
+
+/// agent 推来的到期提醒事件。
+///
+/// 判定逻辑在 DayBar.Core（Windows 与 macOS 共用），那边已经把
+/// 「到哪一档了」翻译成了文案，这里直接拿来弹系统通知。
+struct ReminderEvent: Codable {
+    var task: TaskDTO
+    /// 提醒档位：1=提前一天 2=提前一小时 3=提前15分钟 4=到期 5~9=逾期第1~5小时
+    var stage: Int = 0
+    /// 一句话说明，如「还有 15 分钟到期」。
+    var headline: String = ""
+    /// 补充信息，如「12月15日 11:08」。
+    var detail: String = ""
+}
+
 // MARK: - 设置
 
-struct SettingsDTO: Codable, Equatable {
-    var fontScale: Double = 1.0
+struct SettingsDTO: Codable, Equatable {    var fontScale: Double = 1.0
     var darkTheme: Bool = false
     /// 外观模式：system（跟随系统）/ light / dark。Windows 端用 darkTheme，两套并存。
     var themeMode: String = "system"

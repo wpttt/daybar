@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import UserNotifications
 import Carbon.HIToolbox
+import os
 
 // DayBar macOS 主程序。
 //
@@ -26,17 +27,19 @@ struct DayBarApp: App {
                 .frame(minWidth: 980, minHeight: 640)
                 .onAppear {
                     delegate.client = client
+                    // 深链/通知点击时，窗口可能已经被用户关掉了——
+                    // 由代理回调把工作台叫回前台。
+                    delegate.revealWorkbench = { revealWorkbench() }
                     client.start()
                     statusItem.install(client: client)
                     // 工作台窗口可能被用户关掉，菜单栏各项要能把它叫回来
-                    statusItem.onRevealMain = { openWindow(id: "main") }
+                    statusItem.onRevealMain = { revealWorkbench() }
                     // 窗口刚创建时可能还带着系统外观，重新贴一次当前主题
                     // （否则切到深色后工作台还是浅色）。
                     ThemeRuntime.reapplyAppearance()
-                }
-                .onChange(of: client.pendingReminder) { _, task in
-                    guard let task else { return }
-                    NotificationPresenter.postReminder(task)
+                    // 告诉代理「工作台已就绪」：之前挂起（比如深链先到、窗口后开）
+                    // 的打开任务请求现在可以交付了。
+                    NotificationCenter.default.post(name: .dayBarWorkbenchReady, object: nil)
                 }
         }
         .windowToolbarStyle(.unified)
@@ -57,6 +60,38 @@ struct DayBarApp: App {
             }
         }
     }
+
+    /// 把工作台叫到前面。
+    ///
+    /// ⚠️ `WindowGroup` 的 `openWindow(id:)` **每次都会新开一个窗口**，
+    /// 点几次菜单栏图标就多几个工作台，堆在那儿关不掉。
+    /// 用户要的是「已经开着就把它提到最前面，没有才新建」。
+    @MainActor
+    private func revealWorkbench() {
+        if let existing = WorkbenchWindow.existing() {
+            existing.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        openWindow(id: "main")
+    }
+}
+
+/// 找已打开的工作台窗口。
+enum WorkbenchWindow {
+    /// SwiftUI 给 `WindowGroup(id: "main")` 的窗口带 identifier，
+    /// 但不同系统版本不一定都有，所以再按标题兜一次。
+    @MainActor
+    static func existing() -> NSWindow? {
+        let candidates = NSApp.windows.filter { $0.isVisible || $0.canBecomeMain }
+        return candidates.first { window in
+            if let id = window.identifier?.rawValue, id == "main" { return true }
+            return window.title == WorkbenchWindow.title
+        } ?? candidates.first { $0.title == WorkbenchWindow.title }
+    }
+
+    /// 工作台窗口标题（与 Info.plist 的 CFBundleDisplayName 一致）。
+    static let title = "DayBar 桌面日历"
 }
 
 // MARK: - 应用代理
@@ -83,10 +118,16 @@ private func dayBarHotKeyProc(_ callRef: EventHandlerCallRef?,
     return noErr
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     var client: DayBarClient?
+    /// 把工作台窗口叫到前台（AppMain 注入）。窗口被用户关掉时，深链/通知点击要靠它把窗口叫回来。
+    var revealWorkbench: (() -> Void)?
     private var hotKeyRef: EventHotKeyRef?
     private var hotKeyHandler: EventHandlerRef?
+    /// 还没交给工作台视图的任务 uid。
+    ///
+    /// 窗口可能已经被用户关掉了，深链到达时没有视图可接收；
+    /// 先挂在这里，等工作台窗口重新出来（.dayBarWorkbenchReady）再交出去。
     private var pendingTaskUid: String?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -96,6 +137,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         requestNotificationPermission()
         registerGlobalHotKey()
+        // 通知点了要能打开对应的任务
+        UNUserNotificationCenter.current().delegate = self
+        // 到期提醒在这里统一弹：AppDelegate 跟 App 同生共死，
+        // 跟工作台窗口没关系——窗口关着、开着都不影响提醒。
+        NotificationCenter.default.addObserver(
+            forName: .dayBarReminder,
+            object: nil,
+            queue: .main
+        ) { note in
+            guard let event = note.object as? ReminderEvent else { return }
+            NotificationPresenter.postReminder(event)
+        }
+        // 工作台窗口出来了：把之前挂起的任务交出去
+        NotificationCenter.default.addObserver(
+            forName: .dayBarWorkbenchReady,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.deliverPendingTask()
+        }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -106,15 +167,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard url.scheme == "daybar" else { return }
         let uid = url.pathComponents.filter { $0 != "/" }.first ?? url.lastPathComponent
         guard !uid.isEmpty else { return }
+        openTask(uid: uid)
+    }
+
+    /// 打开某个任务：先把工作台叫出来（窗口可能已经关了），再把任务交给它。
+    private func openTask(uid: String) {
         pendingTaskUid = uid
         DispatchQueue.main.async {
             NSApp.activate(ignoringOtherApps: true)
-            NotificationCenter.default.post(name: .dayBarOpenTask, object: uid)
+            self.revealWorkbench?()
+            self.deliverPendingTask()
         }
     }
 
+    /// 把挂起的任务交给当前活着的工作台视图；没有活着的就继续挂着。
+    private func deliverPendingTask() {
+        guard let uid = pendingTaskUid else { return }
+        pendingTaskUid = nil
+        NotificationCenter.default.post(name: .dayBarOpenTask, object: uid)
+    }
+
+    // MARK: 通知回调
+
+    /// App 在前台时也要弹横幅（默认行为是前台不弹）。
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound, .list]
+    }
+
+    /// 点了通知 → 打开对应任务。
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                didReceive response: UNNotificationResponse) async {
+        let userInfo = response.notification.request.content.userInfo
+        guard let uid = userInfo["taskUid"] as? String, !uid.isEmpty else { return }
+        openTask(uid: uid)
+    }
+
     private func requestNotificationPermission() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, error in
+            AppLog.reminder.info("通知授权结果 granted=\(granted, privacy: .public) error=\(error?.localizedDescription ?? "无", privacy: .public)")
+        }
+        // 把当前授权状态也打一条：提醒不响时，第一件事就是确认这个值
+        // （2 = 已授权 / 1 = 未决定 / 0 = 已拒绝）。
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            AppLog.reminder.info("通知授权状态 status=\(settings.authorizationStatus.rawValue, privacy: .public) banner=\(settings.alertSetting.rawValue, privacy: .public)")
+        }
     }
 
     // MARK: 全局热键
@@ -160,26 +257,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     deinit {
         if let hotKeyRef { UnregisterEventHotKey(hotKeyRef) }
         if let hotKeyHandler { RemoveEventHandler(hotKeyHandler) }
-    }
-}
-
-// MARK: - 提醒通知
-
-/// agent 检测到任务到期时会通过 socket 推 reminder 事件，
-/// 这里把它转成 macOS 原生通知（与 Windows 端的 toast 提醒对应）。
-enum NotificationPresenter {
-    static func postReminder(_ task: TaskDTO) {
-        let content = UNMutableNotificationContent()
-        content.title = "任务到期"
-        content.body = task.title
-        content.sound = .default
-        if !task.notes.isEmpty { content.subtitle = task.notes }
-
-        let key = task.uid.isEmpty ? String(task.id) : task.uid
-        let request = UNNotificationRequest(
-            identifier: "reminder-\(key)-\(Int(Date().timeIntervalSince1970))",
-            content: content,
-            trigger: nil)
-        UNUserNotificationCenter.current().add(request)
     }
 }

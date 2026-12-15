@@ -55,6 +55,18 @@ internal sealed class SubtaskDTO
     [JsonPropertyName("doneAt")] public long? DoneAt { get; set; }
 }
 
+/// <summary>与 Swift 侧 ReminderEvent 对应：一次到期提醒。</summary>
+internal sealed class ReminderEventDTO
+{
+    [JsonPropertyName("task")] public TaskDTO Task { get; set; } = new();
+    /// <summary>提醒档位：1=提前一天 2=提前一小时 3=提前15分钟 4=到期 5~9=逾期第1~5小时。</summary>
+    [JsonPropertyName("stage")] public int Stage { get; set; }
+    /// <summary>一句话说明，如「还有 15 分钟到期」。</summary>
+    [JsonPropertyName("headline")] public string Headline { get; set; } = "";
+    /// <summary>补充信息，如「12月15日 11:08」。</summary>
+    [JsonPropertyName("detail")] public string Detail { get; set; } = "";
+}
+
 /// <summary>与 Swift 侧 SettingsDTO 对应。</summary>
 internal sealed class SettingsDTO
 {

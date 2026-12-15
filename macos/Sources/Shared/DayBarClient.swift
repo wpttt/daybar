@@ -123,8 +123,7 @@ final class DayBarClient: ObservableObject {
     @Published private(set) var syncStatus = SyncStatusDTO(state: "disabled")
     @Published private(set) var conflicts: [ConflictDTO] = []
     @Published var lastError: String?
-    /// 提醒事件：主程序收到时弹原生通知
-    @Published var pendingReminder: TaskDTO?
+    // 提醒事件不再挂在 client 上：通知由 AppDelegate 统一弹（进程常驻，与窗口无关）。
 
     private var socket = UnixSocket()
     private var nextId = 1
@@ -290,7 +289,15 @@ final class DayBarClient: ObservableObject {
         case "widget.changed":
             reloadWidgetTimelines()
         case "reminder":
-            if let data = payload?.decode(TaskDTO.self) { pendingReminder = data }
+            if let data = payload?.decode(ReminderEvent.self) {
+                // 弹通知交给 AppDelegate（进程常驻），不挂在窗口上——
+                // 工作台窗口一关，提醒就丢了。
+                NotificationCenter.default.post(name: .dayBarReminder, object: data)
+            } else if let data = payload?.decode(TaskDTO.self) {
+                // 兼容旧版 agent：只推任务本身，没有档位信息。
+                NotificationCenter.default.post(name: .dayBarReminder,
+                                                object: ReminderEvent(task: data))
+            }
         case "conflict":
             await reloadConflicts()
         default:

@@ -32,8 +32,18 @@ public class TaskItem : INotifyPropertyChanged
     }
 
     public DateTime? DoneAt { get; set; }
-    /// <summary>最近一次提醒的时刻（M5 提醒去重：同一任务同一时间只弹一次）。</summary>
+    /// <summary>最近一次提醒的时刻（仅作记录，不参与判定）。</summary>
     public DateTime? RemindedAt { get; set; }
+    /// <summary>
+    /// 已经提醒到第几档（0 = 还没提醒过）。
+    ///
+    /// ⚠️ **设备本地状态，不参与同步**：提醒是「这台设备提醒过了」，
+    /// 不该让另一台设备的提醒记录把本机的提醒压掉
+    /// （旧实现把 reminded_at 放进了同步 DTO，结果 Windows 端提醒过，
+    /// mac 端就再也不会响——这是 2026-12 那次「mac 端毫无反应」的根因）。
+    /// 任务的截止时间一变，这个值要清零（见 Store.UpdateTask）。
+    /// </summary>
+    public int RemindedStage { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.Now;
 
     public List<Subtask> Subtasks { get; } = new();
@@ -58,6 +68,7 @@ public class TaskItem : INotifyPropertyChanged
             IsDone = IsDone,
             DoneAt = DoneAt,
             RemindedAt = RemindedAt,
+            RemindedStage = RemindedStage,
             CreatedAt = CreatedAt,
         };
         foreach (var s in Subtasks)

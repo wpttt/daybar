@@ -109,7 +109,28 @@ internal static class Program
             sync.ResumeSession();
             widget.WriteSnapshot(force: true);
 
-            var reminderThread = new Thread(() => ReminderLoop(vm, core, server, cts.Token))
+            // 刚广播过的提醒（10 分钟内）留一份底：
+            // agent 刚启动时主程序可能还没连上，那一瞬间推的提醒它收不到，
+            // 结果就是「到期了但什么反应都没有」。等客户端连上来再补发一次。
+            var recentReminders = new List<(ReminderEventDTO dto, DateTime at)>();
+            var recentGate = new object();
+            server.OnClientConnected = client =>
+            {
+                List<ReminderEventDTO> pending;
+                lock (recentGate)
+                {
+                    pending = recentReminders
+                        .Where(x => (DateTime.Now - x.at).TotalMinutes <= 10)
+                        .Select(x => x.dto)
+                        .ToList();
+                }
+                foreach (var dto in pending)
+                    server.SendTo(client, "reminder", dto);
+                if (pending.Count > 0)
+                    Log.Info($"client connected, re-sent {pending.Count} pending reminder(s)");
+            };
+
+            var reminderThread = new Thread(() => ReminderLoop(vm, core, server, recentReminders, recentGate, cts.Token))
             { IsBackground = true, Name = "agent.reminder" };
             reminderThread.Start();
 
@@ -180,9 +201,21 @@ internal static class Program
 
     // MARK: - 提醒
 
-    /// <summary>到期检测：找到该提醒的任务就推事件给主程序（由主程序弹原生通知）。</summary>
-    private static void ReminderLoop(MainViewModel vm, AgentCore core, AgentServer server, CancellationToken ct)
+    /// <summary>
+    /// 到期检测：找到该提醒的任务就推事件给主程序（由主程序弹原生通知）。
+    ///
+    /// 规则在 DayBar.Core（与 Windows 端共用）：无结束时间提前 15 分钟提醒一次；
+    /// 有结束时间则提前 1 天 / 1 小时 / 15 分钟 / 到期各提醒一次，
+    /// 过期仍未完成再每小时提醒一次、共 5 次。
+    /// </summary>
+    private static void ReminderLoop(MainViewModel vm, AgentCore core, AgentServer server,
+        List<(ReminderEventDTO dto, DateTime at)> recentReminders, object recentGate,
+        CancellationToken ct)
     {
+        // 刚启动时先等一下：主程序可能正在重连，等它连上了再开始推提醒，
+        // 免得「提醒推了但没人接」。
+        if (ct.WaitHandle.WaitOne(TimeSpan.FromSeconds(8))) return;
+
         while (!ct.IsCancellationRequested)
         {
             try
@@ -191,15 +224,24 @@ internal static class Program
                 {
                     if (vm.Settings.RemindEnabled)
                     {
-                        var due = TaskReminder.FindDue(vm.Tasks, DateTime.Now);
-                        if (due != null)
+                        foreach (var ev in TaskReminder.FindAllDue(vm.Tasks, DateTime.Now))
                         {
-                            // 落提醒状态，避免 20 秒一次地重复推
-                            var draft = due.Clone();
-                            draft.RemindedAt = DateTime.Now;
-                            vm.Update(draft);
-                            server.Broadcast("reminder", AgentCore.ToDto(draft));
-                            core.AfterChange();
+                            // 落提醒状态，避免 20 秒一次地重复推。
+                            // 提醒状态是设备本地的：只写本机数据库，不进同步队列，
+                            // 也不能让另一台设备的提醒记录把本机的压掉。
+                            var task = ev.Task;
+                            var at = DateTime.Now;
+                            task.RemindedStage = ev.Stage;
+                            task.RemindedAt = at;
+                            core.SetReminderState(task.Id, ev.Stage, at);
+                            var dto = AgentCore.ToReminderDto(ev);
+                            server.Broadcast("reminder", dto);
+                            lock (recentGate)
+                            {
+                                recentReminders.Add((dto, at));
+                                // 只留 10 分钟内的那几条
+                                recentReminders.RemoveAll(x => (DateTime.Now - x.at).TotalMinutes > 10);
+                            }
                         }
                     }
                 }

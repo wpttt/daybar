@@ -39,6 +39,10 @@ struct TaskEditorView: View {
 
     private static let categories = ["工作", "学习", "生活", "个人"]
 
+    /// 标签列宽度：够放「优先级」「软期限」「子任务」三个字（11pt × 3 ≈ 33pt），
+    /// 字体放大到 1.1 也不会被截断。
+    private let labelColumnWidth: CGFloat = 44
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
@@ -54,13 +58,13 @@ struct TaskEditorView: View {
                     row("备注") { notesEditor }
                     // 分类单独占一行：四个带色点的按钮挤在一行里放不下。
                     row("分类") { categoryPicker }
-                    HStack(alignment: .top, spacing: 10) {
-                        column("优先级") { priorityPicker }
-                        column("项目") {
-                            TextField("项目标签（可选）", text: $project)
-                                .textFieldStyle(.roundedBorder)
-                                .font(Palette.font(12))
-                        }
+                    // 优先级、项目各自独占一行：跟其它字段共用同一条标签列，
+                    // 内容才会从同一条竖线开始（原来是两列并排，左边空白比别的字段小得多）。
+                    row("优先级") { priorityPicker }
+                    row("项目") {
+                        TextField("项目标签（可选）", text: $project)
+                            .textFieldStyle(.roundedBorder)
+                            .font(Palette.font(12))
                     }
                     deadlineSection
                     subtaskSection
@@ -189,14 +193,16 @@ struct TaskEditorView: View {
     }
 
     private var deadlineSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Picker("", selection: $hasDeadline) {
-                Text("设定结束时间").tag(true)
-                Text("最近完成即可（无期限）").tag(false)
+        VStack(alignment: .leading, spacing: 10) {
+            row("期限") {
+                Picker("", selection: $hasDeadline) {
+                    Text("设定结束时间").tag(true)
+                    Text("最近完成即可（无期限）").tag(false)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 320)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 320)
 
             if hasDeadline {
                 row("起始") {
@@ -235,70 +241,64 @@ struct TaskEditorView: View {
     }
 
     private var subtaskSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("子任务")
-                .font(Palette.font(12))
-                .foregroundStyle(Palette.text2)
-
-            if !subtasks.isEmpty {
-                VStack(spacing: 4) {
-                    ForEach(Array(subtasks.indices), id: \.self) { i in
-                        HStack(spacing: 8) {
-                            DoneCheckbox(isDone: subtasks[i].isDone) { toggleSubtask(at: i) }
-                            TextField("子任务", text: $subtasks[i].title)
-                                .textFieldStyle(.plain)
-                                .font(Palette.font(12))
-                                .foregroundStyle(subtasks[i].isDone ? Palette.text3 : Palette.text)
-                            Button {
-                                removeSubtask(at: i)
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(Palette.font(10))
-                                    .foregroundStyle(Palette.text3)
+        row("子任务") {
+            VStack(alignment: .leading, spacing: 6) {
+                if !subtasks.isEmpty {
+                    VStack(spacing: 4) {
+                        ForEach(Array(subtasks.indices), id: \.self) { i in
+                            HStack(spacing: 8) {
+                                DoneCheckbox(isDone: subtasks[i].isDone) { toggleSubtask(at: i) }
+                                TextField("子任务", text: $subtasks[i].title)
+                                    .textFieldStyle(.plain)
+                                    .font(Palette.font(12))
+                                    .foregroundStyle(subtasks[i].isDone ? Palette.text3 : Palette.text)
+                                Button {
+                                    removeSubtask(at: i)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(Palette.font(10))
+                                        .foregroundStyle(Palette.text3)
+                                }
+                                .buttonStyle(.plain)
+                                .help("删除这条子任务")
                             }
-                            .buttonStyle(.plain)
-                            .help("删除这条子任务")
                         }
                     }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Palette.card))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Palette.line, lineWidth: 1))
                 }
-                .padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Palette.card))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Palette.line, lineWidth: 1))
-            }
 
-            HStack(spacing: 8) {
-                TextField("输入子任务后回车（或点 + 添加）", text: $newSubtask)
-                    .textFieldStyle(.roundedBorder)
-                    .font(Palette.font(12))
-                    .onSubmit { addSubtask() }
-                smallButton("+ 添加") { addSubtask() }
+                HStack(spacing: 8) {
+                    TextField("输入子任务后回车（或点 + 添加）", text: $newSubtask)
+                        .textFieldStyle(.roundedBorder)
+                        .font(Palette.font(12))
+                        .onSubmit { addSubtask() }
+                    smallButton("+ 添加") { addSubtask() }
+                }
             }
         }
     }
 
     // MARK: 复用的小组件
 
+    /// 表单的一行：左边标签、右边内容。
+    ///
+    /// 标签列宽度固定且**左对齐**，所有字段的内容都从同一条竖线开始。
+    /// 原来标题/备注/分类用这个 row（标签右对齐、列宽 52），
+    /// 而优先级/项目是「标签在上、内容在下」的两列布局，
+    /// 于是前者的内容起点在 82pt、后者在 20pt——差了一倍多，看着就是没对齐。
     private func row<C: View>(_ label: String, @ViewBuilder content: () -> C) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Text(label)
                 .font(Palette.font(11))
                 .foregroundStyle(Palette.text3)
-                .frame(width: 52, alignment: .trailing)
+                .frame(width: labelColumnWidth, alignment: .leading)
                 .padding(.top, 4)
             content()
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-    }
-
-    private func column<C: View>(_ label: String, @ViewBuilder content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label)
-                .font(Palette.font(11))
-                .foregroundStyle(Palette.text3)
-            content()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func plainButton(_ label: String, tint: Color = Palette.text2, primary: Bool = false, action: @escaping () -> Void) -> some View {
