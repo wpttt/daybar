@@ -19,6 +19,9 @@ struct CalendarMonthView: View {
 
     /// 当前展示月份里的任意一天（用来推导月首与 6 周网格）。
     @State private var anchor: Date = Calendar.current.startOfDay(for: Date())
+    /// 上一次点击的格子和时刻：用来自己判双击（避免 SwiftUI 的双击判定拖慢单击）。
+    @State private var lastTapDay: Date?
+    @State private var lastTapAt: Date?
 
     private let cal = Calendar.current
     private let panelWidth: CGFloat = 248
@@ -26,12 +29,21 @@ struct CalendarMonthView: View {
     // MARK: - 主体
 
     var body: some View {
-        VStack(spacing: 0) {
+        // 索引只建一次：原来每个格子都要重新遍历一遍全部任务算 spans，
+        // 42 个格子就是 80+ 次全量扫描 —— 点一下日期要等它算完才动，
+        // 表现就是「不跟手」。这里改成每次渲染算一次、之后查字典。
+        let index = buildIndex()
+
+        return VStack(spacing: 0) {
             header
-            weekdayHeader
             HStack(alignment: .top, spacing: 12) {
-                monthGrid
-                dayPanel
+                // 星期头必须和格子在同一个 HStack 里，宽度才会一致。
+                // 放在外面的话它会横跨整个内容区（含右侧面板），必然对不齐。
+                VStack(spacing: 0) {
+                    weekdayHeader
+                    monthGrid(index: index)
+                }
+                dayPanel(index: index)
                     .frame(width: panelWidth)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -108,12 +120,12 @@ struct CalendarMonthView: View {
 
     // MARK: - 月网格
 
-    private var monthGrid: some View {
+    private func monthGrid(index: DayIndex) -> some View {
         VStack(spacing: 1) {
             ForEach(0..<6, id: \.self) { row in
                 HStack(spacing: 1) {
                     ForEach(0..<7, id: \.self) { col in
-                        dayCell(gridDays[row * 7 + col])
+                        dayCell(gridDays[row * 7 + col], index: index)
                     }
                 }
                 .frame(maxHeight: .infinity)
@@ -128,12 +140,12 @@ struct CalendarMonthView: View {
         )
     }
 
-    private func dayCell(_ day: Date) -> some View {
+    private func dayCell(_ day: Date, index: DayIndex) -> some View {
         let inMonth = cal.isDate(day, equalTo: monthStart, toGranularity: .month)
         let isToday = cal.isDateInToday(day)
         let isSelected = cal.isDate(day, inSameDayAs: selectedDate)
-        let barsHere = inMonth ? bars(on: day) : []
-        let dotsHere = inMonth ? dots(on: day) : []
+        let barsHere = inMonth ? (index.bars[day] ?? []) : []
+        let dotsHere = inMonth ? (index.dots[day] ?? []) : []
 
         return VStack(alignment: .leading, spacing: 3) {
             dayNumber(day, isToday: isToday, inMonth: inMonth)
@@ -164,8 +176,28 @@ struct CalendarMonthView: View {
                 .strokeBorder(isSelected ? Palette.accent : Color.clear, lineWidth: 1.5)
         )
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) { onCreateTask(day) }
-        .onTapGesture { selectedDate = day }
+        // 单击选日期 + 双击空白格新建。
+        // 这里没有用 `.onTapGesture(count: 2)` + `.onTapGesture` 的组合：
+        // 两个不同次数的手势挂在同一个 view 上时，SwiftUI 要先判定是不是双击，
+        // 单击就会等一等再响应——正是「点格子不跟手」的原因。
+        // 改成自己记时间戳：单击立刻生效，双击在第二次点击时补建任务。
+        .onTapGesture { handleTap(on: day) }
+    }
+
+    private func handleTap(on day: Date) {
+        let now = Date()
+        if let last = lastTapDay, let at = lastTapAt,
+           now.timeIntervalSince(at) < 0.4,
+           cal.isDate(last, inSameDayAs: day) {
+            lastTapDay = nil
+            lastTapAt = nil
+            selectedDate = day
+            onCreateTask(day)
+            return
+        }
+        lastTapDay = day
+        lastTapAt = now
+        selectedDate = day
     }
 
     private func dayNumber(_ day: Date, isToday: Bool, inMonth: Bool) -> some View {
@@ -239,14 +271,14 @@ struct CalendarMonthView: View {
 
     // MARK: - 选中日面板
 
-    private var dayPanel: some View {
-        let items = tasks(on: selectedDate)
+    private func dayPanel(index: DayIndex) -> some View {
+        let items = tasks(on: selectedDay, in: index)
         let pending = items.filter { !$0.isDone }
         let done = items.filter(\.isDone)
 
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(CalFmt.day.string(from: selectedDate))
+                Text(CalFmt.day.string(from: selectedDay))
                     .font(Palette.font(13, weight: .semibold))
                     .foregroundStyle(Palette.text)
                 Text(panelSubtitle(items: items, pending: pending))
@@ -282,7 +314,7 @@ struct CalendarMonthView: View {
 
     private func panelSubtitle(items: [TaskDTO], pending: [TaskDTO]) -> String {
         if items.isEmpty { return "这天没有安排任务" }
-        let prefix = cal.isDateInToday(selectedDate) ? "今天 · " : ""
+        let prefix = cal.isDateInToday(selectedDay) ? "今天 · " : ""
         return "\(prefix)共 \(items.count) 项 · 待办 \(pending.count) 项"
     }
 
@@ -339,6 +371,15 @@ struct CalendarMonthView: View {
 
     // MARK: - 日期与任务换算
 
+    /// 选中日一律按「天」取整。
+    ///
+    /// 之前直接用 selectedDate（带时分秒）去比任务区间，而任务区间也是按天取的，
+    /// 于是「今天下午 3 点」比「今天 0 点」大 → 当天的任务一条都匹配不上，
+    /// 右侧面板永远是空的。现在统一取整到当天 0 点。
+    private var selectedDay: Date {
+        cal.startOfDay(for: selectedDate)
+    }
+
     private var monthStart: Date {
         cal.date(from: cal.dateComponents([.year, .month], from: anchor)) ?? cal.startOfDay(for: anchor)
     }
@@ -368,6 +409,7 @@ struct CalendarMonthView: View {
         var id: Int64 { task.id }
     }
 
+    /// 全部任务折算成日期区间（保留原来的语义：没有时间信息的任务不上网格）。
     private var spans: [TaskSpan] {
         client.tasks.compactMap { t in
             let start = t.start.map { cal.startOfDay(for: $0) }
@@ -380,29 +422,57 @@ struct CalendarMonthView: View {
         }
     }
 
-    private func bars(on day: Date) -> [TaskSpan] {
-        spans
-            .filter { $0.isMultiDay && $0.from <= day && day <= $0.to }
-            .sorted { a, b in
+    /// 一次渲染用的日索引：按天查任务，避免每个格子都全量扫一遍任务表。
+    private struct DayIndex {
+        /// 多天任务条：某一天上要画的所有横条
+        var bars: [Date: [TaskSpan]] = [:]
+        /// 单天任务圆点
+        var dots: [Date: [TaskDTO]] = [:]
+        /// 全部区间（右侧面板按天筛选用）
+        var all: [TaskSpan] = []
+    }
+
+    /// 建索引：每次渲染算一次（O(任务数)），之后每个格子都是 O(1) 查表。
+    private func buildIndex() -> DayIndex {
+        var index = DayIndex()
+        for span in spans {
+            index.all.append(span)
+            if span.isMultiDay {
+                // 横条要铺满它经过的每一天，登记到每一天上。
+                var day = span.from
+                var guardCount = 0
+                while day <= span.to && guardCount < 400 {
+                    index.bars[day, default: []].append(span)
+                    guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
+                    day = next
+                    guardCount += 1
+                }
+            } else {
+                index.dots[span.from, default: []].append(span.task)
+            }
+        }
+
+        let barDays = Array(index.bars.keys)
+        for day in barDays {
+            index.bars[day] = (index.bars[day] ?? []).sorted { a, b in
                 if a.from != b.from { return a.from < b.from }
                 if a.task.priority != b.task.priority { return a.task.priority < b.task.priority }
                 return a.task.title < b.task.title
             }
-    }
-
-    private func dots(on day: Date) -> [TaskDTO] {
-        spans
-            .filter { !$0.isMultiDay && $0.from == day }
-            .sorted { a, b in
-                if a.task.isDone != b.task.isDone { return !a.task.isDone }
-                if a.task.priority != b.task.priority { return a.task.priority < b.task.priority }
-                return a.task.title < b.task.title
+        }
+        let dotDays = Array(index.dots.keys)
+        for day in dotDays {
+            index.dots[day] = (index.dots[day] ?? []).sorted { a, b in
+                if a.isDone != b.isDone { return !a.isDone }
+                if a.priority != b.priority { return a.priority < b.priority }
+                return a.title < b.title
             }
-            .map(\.task)
+        }
+        return index
     }
 
-    private func tasks(on day: Date) -> [TaskDTO] {
-        spans
+    private func tasks(on day: Date, in index: DayIndex) -> [TaskDTO] {
+        index.all
             .filter { $0.from <= day && day <= $0.to }
             .sorted { a, b in
                 if a.task.isDone != b.task.isDone { return !a.task.isDone }

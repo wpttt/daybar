@@ -88,12 +88,21 @@ final class StatusItemController: NSObject {
         let p = NSPopover()
         p.behavior = .transient
         p.animates = true
+        // 弹层要跟工作台同一个外观（浅色/深色），否则系统深色时
+        // 工作台是浅色、弹层却是深色。
+        p.appearance = NSApp.appearance
         if let client {
             // 弹层是独立的 SwiftUI 层级，onRevealMain 得显式传进去
-            p.contentViewController = NSHostingController(
+            let host = NSHostingController(
                 rootView: MenuTaskList(client: client, onRevealMain: { [weak self] in
                     self?.onRevealMain?()
                 }))
+            // 背景透明，让 SwiftUI 里的材质透出来（macOS 菜单那种毛玻璃）。
+            // 不清掉的话 hosting view 自带的白底会把弹层的半透明盖死。
+            host.view.wantsLayer = true
+            host.view.layer?.backgroundColor = NSColor.clear.cgColor
+            host.view.layer?.isOpaque = false
+            p.contentViewController = host
         }
         popover = p
         return p
@@ -113,8 +122,25 @@ final class StatusItemController: NSObject {
         for item in menu.items {
             item.target = self
         }
+        // 菜单配色跟随工作台的主题（跟随系统 / 浅色 / 深色）。
+        // 不设的话，NSMenu 用系统外观，在系统深色 + 工作台浅色时会打架。
+        menu.appearance = NSApp.appearance
         guard let button = statusItem?.button else { return }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: 0), in: button)
+        menu.popUp(positioning: nil, at: menuOrigin(for: button), in: nil)
+    }
+
+    /// 菜单的落点：**屏幕坐标**，左上角对齐状态栏图标左边缘，
+    /// 并且压在菜单栏下沿之外，不会盖住菜单栏。
+    ///
+    /// 之前用的是 `at: NSPoint(x: 0, y: 0), in: button`——那是按钮自身坐标，
+    /// 菜单会从菜单栏里往外长，视觉上一直贴着菜单栏、甚至压住菜单栏。
+    private func menuOrigin(for button: NSStatusBarButton) -> NSPoint {
+        let rect = button.window?.convertToScreen(button.convert(button.bounds, to: nil))
+            ?? button.convert(button.bounds, to: nil)
+        // 菜单栏厚度：菜单顶边要落在菜单栏下沿再往下 4pt。
+        let thickness = NSStatusBar.system.thickness
+        let screenTop = (NSScreen.main ?? NSScreen.screens.first)?.frame.maxY ?? rect.maxY
+        return NSPoint(x: rect.minX, y: screenTop - thickness - 4)
     }
 
     @objc private func openWorkbench() {

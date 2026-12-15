@@ -52,8 +52,9 @@ struct TaskEditorView: View {
                             .focused($titleFocused)
                     }
                     row("备注") { notesEditor }
+                    // 分类单独占一行：四个带色点的按钮挤在一行里放不下。
+                    row("分类") { categoryPicker }
                     HStack(alignment: .top, spacing: 10) {
-                        column("分类") { categoryPicker }
                         column("优先级") { priorityPicker }
                         column("项目") {
                             TextField("项目标签（可选）", text: $project)
@@ -131,33 +132,60 @@ struct TaskEditorView: View {
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Palette.line, lineWidth: 1))
     }
 
+    /// 分类选择。
+    ///
+    /// 原来用 `Picker(pickerStyle: .menu)` + `Label { Text } icon: { Image }`，
+    /// 但 macOS 的菜单型 Picker **只渲染文字**，icon 被丢掉；
+    /// 就算换成 `Circle` 形状，菜单控件也会把图形压成单色模板图——
+    /// 四个分类前面的小圆点全是同一个颜色，分不出是哪个分类。
+    /// 所以这里改成自绘的按钮组：圆点自己画，颜色一定是分类色。
     private var categoryPicker: some View {
-        Picker("", selection: $category) {
+        HStack(spacing: 6) {
             ForEach(Self.categories, id: \.self) { name in
-                Label {
-                    Text(name)
-                } icon: {
-                    Image(systemName: "circle.fill")
-                        .font(Palette.font(8))
-                        .foregroundStyle(Palette.category(name))
-                }
-                .tag(name)
+                dotButton(name: name, color: Palette.category(name),
+                          active: category == name) { category = name }
             }
+            Spacer(minLength: 0)
         }
-        .pickerStyle(.menu)
-        .labelsHidden()
     }
 
+    /// 优先级选择（同样用带色圆点的按钮组，理由见上）。
     private var priorityPicker: some View {
-        Picker("", selection: $priority) {
+        HStack(spacing: 6) {
             ForEach(0..<3, id: \.self) { p in
-                Text(priorityName(p))
-                    .foregroundStyle(Palette.priority(p))
-                    .tag(p)
+                dotButton(name: priorityName(p), color: Palette.priority(p),
+                          active: priority == p) { priority = p }
             }
+            Spacer(minLength: 0)
         }
-        .pickerStyle(.menu)
-        .labelsHidden()
+    }
+
+    /// 一个「色点 + 文字」的分类/优先级按钮。
+    private func dotButton(name: String, color: Color, active: Bool,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(color)
+                    .frame(width: 9, height: 9)
+                Text(name)
+                    .font(Palette.font(12, weight: active ? .semibold : .regular))
+                    .foregroundStyle(active ? Palette.text : Palette.text2)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(active ? color.opacity(0.14) : Palette.card)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .stroke(active ? color.opacity(0.55) : Palette.line, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
     }
 
     private var deadlineSection: some View {

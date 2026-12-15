@@ -18,6 +18,13 @@ struct SettingsView: View {
     @State private var textColorIndex = 0
     @State private var remindEnabled = true
 
+    /// 刚推给服务端、还没被服务端确认的那几项。
+    /// 服务端回灌时若值对不上，就以本地为准（见 syncFromClient）。
+    @State private var inflightThemeMode: String?
+    @State private var inflightFontScale: Double?
+    @State private var inflightTextColorIndex: Int?
+    @State private var inflightRemindEnabled: Bool?
+
     @State private var showLogin = false
     @State private var icsHint = ""
     @State private var backupHint = ""
@@ -53,9 +60,21 @@ struct SettingsView: View {
         .background(Palette.bg)
         .onAppear(perform: syncFromClient)
         .onReceive(client.$settings) { _ in syncFromClient() }
-        .onChange(of: themeMode) { _, _ in pushSettings() }
-        .onChange(of: fontScale) { _, _ in scheduleCommit() }
-        .onChange(of: textColorIndex) { _, _ in pushSettings() }
+        // 改主题 / 字号 / 颜色都**立即**落到运行时，再落盘。
+        // 以前是等服务端回声才生效，中间隔了一次 IPC 往返，
+        // 表现就是「点了没反应、或者闪一下才变」。
+        .onChange(of: themeMode) { _, new in
+            ThemeRuntime.applyThemeMode(new)
+            pushSettings()
+        }
+        .onChange(of: fontScale) { _, new in
+            ThemeRuntime.applyFontScale(new)     // 拖动过程中即时预览
+            scheduleCommit()
+        }
+        .onChange(of: textColorIndex) { _, new in
+            ThemeRuntime.applyTextColorIndex(new)
+            pushSettings()
+        }
         .onChange(of: remindEnabled) { _, _ in pushSettings() }
         .task {
             await client.reloadSync()
@@ -352,12 +371,30 @@ struct SettingsView: View {
     // MARK: 设置回写
 
     /// 后台推来的设置（含自己刚存的回灌）同步进本地副本；值相同则不会触发 onChange。
+    ///
+    /// 注意：这里**不**无条件采纳服务端的值。服务端可能还没收到我们刚推的那一份
+    /// （同步有延迟、或另一台设备改了同一项），无条件采纳会让界面在
+    /// 「本地值 / 服务端旧值」之间来回跳——就是用户看到的「点一下闪个不停」。
+    /// 所以刚推上去、还没被确认的那几项，以本地为准。
     private func syncFromClient() {
         let s = client.settings
-        if abs(fontScale - s.fontScale) > 0.0001 { fontScale = s.fontScale }
-        if themeMode != s.themeMode { themeMode = s.themeMode }
-        if textColorIndex != s.textColorIndex { textColorIndex = s.textColorIndex }
-        if remindEnabled != s.remindEnabled { remindEnabled = s.remindEnabled }
+        // 服务端已经是我们推的那个值 → 确认完毕，解除保护，
+        // 之后别的设备改设置也能正常同步进来。
+        if let inf = inflightThemeMode, inf == s.themeMode { inflightThemeMode = nil }
+        if let inf = inflightFontScale, inf == s.fontScale { inflightFontScale = nil }
+        if let inf = inflightTextColorIndex, inf == s.textColorIndex { inflightTextColorIndex = nil }
+        if let inf = inflightRemindEnabled, inf == s.remindEnabled { inflightRemindEnabled = nil }
+
+        themeMode = prefer(inflightThemeMode, server: s.themeMode, local: themeMode)
+        fontScale = prefer(inflightFontScale, server: s.fontScale, local: fontScale)
+        textColorIndex = prefer(inflightTextColorIndex, server: s.textColorIndex, local: textColorIndex)
+        remindEnabled = prefer(inflightRemindEnabled, server: s.remindEnabled, local: remindEnabled)
+    }
+
+    /// 在途值还在、且服务端还没追上 → 保留本地；否则采纳服务端。
+    private func prefer<T: Equatable>(_ inflight: T?, server: T, local: T) -> T {
+        guard let inflight, inflight != server else { return server }
+        return local
     }
 
     /// 滑块拖动期间合并写入：停手 250ms 后落盘一次。
@@ -379,6 +416,11 @@ struct SettingsView: View {
         // 常驻条相关字段（sidebar*）macOS 不用，但原样带回，
         // 免得在多设备同步时把 Windows 端的值抹掉。
         guard differs(s) else { return }
+        // 记录「在途」值：服务端回灌时用它挡掉旧值。
+        inflightThemeMode = s.themeMode
+        inflightFontScale = s.fontScale
+        inflightTextColorIndex = s.textColorIndex
+        inflightRemindEnabled = s.remindEnabled
         Task { await client.saveSettings(s) }
     }
 

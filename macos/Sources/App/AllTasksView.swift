@@ -49,15 +49,7 @@ struct AllTasksView: View {
 
     private var toolbar: some View {
         HStack(spacing: 12) {
-            Picker("分类", selection: $filterCategory) {
-                ForEach(Self.categoryOptions, id: \.self) { name in
-                    Text(name).tag(name)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-
+            categoryFilter
             Toggle("显示已完成", isOn: $showDone)
                 .toggleStyle(.switch)
                 .font(Palette.font(11))
@@ -71,6 +63,46 @@ struct AllTasksView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+    }
+
+    /// 分类筛选。
+    ///
+    /// 原来用系统 segmented Picker，只有文字；新用户看到列表里的蓝点/绿点/红点
+    /// 不知道对应哪个分类。现在每个按钮前面带一个同色的圆点，
+    /// 「全部」用中性灰点，跟下面列表里的圆点一一对应。
+    private var categoryFilter: some View {
+        HStack(spacing: 3) {
+            ForEach(Self.categoryOptions, id: \.self) { name in
+                let active = filterCategory == name
+                Button {
+                    filterCategory = name
+                } label: {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(name == "全部" ? Palette.text3 : Palette.category(name))
+                            .frame(width: 8, height: 8)
+                        Text(name)
+                            .font(Palette.font(11.5, weight: active ? .semibold : .regular))
+                            .foregroundStyle(active ? Palette.text : Palette.text2)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(active ? Palette.accent.opacity(0.14) : Color.clear)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .help(name == "全部" ? "显示全部分类" : "只看「\(name)」分类")
+            }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Palette.grayLight)
+        )
     }
 
     // MARK: 列表

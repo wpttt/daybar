@@ -8,7 +8,9 @@ struct WorkbenchView: View {
     @ObservedObject var client: DayBarClient
 
     @State private var section: NavSection = .calendar
-    @State private var selectedDate = Date()
+    /// 选中日一律取整到当天 0 点：日历里所有日期都是按天比对的，
+    /// 带时分秒的话「今天下午」比「今天 0 点」大，当天任务一条都匹配不上。
+    @State private var selectedDate = Calendar.current.startOfDay(for: Date())
     @State private var rangeStart = Date()
     @State private var filterCategory = "全部"
     @State private var showDone = false
@@ -137,7 +139,8 @@ struct WorkbenchView: View {
                               onCreateTask: { editorTarget = .new($0) },
                               onEditTask: { editorTarget = .edit($0) })
         case .gantt:
-            GanttChartView(client: client, rangeStart: $rangeStart)
+            GanttChartView(client: client, rangeStart: $rangeStart,
+                           onEditTask: { editorTarget = .edit($0) })
         case .all:
             AllTasksView(client: client,
                          filterCategory: $filterCategory,

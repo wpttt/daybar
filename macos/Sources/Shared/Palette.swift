@@ -2,13 +2,18 @@ import SwiftUI
 
 // DayBar 的调色板。
 //
-// 色值与 Windows 端 Services/Palette.cs 保持一致，两端观感统一。
+// 色值与 Windows 端 Services/Palette.cs 基本一致，两端观感统一。
 // SwiftUI 没有「自动适配深浅」的 Color 构造，这里显式给深色变体。
 //
 // 外观设置（字体大小 / 字体颜色）是**运行时全局状态**：
 // 设置页改完写进 DayBarClient，DayBarClient 再调 ThemeRuntime.apply 落到这里，
 // 所有用 Palette.font(...) / Palette.text 的视图自动跟着变。
 // 视图里不要再写死 `.font(.system(size:))`，统一走 Palette.font。
+//
+// ⚠️ 所有颜色都必须是 `static let`（一次创建、永久复用）：
+// `static var text: Color { ... }` 这种计算属性每次访问都会 new 一个新的
+// Color/NSColor，SwiftUI 会认为颜色「变了」而重绘整个视图树——
+// 表现就是窗口无意义地闪动、颜色看着在跳。改颜色请走 ThemeRuntime。
 
 enum Palette {
     // 主题色
@@ -29,6 +34,9 @@ enum Palette {
     static let text2 = dynamic(light: 0x4A5163, dark: 0xA8AFC0)
     static let text3 = dynamic(light: 0x8B92A4, dark: 0x767D91)
 
+    /// 默认正文字色（字体颜色选「墨黑」时用它）。
+    static let defaultText = dynamic(light: 0x1C1F27, dark: 0xF2F4FA)
+
     // MARK: 运行时外观状态（由 ThemeRuntime.apply 写入）
 
     /// 全局字体缩放（设置页「字体大小」）。
@@ -37,8 +45,12 @@ enum Palette {
     /// 字体颜色覆盖（设置页「字体颜色」）。nil = 用默认墨黑。
     static var textColorOverride: Color?
 
+    /// 当前生效的字体颜色下标（-1 = 未选，走默认墨黑）。
+    static var textColorIndex: Int = -1
+
     /// 正文字色：被设置里的「字体颜色」覆盖。
-    static var text: Color { textColorOverride ?? dynamic(light: 0x1C1F27, dark: 0xF2F4FA) }
+    /// 必须是存储属性：计算属性每次访问都会新建 Color，导致 SwiftUI 反复重绘。
+    static var text: Color = defaultText
 
     /// 按当前缩放比例取字体。视图里一律用它，别再写死 `.system(size:)`。
     static func font(_ size: CGFloat,
@@ -61,15 +73,22 @@ enum Palette {
     ]
 
     /// 分类色（与 Windows 端 CategoryColor 一致）。
+    ///
+    /// 「学习」在 macOS 上单独调浅了一档：原来的 #B02724 太深，
+    /// 小圆点几乎看不清，也不好和红色的「逾期」标记区分。
+    /// （Windows 端仍用深色，两端这一项暂不一致。）
     static func category(_ name: String) -> Color {
         switch name {
         case "工作": return dynamic(light: 0x2563EB, dark: 0x5B8DEF)
-        case "学习": return dynamic(light: 0xB02724, dark: 0xE06863)
+        case "学习": return dynamic(light: 0xD9534F, dark: 0xF07A72)
         case "生活": return dynamic(light: 0x0E9F6E, dark: 0x3FC192)
         case "个人": return dynamic(light: 0xF08A3C, dark: 0xFFA45C)
         default: return text3
         }
     }
+
+    /// 四个分类的固定顺序（与 Windows 端一致）。
+    static let categoryNames = ["工作", "学习", "生活", "个人"]
 
     /// 优先级色：0 高（红）/ 1 中（琥珀）/ 2 低（灰）。
     static func priority(_ p: Int) -> Color {
@@ -137,6 +156,11 @@ struct PriorityLabel: View {
 }
 
 /// 完成勾选框。
+///
+/// ⚠️ 必须关掉 focus effect：SwiftUI 的 Button 在成为键盘焦点后会画一圈
+/// 系统强调色的圆角方框（系统强调色是紫色时就是「蓝紫色方框」）。
+/// 菜单栏弹层里第一个可聚焦控件会自动拿到焦点，于是第一行的勾选框
+/// 外面永远套着一个方框。focusEffectDisabled 只去掉焦点圈，不影响点击。
 struct DoneCheckbox: View {
     let isDone: Bool
     var onToggle: () -> Void
@@ -148,5 +172,6 @@ struct DoneCheckbox: View {
                 .foregroundStyle(isDone ? Palette.green : Palette.text3)
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()
     }
 }

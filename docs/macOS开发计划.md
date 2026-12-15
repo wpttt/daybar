@@ -224,7 +224,7 @@ DayBar.app/Contents/
 - 手工组装 `.app` / `.appex` 完全可行：`swiftc` 编译 + `iconutil`/`sips` 生成资源 +
   `codesign` 签名，四个工具 `/usr/bin` 下都有。
 
-### 5.2 七个「不报错但功能是坏的」坑
+### 5.2 十个「不报错但功能是坏的」坑
 
 macOS 上这类问题特别费时间，因为**所有步骤都显示成功**：
 
@@ -277,6 +277,37 @@ macOS 上这类问题特别费时间，因为**所有步骤都显示成功**：
    否则下次改设置又会「存得下但不生效」。
    验证：`macos/Tools/AppearancePreview.swift` 用真实 Palette 离屏渲染不同
    fontScale / textColorIndex 的对比图（macos/Tools/ 下，和 WidgetPreview 一个路子）。
+8. **旧读线程把新连接的状态也弄坏 → 每 5 秒重连一次**（2026-12-15 实测）：
+   `DayBarClient` 重连时 `socket.connect()` 会先 `close()` 旧 fd，
+   而阻塞在旧 fd 上的读线程醒来后会把 `connected` 改成 false——
+   连的是**新**连接，状态却被**旧**线程改掉了。于是界面一直挂着
+   「未连接到后台服务」，每 5 秒重连一次；而每次重连都会重新读一遍设置、
+   重新落一次外观，**表现就是「点一下主题，窗口隔几秒闪一次、颜色来回跳」**。
+   修法：给连接加「代数」`connectionGeneration`，读线程收尾时只有在
+   「我还是当前这一代」时才允许改 `connected`；另外 `reconnect()` 里
+   若 socket 还连着就直接返回，不要重连。
+   排查线索：界面顶部出现「未连接到后台服务」但 agent 那边连接数正常，
+   就是这个坑（连接数正常 = socket 是通的，只是状态标志被改坏了）。
+9. **SwiftUI 的窗口不跟着 `NSApp.appearance` 变**（2026-12-15 实测）：
+   `WindowGroup` 创建窗口那一刻就按当时的系统外观把窗口定好了色，
+   之后只设 `NSApp.appearance` 不一定带得动它。
+   症状很典型：工作台还是浅色，而同一进程里的原生菜单已经变深色了——
+   用户看到的就是「右键菜单是深色的、跟工作台不是一个配色」和
+   「深色主题点了完全没反应」。
+   修法：设完 `NSApp.appearance` 之后**逐个窗口同步外观**
+   （`window.appearance = target`，`nil` = 跟随 App），并在场景 onAppear 时
+   `ThemeRuntime.reapplyAppearance()` 再贴一次（新建的窗口也要跟上）。
+   附带：`NSMenu` 也要显式 `menu.appearance = NSApp.appearance`，
+   否则菜单永远按系统外观画，工作台改了主题它不变。
+10. **macOS 菜单控件会把图形压成单色**（2026-12-15 实测）：
+    `Picker(pickerStyle: .menu)` / `Menu` 的**图标**只渲染文字；
+    就算换成 `Circle` 形状，菜单控件也会把它栅格化成单色模板图——
+    四个分类前面的小圆点全是同一个颜色，分不出是哪个分类。
+    修法：这类「色点 + 文字」的选择器**不要用菜单控件**，
+    改成自绘的按钮组（圆点自己画，颜色一定是分类色）。
+    同理，`Palette` 里的颜色必须是 `static let`：
+    写成 `static var text: Color { ... }` 会每次访问都新建 Color，
+    SwiftUI 认为颜色一直在变 → 视图反复重绘（窗口闪动的隐形推手）。
 
 ### 5.3 离线渲染小组件（开发用）
 
@@ -296,4 +327,24 @@ DAYBAR_WIDGET_DIR="$HOME/Library/Containers/top.daybar.app.widget/Data/Library/A
 
 （`DAYBAR_WIDGET_DIR` 是给非沙盒进程用的环境变量口子：小组件在沙盒里 `NSHomeDirectory()`
 被重定向到容器目录，而预览工具不在沙盒里，得显式指过去。）
+
+### 5.4 离屏渲染工作台界面（开发用）
+
+`macos/Tools/UiSnapshot.swift` 连上正在跑的 agent，把工作台几个视图
+（日历 / 甘特图 / 全部任务 / 菜单栏待办列表 / 任务编辑器）用**真实数据**渲染成 PNG，
+用来肉眼核对对齐、间距、配色：
+
+```bash
+cd /Users/wpt/GitHub/daybar
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+APPFILES=$(ls macos/Sources/App/*.swift | grep -v AppMain.swift)   # AppMain 有 @main，会抢 _main
+swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 -o /tmp/uisnapshot \
+  macos/Sources/Shared/*.swift $APPFILES macos/Tools/UiSnapshot.swift \
+  -framework SwiftUI -framework AppKit
+/tmp/uisnapshot /tmp/ui-out
+```
+
+注意：离屏渲染的窗口**没有系统外观**，NSColor 的动态色会解析成深色变体，
+所以**配色**要在真机上看（`screencapture -l <窗口id>` 可以只抓某一个窗口），
+离屏图只用来对**布局**。
 

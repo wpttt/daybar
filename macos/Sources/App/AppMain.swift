@@ -30,6 +30,9 @@ struct DayBarApp: App {
                     statusItem.install(client: client)
                     // 工作台窗口可能被用户关掉，菜单栏各项要能把它叫回来
                     statusItem.onRevealMain = { openWindow(id: "main") }
+                    // 窗口刚创建时可能还带着系统外观，重新贴一次当前主题
+                    // （否则切到深色后工作台还是浅色）。
+                    ThemeRuntime.reapplyAppearance()
                 }
                 .onChange(of: client.pendingReminder) { _, task in
                     guard let task else { return }
@@ -54,11 +57,6 @@ struct DayBarApp: App {
             }
         }
     }
-}
-
-extension Notification.Name {
-    static let dayBarQuickAdd = Notification.Name("DayBar.quickAdd")
-    static let dayBarOpenTask = Notification.Name("DayBar.openTask")
 }
 
 // MARK: - 应用代理

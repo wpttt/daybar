@@ -133,6 +133,11 @@ final class DayBarClient: ObservableObject {
     private var reconnectTimer: Timer?
     /// 正在重连中：防止定时器触发与上一次重连叠加（见 reconnect()）
     private var reconnecting = false
+    /// 刚推给服务端、还没被服务端确认的设置（用于挡住服务端的旧值回灌）。
+    private var pendingSettings: SettingsDTO?
+    private var pendingSettingsAt: Date?
+    /// 在途设置最多保护这么久：超过就以服务端为准（推失败时也能恢复）。
+    private static let pendingSettingsTTL: TimeInterval = 5
 
     /// agent 的 socket 路径（agent 未沙盒化，与主程序共享真实家目录）
     static var socketPath: String {
@@ -156,6 +161,15 @@ final class DayBarClient: ObservableObject {
         Task { await bootstrapAndConnect() }
     }
 
+    /// 只建立 socket 连接，不安装也不拉起 agent。
+    ///
+    /// 正常启动走 start()（那里还要负责把 LaunchAgent 装上、保证开机自启）。
+    /// 离屏预览工具（macos/Tools）只用这个：那种场景下 agent 已经在跑，
+    /// 不该去动 LaunchAgent 的注册。
+    func connectOnly() {
+        connectOnce()
+    }
+
     /// 首次启动：把 LaunchAgent 装好并加载（登录自启靠它），然后连上。
     ///
     /// 注意这里不能因为「agent 已经在跑」就跳过安装：那个 agent 可能是上次运行
@@ -175,6 +189,13 @@ final class DayBarClient: ObservableObject {
         guard !reconnecting else { return }
         reconnecting = true
         defer { reconnecting = false }
+
+        // socket 还连着就别重连：重连会把 socket 换掉，
+        // 旧读线程收尾时又会把状态搅乱（见 connectionGeneration）。
+        guard !socket.isConnected else {
+            connected = true
+            return
+        }
 
         if !AgentLauncher.isRunning() {
             if AgentLauncher.relaunch() {
@@ -207,8 +228,19 @@ final class DayBarClient: ObservableObject {
         }
     }
 
+    /// 连接「代数」：每次重连 +1。
+    ///
+    /// 重连时旧的那个读线程还阻塞在老 socket 上，等它醒来会把 connected 改回 false，
+    /// 把**新**连接的状态也弄坏——于是每 5 秒重连一次：
+    /// 界面一直显示「未连接」，而且每次重连都会重新读一遍设置、重新落一次外观，
+    /// 表现就是「窗口隔几秒就闪一下、主题在几个颜色之间来回跳」。
+    /// 用代数把旧线程的收尾操作挡掉。
+    private var connectionGeneration = 0
+
     private func startReader() {
         let sock = socket
+        connectionGeneration += 1
+        let generation = connectionGeneration
         let t = Thread { [weak self] in
             while true {
                 do {
@@ -218,7 +250,11 @@ final class DayBarClient: ObservableObject {
                     break
                 }
             }
-            Task { @MainActor in self?.connected = false }
+            Task { @MainActor in
+                // 只有「我还是当前这一代连接」时才能把状态改成断开。
+                guard let self, self.connectionGeneration == generation else { return }
+                self.connected = false
+            }
         }
         t.name = "daybar.agent.reader"
         t.start()
@@ -305,6 +341,16 @@ final class DayBarClient: ObservableObject {
         do {
             let v = try await call("settings.get")
             if let s = v.decode(SettingsDTO.self) {
+                // 服务端还没追上我们刚推上去的值 → 保留本地那份，别回灌。
+                // 否则界面会在「本地新值 / 服务端旧值」之间反复横跳，
+                // 表现就是「点一下主题，窗口闪个不停、颜色来回跳」。
+                if let pending = pendingSettings {
+                    let age = Date().timeIntervalSince(pendingSettingsAt ?? .distantPast)
+                    if age < Self.pendingSettingsTTL, pending != s {
+                        return
+                    }
+                }
+                pendingSettings = nil
                 settings = s
                 // 外观设置要落到运行时（字体缩放 / 字体颜色 / 深浅色），否则存了也不生效
                 ThemeRuntime.apply(s)
@@ -350,6 +396,11 @@ final class DayBarClient: ObservableObject {
     }
 
     func saveSettings(_ s: SettingsDTO) async {
+        // 记住「在途」的值：服务端回灌时如果还没追上就忽略（见 reloadSettings）。
+        pendingSettings = s
+        pendingSettingsAt = Date()
+        // 外观立刻生效，不等服务端往返——这是「点主题没反应」的关键。
+        ThemeRuntime.apply(s)
         await mutate("settings.save", ["settings": .of(s)])
     }
 

@@ -60,7 +60,7 @@ struct TaskDTO: Codable, Identifiable, Hashable {
 
 // MARK: - 设置
 
-struct SettingsDTO: Codable {
+struct SettingsDTO: Codable, Equatable {
     var fontScale: Double = 1.0
     var darkTheme: Bool = false
     /// 外观模式：system（跟随系统）/ light / dark。Windows 端用 darkTheme，两套并存。

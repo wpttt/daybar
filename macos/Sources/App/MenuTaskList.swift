@@ -15,20 +15,49 @@ struct MenuTaskList: View {
     /// 弹层是独立的 SwiftUI 层级，拿不到 App 的 openWindow 环境，只能显式传。
     var onRevealMain: () -> Void = { }
 
+    // MARK: - 尺寸
+
+    /// 弹窗宽度。原 300 太宽，收到 3/4。
+    private static let width: CGFloat = 225
+    /// 最小高度 = 宽 × 1.2，最大高度 = 宽 × 2.5。
+    private static let minHeight = width * 1.2
+    private static let maxHeight = width * 2.5
+
+    /// 头尾（标题条 + 两条分隔线 + 页脚）占的高度。
+    /// 会随字号缩放——设置里放大字体后，行和页脚都会变高。
+    private static var chromeHeight: CGFloat { 62 * Palette.fontScale }
+    /// 单个任务行高度：11.5pt 字的行高 + 上下各 3pt padding（略留余量，别切掉最后一行）。
+    private static var rowHeight: CGFloat { 15 * Palette.fontScale + 8 }
+    /// 分组标题高度：10pt 字 + 上下 padding。
+    private static var groupHeaderHeight: CGFloat { 13 * Palette.fontScale + 12 }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
             Rectangle().fill(Palette.line).frame(height: 1)
             if groups.isEmpty {
                 emptyState
+                    .frame(maxHeight: .infinity)
             } else {
                 list
+                    .frame(maxHeight: .infinity)
             }
             Rectangle().fill(Palette.line).frame(height: 1)
             footer
         }
-        .frame(width: 300)
-        .background(Palette.bg)
+        .frame(width: Self.width, height: panelHeight)
+        // macOS 风格半透明：菜单弹层用材质，不要不透明的 Palette.bg，
+        // 否则跟系统菜单（以及旁边的其他 App）不是一个观感。
+        .background(.regularMaterial)
+    }
+
+    /// 弹层整体高度：按内容条数自适应，并夹在 [最小, 最大] 之间。
+    private var panelHeight: CGFloat {
+        let content = groups.reduce(CGFloat(0)) { sum, g in
+            sum + Self.groupHeaderHeight + CGFloat(g.tasks.count) * Self.rowHeight
+        }
+        let raw = content + Self.chromeHeight
+        return min(max(raw, Self.minHeight), Self.maxHeight)
     }
 
     // MARK: - 头
@@ -76,7 +105,6 @@ struct MenuTaskList: View {
             }
             .padding(.bottom, 4)
         }
-        .frame(maxHeight: 360)
     }
 
     private func row(_ task: TaskDTO) -> some View {
@@ -102,6 +130,7 @@ struct MenuTaskList: View {
                 }
             }
             .buttonStyle(.plain)
+            .focusEffectDisabled()
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 3)
@@ -136,6 +165,7 @@ struct MenuTaskList: View {
                 .foregroundStyle(Palette.accent)
             }
             .buttonStyle(.plain)
+            .focusEffectDisabled()
             Spacer(minLength: 0)
             Button {
                 NotificationCenter.default.post(name: .dayBarQuickAdd, object: nil)
@@ -150,6 +180,7 @@ struct MenuTaskList: View {
                 .foregroundStyle(Palette.accent)
             }
             .buttonStyle(.plain)
+            .focusEffectDisabled()
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
