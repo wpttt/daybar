@@ -46,7 +46,7 @@ jobs:
               throw "Missing publish dependency: $file"
             }
           }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: DayBar-win-x64
           path: artifacts/publish/win-x64
@@ -92,7 +92,7 @@ jobs:
           codesign -d --entitlements - artifacts/macos/DayBar.app/Contents/PlugIns/DayBarWidget.appex 2>&1 \
             | grep -q "com.apple.security.app-sandbox"
           codesign --verify --deep --strict artifacts/macos/DayBar.app
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: DayBar-macos-arm64
           path: artifacts/macos/DayBar.app
@@ -101,7 +101,7 @@ jobs:
       # 注意小组件必须装进 /Applications 才会出现在「编辑小组件」面板里。
       - name: Package the .dmg installer
         run: ./macos/package-dmg.sh --app artifacts/macos/DayBar.app --out artifacts/dmg
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: DayBar-macos-dmg
           path: artifacts/dmg/DayBar-*.dmg
