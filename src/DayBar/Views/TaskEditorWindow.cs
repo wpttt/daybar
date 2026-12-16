@@ -1,12 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
-using Avalonia.Controls.Templates;
 using Avalonia.Input;
-using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using DayBar.Models;
@@ -14,43 +13,63 @@ using DayBar.Services;
 
 namespace DayBar.Views;
 
+/// <summary>
+/// 任务编辑窗 —— 版式与 macOS 版 TaskEditorView 一致：
+/// header / 1px 分隔线 / 滚动表单 / 1px 分隔线 / footer，
+/// 标签列宽 44、备注框高 64、期限分段选择器宽 320、按钮 12pt + h16/v6 + 圆角 8。
+///
+/// 行为保持 Windows 端既有语义（mac 版没有的也不能丢）：
+/// 草稿提交（全部校验通过才写回共享对象）、严格日期/时间解析、
+/// 结束早于起始 / 软期限早于起始阻止保存、删除任务的异常对话框。
+/// </summary>
 public class TaskEditorWindow : Window
 {
     private readonly MainViewModel _vm;
     private readonly TaskItem? _task;
+
     private readonly TextBox _title;
     private readonly TextBox _notes;
-    private readonly ComboBox _category;
-    private readonly ComboBox _priority;
-    private readonly RadioButton _rbDeadline;
-    private readonly RadioButton _rbNoDeadline;
+    private readonly TextBox _project;
     private readonly TextBox _startDate;
     private readonly TextBox _startTime;
     private readonly TextBox _dueDate;
     private readonly TextBox _dueTime;
-    private readonly CheckBox _softOn;
     private readonly TextBox _softDate;
-    private readonly TextBlock _dateHint;
-    private readonly TextBox _project;
-    private readonly StackPanel _subList;
     private readonly TextBox _subInput;
-    private readonly List<Subtask> _subs = new();
+    private readonly StackPanel _subList;
     private readonly Border _subBox;
+    private readonly TextBlock _error;
+
+    // 选择态控件每次切换都整体重画（Kit 的分段/开关/勾选都是自绘的，状态写在控件里）。
+    private ContentControl _categoryHost = new();
+    private ContentControl _priorityHost = new();
+    private ContentControl _modeHost = new();
+    private ContentControl _softHost = new();
+    private Control _dueRow = new StackPanel();
+    private Control _softRow = new StackPanel();
+
+    private readonly List<Subtask> _subs = new();
+    private string _category = "工作";
+    private int _priority = 1;
+    private bool _hasDeadline;
+    private bool _softOn;
     private bool _saved;
 
-    public TaskEditorWindow(MainViewModel vm, TaskItem? task, DateTime? defaultDate)
+    public TaskEditorWindow(MainViewModel vm, TaskItem? task, DateTime? date)
     {
         _vm = vm;
         _task = task;
         Title = task == null ? "新建任务" : "编辑任务";
-        Width = 576;
-        // 高度贴合内容：内容少就不留空白，太多才在屏幕可用高度内滚动
+
+        // mac sheet：min 宽 520 / ideal 宽 560 / min 高 460。
+        MinWidth = Palette.F(520);
+        Width = Palette.F(560);
+        MinHeight = Palette.F(460);
+        // 高度贴合内容：内容少就不留空白，太多才在屏幕可用高度内滚动。
         var scr = Screens.Primary;
         var usable = scr == null ? 720 : scr.WorkingArea.Height / scr.Scaling;
-        SizeToContent = Avalonia.Controls.SizeToContent.Height;
+        SizeToContent = SizeToContent.Height;
         MaxHeight = Math.Min(788, usable - 56);
-        MinWidth = 480;
-        MinHeight = 300;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         CanResize = true;
         ShowInTaskbar = false;
@@ -58,11 +77,11 @@ public class TaskEditorWindow : Window
         Icon = Logo.Icon;
         FontFamily = Ui.Font;
 
-        // 新建：起始日期 = 双击的那一天（没指定就是今天）09:00；结束留空 = 无截止，可自行改
-        var defDate = defaultDate ?? DateTime.Today;
+        // 新建：起始 = 双击的那一天（没指定就是今天）09:00。
+        var defDate = date ?? DateTime.Today;
         var startDefault = defDate.Date.AddHours(9);
-        // 若默认的 09:00 已经过去（比如下午新建任务），推迟到「现在往后取整到 15 分钟」，避免一保存就是逾期
-        if (defaultDate == null && defDate.Date == DateTime.Today && startDefault < DateTime.Now)
+        // 若默认的 09:00 已经过去（比如下午新建任务），推迟到「现在往后取整到 15 分钟」，避免一保存就是逾期。
+        if (date == null && defDate.Date == DateTime.Today && startDefault < DateTime.Now)
         {
             var now = DateTime.Now;
             startDefault = new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute / 15 * 15, 0);
@@ -70,247 +89,139 @@ public class TaskEditorWindow : Window
                 startDefault = startDefault.AddMinutes(15);
         }
 
-        var root = new Grid
+        _title = new TextBox
         {
-            RowDefinitions = new RowDefinitions("Auto,*,Auto"),
-            Margin = new Thickness(20, 16, 20, 16),
+            Watermark = "任务标题（必填）",
+            FontSize = Palette.F(13),
+            FontFamily = Ui.Font,
+            VerticalContentAlignment = VerticalAlignment.Center,
         };
 
-        // ── 标题区 ──
-        var head = new StackPanel { Spacing = 4 };
-        head.Children.Add(Ui.Txt(task == null ? "新建任务" : "编辑任务", 18, Palette.Text, FontWeight.Bold));
-        head.Children.Add(Ui.Txt("任务会进入日历，并在常驻条上实时显示。", 11, Palette.Text3));
-        Grid.SetRow(head, 0);
-        root.Children.Add(head);
-
-        // ── 表单 ──
-        var form = new StackPanel { Spacing = 6, Margin = new Thickness(0, 8, 10, 4) };
-
-        _title = new TextBox { Watermark = "任务标题（必填）", FontSize = Palette.F(14), FontFamily = Ui.Font };
-        form.Children.Add(Field("标题", _title));
-
+        // 备注框：mac 是 64 高、Card 底 + 1px Line 描边的圆角 8 文本区。
         _notes = new TextBox
         {
             Watermark = "备注（可选）",
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
-            Height = Palette.F(46),
+            Height = Palette.F(64),
             FontSize = Palette.F(12),
             FontFamily = Ui.Font,
+            Background = Palette.B(Palette.Card),
+            BorderBrush = Palette.B(Palette.Line),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(Palette.F(8)),
+            Padding = new Thickness(Palette.F(8), Palette.F(6)),
         };
-        form.Children.Add(Field("备注", _notes));
 
-        _category = Combo(new ComboBox { SelectedIndex = 0, FontSize = Palette.F(12), FontFamily = Ui.Font },
-            Palette.Categories.Select(c => new ComboOpt(c, Palette.CategoryColor(c), true)).ToArray());
-        _priority = Combo(new ComboBox { SelectedIndex = 1, FontSize = Palette.F(12), FontFamily = Ui.Font },
-            new[]
-            {
-                new ComboOpt(Palette.PriorityLabel(0), Palette.PriorityColor(0), false),
-                new ComboOpt(Palette.PriorityLabel(1), Palette.PriorityColor(1), false),
-                new ComboOpt(Palette.PriorityLabel(2), Palette.PriorityColor(2), false),
-            }, colorText: true);
-        _project = new TextBox { Watermark = "项目标签（可选）", FontSize = Palette.F(12), FontFamily = Ui.Font, VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Center };
-        var two = new Grid { ColumnDefinitions = new ColumnDefinitions("*,10,*,10,*") };
-        var fc = Field("分类", _category);
-        var p2 = Field("优先级", _priority);
-        var pj = Field("项目", _project);
-        Grid.SetColumn(fc, 0);
-        Grid.SetColumn(p2, 2);
-        Grid.SetColumn(pj, 4);
-        two.Children.Add(fc);
-        two.Children.Add(p2);
-        two.Children.Add(pj);
-        form.Children.Add(two);
-
-        // ── 时间 ──
-        _rbDeadline = new RadioButton { Content = Ui.Txt("设定结束时间", 12), GroupName = "due", IsChecked = true };
-        _rbNoDeadline = new RadioButton { Content = Ui.Txt("最近完成即可（无期限）", 12), GroupName = "due" };
-        var rbRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
-        rbRow.Children.Add(_rbDeadline);
-        rbRow.Children.Add(_rbNoDeadline);
-        form.Children.Add(rbRow);
-
-        _dueDate = new TextBox
+        _project = new TextBox
         {
-            Text = "",
-            Watermark = "选择日期",
-            Width = Palette.F(108),
+            Watermark = "项目标签（可选）",
             FontSize = Palette.F(12),
             FontFamily = Ui.Font,
-            VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
         };
-        _dueTime = new TextBox
-        {
-            Text = "",
-            Watermark = "18:00",
-            Width = Palette.F(70),
-            FontSize = Palette.F(12),
-            FontFamily = Ui.Font,
-            VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Center,
-        };
-        _startDate = new TextBox
-        {
-            Text = startDefault.ToString("yyyy-MM-dd"),
-            Watermark = "yyyy-MM-dd",
-            Width = Palette.F(108),
-            FontSize = Palette.F(12),
-            FontFamily = Ui.Font,
-            VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Center,
-        };
-        _startTime = new TextBox
-        {
-            Text = startDefault.ToString("HH:mm"),
-            Watermark = "09:00",
-            Width = Palette.F(70),
-            FontSize = Palette.F(12),
-            FontFamily = Ui.Font,
-            VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Center,
-        };
-        var st = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,6,Auto") };
-        var s1 = DateField("起始日期", _startDate, _startTime);
-        Grid.SetColumn(s1, 0);
-        var s2 = Field("时间", _startTime);
-        Grid.SetColumn(s2, 2);
-        st.Children.Add(s1);
-        st.Children.Add(s2);
-        form.Children.Add(st);
 
-        var dtRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,6,Auto,10,Auto,Auto") };
-        var c1 = DateField("结束日期", _dueDate, _dueTime, "18:00");
-        Grid.SetColumn(c1, 0);
-        var c2 = Field("时间", _dueTime);
-        Grid.SetColumn(c2, 2);
-        dtRow.Children.Add(c1);
-        dtRow.Children.Add(c2);
-        // 一天/一周 = 起始日期 +1 / +7 天
-        var oneDay = Ui.Btn("一天", () =>
-        {
-            var b = TryDate(_startDate.Text, out var sd0) ? sd0 : DateTime.Today;
-            _dueDate.Text = b.AddDays(1).ToString("yyyy-MM-dd");
-        }, false, 11);
-        var oneWeek = Ui.Btn("一周", () =>
-        {
-            var b = TryDate(_startDate.Text, out var sd0) ? sd0 : DateTime.Today;
-            _dueDate.Text = b.AddDays(7).ToString("yyyy-MM-dd");
-        }, false, 11);
-        var quick = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Bottom };
-        quick.Children.Add(oneDay);
-        quick.Children.Add(oneWeek);
-        Grid.SetColumn(quick, 4);
-        dtRow.Children.Add(quick);
-        form.Children.Add(dtRow);
-        _dateHint = Ui.Txt("", 10.5, Palette.Red);
-        form.Children.Add(_dateHint);
+        _startDate = DateBox(startDefault.ToString("yyyy-MM-dd"), "yyyy-MM-dd");
+        _startTime = DateBox(startDefault.ToString("HH:mm"), "09:00");
+        // mac：结束默认 = 起始次日 18:00；软期限默认 = 今天 +3 天。
+        _dueDate = DateBox(startDefault.Date.AddDays(1).ToString("yyyy-MM-dd"), "选择日期");
+        _dueTime = DateBox("18:00", "18:00");
+        _softDate = DateBox(DateTime.Today.AddDays(3).ToString("yyyy-MM-dd"), "选择日期");
 
-        _softOn = new CheckBox { Content = Ui.Txt("设软期限（本周内，仅轻提示）", 11.5), IsChecked = false };
-        _softDate = new TextBox
-        {
-            Text = DateTime.Today.AddDays(3).ToString("yyyy-MM-dd"),
-            Watermark = "选择日期",
-            IsEnabled = false,
-            Width = Palette.F(108),
-            FontSize = Palette.F(12),
-            FontFamily = Ui.Font,
-            VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Center,
-        };
-        _softOn.IsCheckedChanged += (_, _) => _softDate.IsEnabled = _softOn.IsChecked == true;
-        var softRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto") };
-        _softOn.VerticalAlignment = VerticalAlignment.Center;
-        softRow.Children.Add(_softOn);
-        var softField = DateField("", _softDate, null);
-        softField.Margin = new Thickness(8, 0, 0, 0);
-        Grid.SetColumn(softField, 1);
-        softRow.Children.Add(softField);
-        form.Children.Add(softRow);
+        // 新建默认「最近完成即可（无期限）」，与 mac 一致；编辑时由 Fill() 覆盖。
+        _hasDeadline = false;
+        _softOn = false;
+        _category = Palette.Categories.Length > 0 ? Palette.Categories[0] : "工作";
+        _priority = 1;
 
-        // ── 结束时间的启用状态 ──
-        void ToggleDue()
-        {
-            var on = _rbDeadline.IsChecked == true;
-            _dueDate.Opacity = on ? 1 : 0.45;
-            _dueTime.Opacity = on ? 1 : 0.45;
-            _dueDate.IsEnabled = on;
-            _dueTime.IsEnabled = on;
-        }
-        _rbDeadline.IsCheckedChanged += (_, _) => ToggleDue();
-        _rbNoDeadline.IsCheckedChanged += (_, _) => ToggleDue();
-        ToggleDue();
+        _error = Kit.Text("", 11.5, Palette.Red, wrap: true);
+        _error.IsVisible = false;
 
-        // ── 子任务 ──
-        var subHead = Ui.Txt("子任务", 12, Palette.Text2);
-        form.Children.Add(subHead);
-        _subList = new StackPanel { Spacing = 4 };
+        _subList = new StackPanel { Spacing = Palette.F(4) };
         _subBox = new Border
         {
             IsVisible = false,
-            Child = new ScrollViewer { Content = _subList, MaxHeight = Palette.F(72) },
+            Child = _subList,
             Background = Palette.B(Palette.Card),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(8),
-            BorderThickness = new Thickness(1),
             BorderBrush = Palette.B(Palette.Line),
-            MinHeight = 44,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(Palette.F(8)),
+            Padding = new Thickness(Palette.F(8)),
         };
-        form.Children.Add(_subBox);
+        _subInput = new TextBox
+        {
+            Watermark = "输入子任务后回车（或点 + 添加）",
+            FontSize = Palette.F(12),
+            FontFamily = Ui.Font,
+            VerticalContentAlignment = VerticalAlignment.Center,
+        };
+        _subInput.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Enter)
+                return;
+            AddSub();
+            e.Handled = true;
+        };
 
-        _subInput = new TextBox { Watermark = "输入子任务后回车（或点 + 添加）", FontSize = Palette.F(12), FontFamily = Ui.Font };
-        _subInput.KeyDown += (_, e) => { if (e.Key == Key.Enter) { AddSub(); e.Handled = true; } };
-        var addSub = Ui.Btn("+ 添加", AddSub, false, 11);
-        var subRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,8,Auto") };
-        subRow.Children.Add(_subInput);
-        Grid.SetColumn(addSub, 2);
-        subRow.Children.Add(addSub);
-        form.Children.Add(subRow);
+        // ── 表单（mac：ScrollView 里的 VStack，spacing 10、padding 20）──
+        var form = new StackPanel { Spacing = Palette.F(10), Margin = new Thickness(Palette.F(20)) };
+        form.Children.Add(Row("标题", _title));
+        form.Children.Add(Row("备注", _notes));
+
+        _categoryHost = new ContentControl { Content = BuildCategoryPicker(), HorizontalAlignment = HorizontalAlignment.Left };
+        form.Children.Add(Row("分类", _categoryHost));
+
+        _priorityHost = new ContentControl { Content = BuildPriorityPicker(), HorizontalAlignment = HorizontalAlignment.Left };
+        form.Children.Add(Row("优先级", _priorityHost));
+
+        form.Children.Add(Row("项目", _project));
+        form.Children.Add(BuildDeadlineSection());
+        form.Children.Add(Row("子任务", BuildSubtaskSection()));
+        form.Children.Add(_error);
 
         var scroll = new ScrollViewer
         {
             Content = form,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Padding = new Thickness(0, 0, 4, 0),
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
-        Grid.SetRow(scroll, 1);
-        root.Children.Add(scroll);
 
-        // ── 底部按钮 ──
-        var foot = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), Margin = new Thickness(0, 12, 0, 0) };
+        // ── 头部 ──
+        var head = new StackPanel { Spacing = Palette.F(4), Margin = new Thickness(Palette.F(20), Palette.F(14)) };
+        head.Children.Add(Kit.Text(task == null ? "新建任务" : "编辑任务", 18, Palette.Text, FontWeight.Bold));
+        head.Children.Add(Kit.Text("任务会进入日历，并在常驻条上实时显示。", 11, Palette.Text3));
+
+        // ── 底部按钮（mac：删除 | Spacer | 取消 | 创建任务/保存修改，h20/v12）──
+        var foot = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto") };
         if (task != null)
         {
-            var del = new Button
-            {
-                Content = Ui.Txt("删除", 12, Palette.Red),
-                Background = Palette.B(Palette.Card),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(14, 6),
-                BorderThickness = new Thickness(1),
-                BorderBrush = Palette.B(Palette.Line),
-            };
-            del.Click += async (_, _) =>
-            {
-                if (_task is not { } existing)
-                    return;
-                try
-                {
-                    _vm.Remove(existing);
-                    Close(true);
-                }
-                catch (Exception ex)
-                {
-                    Log.Err("TaskEditor.Delete", ex);
-                    await Ui.ShowError(this, "删除任务", ex);
-                }
-            };
+            var del = Kit.AsyncButton("删除", DeleteAsync, Kit.BtnKind.Danger);
             Grid.SetColumn(del, 0);
             foot.Children.Add(del);
         }
-        var cancel = Ui.Btn("取消", () => Close(false), false, 12);
+        var cancel = Kit.Button("取消", () => Close(false), Kit.BtnKind.Normal);
+        cancel.Margin = new Thickness(0, 0, Palette.F(8), 0);
         Grid.SetColumn(cancel, 2);
-        cancel.Margin = new Thickness(0, 0, 8, 0);
         foot.Children.Add(cancel);
-        var ok = Ui.Btn(task == null ? "创建任务" : "保存修改", Save, true, 12);
+        var ok = Kit.Button(task == null ? "创建任务" : "保存修改", Save, Kit.BtnKind.Primary);
         Grid.SetColumn(ok, 3);
         foot.Children.Add(ok);
-        Grid.SetRow(foot, 2);
-        root.Children.Add(foot);
+        var footWrap = new Border { Padding = new Thickness(Palette.F(20), Palette.F(12)), Child = foot };
+
+        // header / 1px 分隔线 / 滚动表单 / 1px 分隔线 / footer
+        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto,Auto") };
+        Grid.SetRow(head, 0);
+        root.Children.Add(head);
+        var line1 = Kit.Hairline();
+        Grid.SetRow(line1, 1);
+        root.Children.Add(line1);
+        Grid.SetRow(scroll, 2);
+        root.Children.Add(scroll);
+        var line2 = Kit.Hairline();
+        Grid.SetRow(line2, 3);
+        root.Children.Add(line2);
+        Grid.SetRow(footWrap, 4);
+        root.Children.Add(footWrap);
 
         Content = root;
 
@@ -319,6 +230,7 @@ public class TaskEditorWindow : Window
         foreach (var s in _subs)
             _subList.Children.Add(SubRow(s));
         _subBox.IsVisible = _subs.Count > 0;
+
         Opened += (_, _) =>
         {
             _title.Focus();
@@ -331,348 +243,282 @@ public class TaskEditorWindow : Window
         };
     }
 
-    private static Control Field(string label, Control c)
+    // ───────────────────────── 表单片段 ─────────────────────────
+
+    /// <summary>
+    /// 表单的一行：左边标签、右边内容。
+    /// 标签列宽度固定 44 且左对齐，所有字段的内容都从同一条竖线开始。
+    /// </summary>
+    private static Control Row(string label, Control content)
     {
-        var sp = new StackPanel { Spacing = 4 };
-        if (!string.IsNullOrEmpty(label))
-            sp.Children.Add(Ui.Txt(label, 11, Palette.Text3));
-        sp.Children.Add(c);
-        return sp;
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+        var lab = Kit.Text(label, 11, Palette.Text3);
+        lab.Width = Palette.F(44);
+        lab.TextAlignment = TextAlignment.Left;
+        lab.VerticalAlignment = VerticalAlignment.Top;
+        lab.Margin = new Thickness(0, Palette.F(4), Palette.F(10), 0);
+        g.Children.Add(lab);
+        Grid.SetColumn(content, 1);
+        g.Children.Add(content);
+        return g;
     }
 
-    /// <summary>下拉项：文字 + 可选的颜色小方块（分类用），优先级则直接给文字上色。</summary>
-    private sealed record ComboOpt(string Text, Color Color, bool Swatch);
-
-    private static ComboBox Combo(ComboBox box, ComboOpt[] items, bool colorText = false)
+    private static TextBox DateBox(string text, string watermark) => new()
     {
-        box.ItemsSource = items;
-        box.ItemTemplate = new FuncDataTemplate<ComboOpt>((opt, _) =>
+        Text = text,
+        Watermark = watermark,
+        Width = Palette.F(108),
+        FontSize = Palette.F(12),
+        FontFamily = Ui.Font,
+        VerticalContentAlignment = VerticalAlignment.Center,
+    };
+
+    /// <summary>分类选择：四个带色点的按钮（mac 用自绘按钮组，保证圆点一定是分类色）。</summary>
+    private Control BuildCategoryPicker()
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(6) };
+        foreach (var name in Palette.Categories)
         {
-            var row = new StackPanel
+            var n = name;
+            row.Children.Add(DotButton(n, Palette.CategoryColor(n), _category == n, () =>
             {
-                Orientation = Orientation.Horizontal,
-                Spacing = 6,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            if (opt.Swatch)
-            {
-                row.Children.Add(new Border
-                {
-                    Width = Palette.F(9),
-                    Height = Palette.F(9),
-                    CornerRadius = new CornerRadius(3),
-                    Background = new SolidColorBrush(opt.Color),
-                    VerticalAlignment = VerticalAlignment.Center,
-                });
-            }
-            row.Children.Add(Ui.Txt(opt.Text, 12, colorText ? opt.Color : Palette.Text));
-            return row;
-        }, true);
-        return box;
+                _category = n;
+                _categoryHost.Content = BuildCategoryPicker();
+            }));
+        }
+        return row;
     }
 
-    /// <summary>日期输入框：点击即弹出悬浮日历（可同时选时间）；文本框仍可手输 yyyy-MM-dd。</summary>
-    private Control DateField(string label, TextBox box, TextBox? timeBox, string? defTime = null)
+    /// <summary>优先级选择：高 / 中 / 低，同样是带色圆点的按钮组。</summary>
+    private Control BuildPriorityPicker()
     {
-        var sp = new StackPanel { Spacing = 4 };
-        if (!string.IsNullOrEmpty(label))
-            sp.Children.Add(Ui.Txt(label, 11, Palette.Text3));
-        sp.Children.Add(box);
-
-        var picker = new DatePicker(box, timeBox, defTime);
-        sp.Children.Add(picker.Pop);
-        // TextBox 会吞掉 PointerPressed，用隧道事件保证点击输入框即弹出悬浮日历
-        box.AddHandler(InputElement.PointerReleasedEvent, (_, _) => picker.Open(), RoutingStrategies.Tunnel);
-        return sp;
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(6) };
+        for (var p = 0; p < 3; p++)
+        {
+            var p0 = p;
+            row.Children.Add(DotButton(Palette.PriorityLabel(p0), Palette.PriorityColor(p0), _priority == p0, () =>
+            {
+                _priority = p0;
+                _priorityHost.Content = BuildPriorityPicker();
+            }));
+        }
+        return row;
     }
 
-    /// <summary>与月历同一视觉语言的小号悬浮日历：‹ 月份 ›、日格、可选时间。</summary>
-    private sealed class DatePicker
+    /// <summary>一个「色点 + 文字」的分类/优先级按钮：选中态 = 分类色 14% 底 + 55% 描边 + 半粗体。</summary>
+    private static Border DotButton(string name, Color color, bool active, Action click)
     {
-        public readonly Popup Pop;
-        private readonly TextBox _date;
-        private readonly TextBox? _time;
-        private readonly Grid _days;
-        private readonly TextBlock _month;
-        private DateTime _display = DateTime.Today;
-        private DateTime _picked = DateTime.Today;
-        private int _hour = 9;
-        private int _minute;
-        private TextBlock? _hourText;
-        private TextBlock? _minuteText;
-        private bool _filling;
-
-        public DatePicker(TextBox date, TextBox? time, string? defTime)
+        var content = new StackPanel
         {
-            _date = date;
-            _time = time;
-            if (!string.IsNullOrEmpty(defTime) && TryTime(defTime, out var ts))
-            { _hour = ts.Hours; _minute = ts.Minutes; }
-
-            var prev = NavBtn("‹");
-            var next = NavBtn("›");
-            _month = Ui.Txt("", 12, Palette.Text, FontWeight.SemiBold);
-            _month.HorizontalAlignment = HorizontalAlignment.Center;
-            var head = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(2, 0, 2, 6) };
-            head.Children.Add(prev);
-            Grid.SetColumn(_month, 1);
-            head.Children.Add(_month);
-            Grid.SetColumn(next, 2);
-            head.Children.Add(next);
-            prev.Click += (_, _) => { _display = _display.AddMonths(-1); Repaint(); };
-            next.Click += (_, _) => { _display = _display.AddMonths(1); Repaint(); };
-
-            var week = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*,*,*,*"), Margin = new Thickness(0, 0, 0, 3) };
-            var names = new[] { "一", "二", "三", "四", "五", "六", "日" };
-            for (var i = 0; i < 7; i++)
-            {
-                var w = Ui.Txt(names[i], 9.5, Palette.Text3);
-                w.HorizontalAlignment = HorizontalAlignment.Center;
-                Grid.SetColumn(w, i);
-                week.Children.Add(w);
-            }
-
-            _days = new Grid
-            {
-                ColumnDefinitions = new ColumnDefinitions("*,*,*,*,*,*,*"),
-                RowDefinitions = new RowDefinitions("24,24,24,24,24,24"),
-            };
-
-            var body = new StackPanel { Spacing = 2, Width = Palette.F(210) };
-            body.Children.Add(head);
-            body.Children.Add(week);
-            body.Children.Add(_days);
-            if (_time != null)
-                body.Children.Add(BuildTimeRow());
-
-            Pop = new Popup
-            {
-                PlacementTarget = date,
-                Placement = PlacementMode.BottomEdgeAlignedLeft,
-                IsLightDismissEnabled = true,
-                Topmost = true,
-                Child = new Border
-                {
-                    Background = Palette.B(Palette.Bg),
-                    BorderBrush = Palette.B(Palette.Line),
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(10),
-                    Padding = new Thickness(8, 7),
-                    BoxShadow = new BoxShadows(new BoxShadow
-                    {
-                        OffsetX = 0,
-                        OffsetY = 6,
-                        Blur = 16,
-                        Color = Palette.IsDark ? Color.FromArgb(64, 0, 0, 0) : Color.FromArgb(40, 0, 0, 0),
-                    }),
-                    Child = body,
-                },
-            };
-            // Pop 创建完成后再订阅，避免构造过程中的 TextChanged 访问未初始化字段。
-            date.TextChanged += (_, _) => { if (!_filling) Pop.IsOpen = false; };
-        }
-
-        private Control BuildTimeRow()
-        {
-            _hourText = Ui.Txt(_hour.ToString("00"), 11.5, Palette.Text);
-            _hourText.Width = Palette.F(18);
-            _hourText.TextAlignment = TextAlignment.Center;
-            _minuteText = Ui.Txt(_minute.ToString("00"), 11.5, Palette.Text);
-            _minuteText.Width = Palette.F(18);
-            _minuteText.TextAlignment = TextAlignment.Center;
-
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Margin = new Thickness(6, 6, 0, 0) };
-            row.Children.Add(Ui.Txt("时间", 10.5, Palette.Text3));
-            row.Children.Add(_hourText);
-            row.Children.Add(Arrows(() => StepHour(1), () => StepHour(-1)));
-            row.Children.Add(Ui.Txt(":", 11.5, Palette.Text3));
-            row.Children.Add(_minuteText);
-            row.Children.Add(Arrows(() => StepMinute(5), () => StepMinute(-5)));
-            return row;
-        }
-
-        private void StepHour(int d)
-        {
-            _hour = (_hour + d + 24) % 24;
-            if (_hourText != null)
-                _hourText.Text = _hour.ToString("00");
-        }
-
-        private void StepMinute(int d)
-        {
-            var total = _hour * 60 + _minute + d;
-            total = (total + 24 * 60) % (24 * 60);
-            _hour = total / 60;
-            _minute = total % 60;
-            if (_hourText != null)
-                _hourText.Text = _hour.ToString("00");
-            if (_minuteText != null)
-                _minuteText.Text = _minute.ToString("00");
-        }
-
-        private static Control Arrows(Action up, Action down)
-        {
-            var sp = new StackPanel { Spacing = 1 };
-            sp.Children.Add(Arrow("▲", up));
-            sp.Children.Add(Arrow("▼", down));
-            return sp;
-        }
-
-        private static Button NavBtn(string s) => new()
-        {
-            Content = Ui.Txt(s, 12, Palette.Text2),
-            Width = 20,
-            Height = 20,
-            Padding = new Thickness(0),
-            Background = Brushes.Transparent,
-            CornerRadius = new CornerRadius(4),
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
+            Orientation = Orientation.Horizontal,
+            Spacing = Palette.F(5),
+            VerticalAlignment = VerticalAlignment.Center,
         };
+        content.Children.Add(Kit.Dot(color, 9));
+        content.Children.Add(Kit.Text(name, 12, active ? Palette.Text : Palette.Text2,
+            active ? FontWeight.SemiBold : null));
 
-        private static Button Arrow(string s, Action act)
-        {
-            var b = new Button
-            {
-                Content = Ui.Txt(s, 8.5, Palette.Text2),
-                Width = 15,
-                Height = 12,
-                Padding = new Thickness(0),
-                Background = Brushes.Transparent,
-                CornerRadius = new CornerRadius(3),
-            };
-            b.Click += (_, _) => act();
-            return b;
-        }
-
-        public void Open()
-        {
-            if (TryDate(_date.Text, out var d0))
-            { _picked = d0.Date; _display = _picked; }
-            else
-            { _display = DateTime.Today; }
-            if (_time != null && TryTime(_time.Text, out var t0))
-            { _hour = t0.Hours; _minute = t0.Minutes; }
-            if (_hourText != null)
-                _hourText.Text = _hour.ToString("00");
-            if (_minuteText != null)
-                _minuteText.Text = _minute.ToString("00");
-            Repaint();
-            Pop.IsOpen = true;
-        }
-
-        private void Repaint()
-        {
-            _month.Text = $"{_display:yyyy年M月}";
-            _days.Children.Clear();
-            var first = new DateTime(_display.Year, _display.Month, 1);
-            var offset = ((int)first.DayOfWeek + 6) % 7;
-            var count = DateTime.DaysInMonth(_display.Year, _display.Month);
-            for (var i = 0; i < 42; i++)
-            {
-                var n = i - offset + 1;
-                var cell = new Button
-                {
-                    Padding = new Thickness(0),
-                    Background = Brushes.Transparent,
-                    CornerRadius = new CornerRadius(5),
-                    HorizontalContentAlignment = HorizontalAlignment.Center,
-                    VerticalContentAlignment = VerticalAlignment.Center,
-                };
-                if (n >= 1 && n <= count)
-                {
-                    var d = new DateTime(_display.Year, _display.Month, n);
-                    var sel = d.Date == _picked.Date;
-                    cell.Content = Ui.Txt(n.ToString(), 11, sel ? Colors.White : Palette.Text);
-                    if (sel)
-                        cell.Background = Palette.B(Palette.Accent);
-                    else if (d.Date == DateTime.Today)
-                    {
-                        cell.BorderBrush = Palette.B(Palette.Accent);
-                        cell.BorderThickness = new Thickness(1);
-                    }
-                    if (!sel)
-                    {
-                        cell.PointerEntered += (_, _) => cell.Background = Palette.BA(Palette.Text3, 0.14);
-                        cell.PointerExited += (_, _) => cell.Background = Brushes.Transparent;
-                    }
-                    cell.Click += (_, _) => Pick(d);
-                }
-                else
-                    cell.IsHitTestVisible = false;
-                Grid.SetColumn(cell, i % 7);
-                Grid.SetRow(cell, i / 7);
-                _days.Children.Add(cell);
-            }
-        }
-
-        private void Pick(DateTime d)
-        {
-            var when = d.Date.AddHours(_hour).AddMinutes(_minute);
-            _filling = true;
-            _date.Text = when.ToString("yyyy-MM-dd");
-            if (_time != null)
-                _time.Text = when.ToString("HH:mm");
-            _filling = false;
-            Pop.IsOpen = false;
-        }
+        var b = Kit.Plain(content, click,
+            bg: active ? Palette.A(color, 0.14) : Palette.Card,
+            hoverBg: active ? Palette.A(color, 0.20) : Palette.A(Palette.Text3, 0.10),
+            padX: 10, padY: 5, radius: 7);
+        b.BorderBrush = Palette.B(active ? Palette.A(color, 0.55) : Palette.Line);
+        b.BorderThickness = new Thickness(1);
+        return b;
     }
 
-    private void Fill(TaskItem t)
+    /// <summary>mac 的 smallButton：11pt 次级文字、h10/v4、圆角 6、GrayLight 底。</summary>
+    private static Border SmallButton(string text, Action click) =>
+        Kit.Plain(Kit.Text(text, 11, Palette.Text2), click,
+            bg: Palette.GrayLight, hoverBg: Palette.A(Palette.Text3, 0.12),
+            padX: 10, padY: 4, radius: 6);
+
+    private Control BuildDeadlineSection()
     {
-        _title.Text = t.Title;
-        _notes.Text = t.Notes;
-        _category.SelectedIndex = Math.Max(0, Array.IndexOf(Palette.Categories, t.Category));
-        _priority.SelectedIndex = t.Priority;
-        _rbDeadline.IsChecked = t.HasDeadline;
-        _rbNoDeadline.IsChecked = !t.HasDeadline;
-        if (t.HasDeadline && t.DueAt.HasValue)
-        {
-            _dueDate.Text = t.DueAt.Value.ToString("yyyy-MM-dd");
-            _dueTime.Text = t.DueAt.Value.ToString("HH:mm");
-        }
-        if (t.StartAt.HasValue)
-        {
-            _startDate.Text = t.StartAt.Value.ToString("yyyy-MM-dd");
-            _startTime.Text = t.StartAt.Value.ToString("HH:mm");
-        }
-        else if (t.HasDeadline && t.DueAt.HasValue)
-        {
-            _startDate.Text = t.DueAt.Value.ToString("yyyy-MM-dd");
-            _startTime.Text = "09:00";
-        }
-        if (!t.HasDeadline && t.SoftDue.HasValue)
-        {
-            _softOn.IsChecked = true;
-            _softDate.Text = t.SoftDue.Value.ToString("yyyy-MM-dd");
-        }
-        _project.Text = t.Project;
-        _subs.Clear();
-        _subs.AddRange(t.Subtasks.Select(s => new Subtask { Id = s.Id, Title = s.Title, IsDone = s.IsDone }));
+        var sp = new StackPanel { Spacing = Palette.F(10) };
+
+        _modeHost = new ContentControl { Content = BuildModeSegmented(), HorizontalAlignment = HorizontalAlignment.Left };
+        sp.Children.Add(Row("期限", _modeHost));
+
+        // 起始在两种模式下都要能改（Windows 端既有能力；mac 只在「设定结束时间」时显示）。
+        sp.Children.Add(Row("起始", BuildDateTimeRow(_startDate, _startTime, null)));
+
+        _dueRow = Row("结束", BuildDueRow());
+        _dueRow.IsVisible = _hasDeadline;
+        sp.Children.Add(_dueRow);
+
+        _softRow = Row("软期限", BuildSoftRow());
+        _softRow.IsVisible = !_hasDeadline;
+        sp.Children.Add(_softRow);
+
+        return sp;
     }
+
+    private Control BuildModeSegmented()
+    {
+        var seg = Kit.Segmented(new (string, bool, Action, string?)[]
+        {
+            ("设定结束时间", _hasDeadline, () => SetMode(true), null),
+            ("最近完成即可（无期限）", !_hasDeadline, () => SetMode(false), null),
+        });
+        seg.Width = Palette.F(320);
+        return seg;
+    }
+
+    private void SetMode(bool hasDeadline)
+    {
+        if (_hasDeadline == hasDeadline)
+            return;
+        _hasDeadline = hasDeadline;
+        _modeHost.Content = BuildModeSegmented();
+        _dueRow.IsVisible = _hasDeadline;
+        _softRow.IsVisible = !_hasDeadline;
+        // 切回「设定结束时间」时若结束为空，按 mac 规格补上「起始次日 18:00」。
+        if (_hasDeadline && string.IsNullOrWhiteSpace(_dueDate.Text) && string.IsNullOrWhiteSpace(_dueTime.Text))
+            ApplyQuickDue(1);
+    }
+
+    private Control BuildDateTimeRow(TextBox date, TextBox time, string? defTime)
+    {
+        var sp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(8) };
+        sp.Children.Add(date);
+        sp.Children.Add(time);
+        sp.Children.Add(PopHost(date, time, defTime));
+        return sp;
+    }
+
+    /// <summary>
+    /// 悬浮日历挂在输入框所在的面板里，点输入框即弹出。
+    /// 用零尺寸容器包一层，保证 Popup 不占表单布局空间（它自己在浮层里排版）。
+    /// </summary>
+    private static Control PopHost(TextBox date, TextBox? time, string? defTime) => new Border
+    {
+        Width = 0,
+        Height = 0,
+        Child = new TaskEditorDatePicker(date, time, defTime).Pop,
+    };
+
+    private Control BuildDueRow()
+    {
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
+        g.Children.Add(BuildDateTimeRow(_dueDate, _dueTime, "18:00"));
+
+        // 一天 / 一周 = 起始 +1 / +7 天，并带 18:00
+        var quick = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = Palette.F(6),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        quick.Children.Add(SmallButton("一天", () => ApplyQuickDue(1)));
+        quick.Children.Add(SmallButton("一周", () => ApplyQuickDue(7)));
+        Grid.SetColumn(quick, 2);
+        g.Children.Add(quick);
+        return g;
+    }
+
+    private void ApplyQuickDue(int days)
+    {
+        var baseDay = TaskEditorParse.TryDate(_startDate.Text, out var sd0) ? sd0.Date : DateTime.Today;
+        _dueDate.Text = baseDay.AddDays(days).ToString("yyyy-MM-dd");
+        _dueTime.Text = "18:00";
+    }
+
+    private Control BuildSoftRow()
+    {
+        var sp = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = Palette.F(10),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        _softHost = new ContentControl { Content = BuildSoftSwitch(), VerticalAlignment = VerticalAlignment.Center };
+        sp.Children.Add(_softHost);
+        sp.Children.Add(Kit.Text("设软期限（仅轻提示）", 11.5, Palette.Text2));
+        sp.Children.Add(_softDate);
+        sp.Children.Add(PopHost(_softDate, null, null));
+        ApplySoftState();
+        return sp;
+    }
+
+    private Control BuildSoftSwitch() => Kit.Switch(_softOn, on =>
+    {
+        _softOn = on;
+        _softHost.Content = BuildSoftSwitch();
+        ApplySoftState();
+    });
+
+    private void ApplySoftState()
+    {
+        _softDate.IsEnabled = _softOn;
+        _softDate.Opacity = _softOn ? 1 : 0.45;
+    }
+
+    private Control BuildSubtaskSection()
+    {
+        var sp = new StackPanel { Spacing = Palette.F(6) };
+        sp.Children.Add(_subBox);
+
+        var inputRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        inputRow.Children.Add(_subInput);
+        var add = SmallButton("+ 添加", AddSub);
+        add.Margin = new Thickness(Palette.F(8), 0, 0, 0);
+        Grid.SetColumn(add, 1);
+        inputRow.Children.Add(add);
+        sp.Children.Add(inputRow);
+        return sp;
+    }
+
+    // ───────────────────────── 子任务 ─────────────────────────
 
     private Control SubRow(Subtask s)
     {
         var g = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
-        var cb = new CheckBox { IsChecked = s.IsDone, VerticalAlignment = VerticalAlignment.Center };
-        cb.IsCheckedChanged += (_, _) => s.IsDone = cb.IsChecked == true;
-        g.Children.Add(cb);
+        TextBox? tb = null;
+        var checkHost = new ContentControl { VerticalAlignment = VerticalAlignment.Center };
 
-        var tb = new TextBox { Text = s.Title, FontSize = Palette.F(11.5), FontFamily = Ui.Font, Margin = new Thickness(4, 0, 0, 0) };
+        void Refresh()
+        {
+            checkHost.Content = Kit.DoneCheck(s.IsDone, Toggle);
+            if (tb != null)
+                tb.Foreground = Palette.B(s.IsDone ? Palette.Text3 : Palette.Text);
+        }
+
+        void Toggle()
+        {
+            s.IsDone = !s.IsDone;
+            Refresh();
+        }
+
+        g.Children.Add(checkHost);
+
+        tb = new TextBox
+        {
+            Text = s.Title,
+            FontSize = Palette.F(12),
+            FontFamily = Ui.Font,
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Margin = new Thickness(Palette.F(4), 0, 0, 0),
+            VerticalContentAlignment = VerticalAlignment.Center,
+        };
         tb.TextChanged += (_, _) => s.Title = tb.Text ?? "";
         Grid.SetColumn(tb, 1);
         g.Children.Add(tb);
 
-        var del = new Button { Content = Ui.Txt("×", 12, Palette.Text3), Background = Brushes.Transparent, Padding = new Thickness(6, 0), CornerRadius = new CornerRadius(4) };
-        del.Click += (_, _) =>
-        {
-            _subs.Remove(s);
-            _subList.Children.Remove(g);
-            _subBox.IsVisible = _subs.Count > 0;
-        };
+        var del = Kit.IconButton("关", () => RemoveSub(s, g), 10, "删除这条子任务", Palette.Text3);
         Grid.SetColumn(del, 2);
         g.Children.Add(del);
+
+        Refresh();
         return g;
+    }
+
+    private void RemoveSub(Subtask s, Control row)
+    {
+        _subs.Remove(s);
+        _subList.Children.Remove(row);
+        _subBox.IsVisible = _subs.Count > 0;
     }
 
     private void AddSub()
@@ -687,31 +533,110 @@ public class TaskEditorWindow : Window
         _subBox.IsVisible = true;
     }
 
+    // ───────────────────────── 初始化表单 ─────────────────────────
+
+    private void Fill(TaskItem t)
+    {
+        _title.Text = t.Title;
+        _notes.Text = t.Notes ?? "";
+        _project.Text = t.Project ?? "";
+
+        _category = Palette.Categories.Contains(t.Category) ? t.Category : Palette.Categories[0];
+        _categoryHost.Content = BuildCategoryPicker();
+        _priority = Math.Clamp(t.Priority, 0, 2);
+        _priorityHost.Content = BuildPriorityPicker();
+
+        _hasDeadline = t.HasDeadline;
+        _modeHost.Content = BuildModeSegmented();
+
+        if (t.StartAt.HasValue)
+        {
+            _startDate.Text = t.StartAt.Value.ToString("yyyy-MM-dd");
+            _startTime.Text = t.StartAt.Value.ToString("HH:mm");
+        }
+        else if (t.HasDeadline && t.DueAt.HasValue)
+        {
+            _startDate.Text = t.DueAt.Value.ToString("yyyy-MM-dd");
+            _startTime.Text = "09:00";
+        }
+
+        if (t.HasDeadline && t.DueAt.HasValue)
+        {
+            _dueDate.Text = t.DueAt.Value.ToString("yyyy-MM-dd");
+            _dueTime.Text = t.DueAt.Value.ToString("HH:mm");
+        }
+
+        _softOn = !t.HasDeadline && t.SoftDue.HasValue;
+        if (t.SoftDue.HasValue)
+            _softDate.Text = t.SoftDue.Value.ToString("yyyy-MM-dd");
+        _softHost.Content = BuildSoftSwitch();
+        ApplySoftState();
+
+        _dueRow.IsVisible = _hasDeadline;
+        _softRow.IsVisible = !_hasDeadline;
+
+        _subs.Clear();
+        foreach (var s in t.Subtasks)
+            _subs.Add(new Subtask
+            {
+                Id = s.Id,
+                Uid = s.Uid,
+                TaskId = s.TaskId,
+                Title = s.Title,
+                IsDone = s.IsDone,
+                DoneAt = s.DoneAt,
+            });
+    }
+
+    // ───────────────────────── 校验与保存 ─────────────────────────
+
+    private bool Fail(string message, Control? focus = null)
+    {
+        _error.Text = message;
+        _error.IsVisible = true;
+        focus?.Focus();
+        return false;
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (_task is not { } existing)
+            return;
+        try
+        {
+            _vm.Remove(existing);
+            Close(true);
+        }
+        catch (Exception ex)
+        {
+            Log.Err("TaskEditor.Delete", ex);
+            await Ui.ShowError(this, "删除任务", ex);
+        }
+    }
+
     private void Save()
     {
         var title = _title.Text?.Trim();
         if (string.IsNullOrEmpty(title))
         {
-            _title.Focus();
-            _dateHint.Text = "任务标题不能为空。";
+            Fail("任务标题不能为空。", _title);
             return;
         }
 
-        // 所有输入只写入草稿；数据库提交成功后 MainViewModel 才替换共享对象。
+        // 所有输入只写入草稿；全部校验通过并提交成功后 MainViewModel 才替换共享对象。
         var t = _task?.Clone() ?? new TaskItem();
         t.Title = title;
         t.Notes = _notes.Text ?? "";
-        t.Category = Palette.Categories[Math.Max(0, _category.SelectedIndex)];
-        t.Priority = Math.Max(0, _priority.SelectedIndex);
+        t.Category = _category;
+        t.Priority = _priority;
         t.Project = string.IsNullOrWhiteSpace(_project.Text) ? null : _project.Text.Trim();
-        t.HasDeadline = _rbDeadline.IsChecked == true;
+        t.HasDeadline = _hasDeadline;
 
-        if (!TryDate(_startDate.Text, out var sd))
+        if (!TaskEditorParse.TryDate(_startDate.Text, out var sd))
         {
             if (!string.IsNullOrWhiteSpace(_startDate.Text))
             {
-                _dateHint.Text = "起始日期格式不对，应写成 2026-12-08。";
-                _startDate.Focus();
+                Fail("起始日期格式不对，应写成 2026-12-08。", _startDate);
                 return;
             }
             sd = DateTime.Today;
@@ -719,10 +644,9 @@ public class TaskEditorWindow : Window
         TimeSpan stm;
         if (string.IsNullOrWhiteSpace(_startTime.Text))
             stm = new TimeSpan(9, 0, 0);
-        else if (!TryTime(_startTime.Text, out stm))
+        else if (!TaskEditorParse.TryTime(_startTime.Text, out stm))
         {
-            _dateHint.Text = "起始时间格式不对，应写成 09:00（00:00–23:59）。";
-            _startTime.Focus();
+            Fail("起始时间格式不对，应写成 09:00（00:00–23:59）。", _startTime);
             return;
         }
         t.StartAt = sd.Date.Add(stm);
@@ -738,19 +662,17 @@ public class TaskEditorWindow : Window
             TimeSpan dtm;
             if (string.IsNullOrWhiteSpace(_dueTime.Text))
                 dtm = new TimeSpan(18, 0, 0);
-            else if (!TryTime(_dueTime.Text, out dtm))
+            else if (!TaskEditorParse.TryTime(_dueTime.Text, out dtm))
             {
-                _dateHint.Text = "结束时间格式不对，应写成 18:00（00:00–23:59）。";
-                _dueTime.Focus();
+                Fail("结束时间格式不对，应写成 18:00（00:00–23:59）。", _dueTime);
                 return;
             }
             DateTime due;
-            if (TryDate(_dueDate.Text, out var dd))
+            if (TaskEditorParse.TryDate(_dueDate.Text, out var dd))
                 due = dd.Date.Add(dtm);
             else if (!string.IsNullOrWhiteSpace(_dueDate.Text))
             {
-                _dateHint.Text = "结束日期格式不对，应写成 2026-12-15。";
-                _dueDate.Focus();
+                Fail("结束日期格式不对，应写成 2026-12-15。", _dueDate);
                 return;
             }
             else
@@ -758,8 +680,7 @@ public class TaskEditorWindow : Window
 
             if (due < t.StartAt.Value)
             {
-                _dateHint.Text = $"结束时间不能早于起始时间（起始 {t.StartAt.Value:M月d日 HH:mm}）。";
-                _dueDate.Focus();
+                Fail($"结束时间不能早于起始时间（起始 {t.StartAt.Value:M月d日 HH:mm}）。", _dueDate);
                 return;
             }
             t.DueAt = due;
@@ -768,18 +689,16 @@ public class TaskEditorWindow : Window
         else
         {
             t.DueAt = null;
-            if (_softOn.IsChecked == true)
+            if (_softOn)
             {
-                if (!TryDate(_softDate.Text, out var sd3))
+                if (!TaskEditorParse.TryDate(_softDate.Text, out var sd3))
                 {
-                    _dateHint.Text = "软期限格式不对，应写成 2026-12-08。";
-                    _softDate.Focus();
+                    Fail("软期限格式不对，应写成 2026-12-08。", _softDate);
                     return;
                 }
                 if (sd3.Date < t.StartAt.Value.Date)
                 {
-                    _dateHint.Text = "软期限不能早于起始日期。";
-                    _softDate.Focus();
+                    Fail("软期限不能早于起始日期。", _softDate);
                     return;
                 }
                 t.SoftDue = sd3.Date;
@@ -787,11 +706,21 @@ public class TaskEditorWindow : Window
             else
                 t.SoftDue = null;
         }
-        _dateHint.Text = "";
+
+        _error.Text = "";
+        _error.IsVisible = false;
 
         t.Subtasks.Clear();
         foreach (var s in _subs.Where(x => !string.IsNullOrWhiteSpace(x.Title)))
-            t.Subtasks.Add(new Subtask { Id = s.Id, TaskId = t.Id, Title = s.Title.Trim(), IsDone = s.IsDone, DoneAt = s.DoneAt });
+            t.Subtasks.Add(new Subtask
+            {
+                Id = s.Id,
+                Uid = s.Uid,
+                TaskId = t.Id,
+                Title = s.Title.Trim(),
+                IsDone = s.IsDone,
+                DoneAt = s.DoneAt,
+            });
 
         try
         {
@@ -803,32 +732,11 @@ public class TaskEditorWindow : Window
         catch (Exception ex)
         {
             Log.Err("TaskEditor.Save", ex);
-            _dateHint.Text = "保存失败，原任务未被修改。请查看日志后重试。";
+            Fail("保存失败，原任务未被修改。请查看日志后重试。");
             return;
         }
         _saved = true;
         Close(true);
-    }
-
-    private static bool TryDate(string? text, out DateTime d)
-    {
-        d = DateTime.Today;
-        var s = (text ?? "").Trim().Replace('/', '-').Replace('.', '-');
-        return DateTime.TryParseExact(s, new[] { "yyyy-M-d", "yyyy-MM-dd", "M-d" },
-            System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out d);
-    }
-
-    private static bool TryTime(string? text, out TimeSpan t)
-    {
-        t = default;
-        var s = (text ?? "").Trim().Replace('：', ':');
-        if (s.Length == 0)
-            return false;
-        if (!s.Contains(':') && s.Length <= 2)
-            s += ":00";
-        return TimeSpan.TryParseExact(s, new[] { "h\\:mm", "hh\\:mm" },
-                   System.Globalization.CultureInfo.InvariantCulture, out t)
-               && t >= TimeSpan.Zero && t < TimeSpan.FromDays(1);
     }
 
     public bool Saved => _saved;

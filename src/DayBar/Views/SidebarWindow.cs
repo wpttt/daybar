@@ -263,8 +263,8 @@ public class SidebarWindow : Window
     /// <summary>文字颜色：用户选的色；若与卡片底色对比度太低（比如亮底选了浅色字）则自动取反，保证可读性。</summary>
     private Color? ForceTextColor()
     {
-        var idx = Math.Clamp(_vm.Settings.TextColorIndex, 0, Palette.TextChoices.Length - 1);
-        var c = Palette.TextChoices[idx];
+        var idx = Math.Clamp(_vm.Settings.TextColorIndex, 0, Palette.TextChoiceCount - 1);
+        var c = Palette.TextChoiceColor(idx, BarDark);
         var lum = (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255.0;
         var bgLum = BarDark ? 0.12 : 0.94;
         return Math.Abs(lum - bgLum) < 0.28 ? null : c;

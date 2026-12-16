@@ -3,16 +3,16 @@ using Avalonia.Media;
 
 namespace DayBar.Services;
 
+/// <summary>
+/// 全局调色板。语义色与 macOS 版（Shared/Palette.swift）一一对应：每个令牌都有浅色/深色一对，
+/// 主题切换时由 <see cref="ApplyTheme"/> 一次性换值；控件在构建时读取，所以外观变化要重建才会显示。
+/// </summary>
 public static class Palette
 {
-    public static readonly Color Accent = Color.Parse("#4365F0");
-    public static readonly Color Red = Color.Parse("#E24A4A");
+    // ── 与主题无关的浅色底（常驻条等场景仍在用）──
     public static readonly Color RedLight = Color.Parse("#FDECEC");
-    public static readonly Color Orange = Color.Parse("#F08A3C");
     public static readonly Color OrangeLight = Color.Parse("#FDF1E8");
-    public static readonly Color Green = Color.Parse("#2FA36B");
     public static readonly Color GreenLight = Color.Parse("#E9F6EF");
-    public static readonly Color Purple = Color.Parse("#7A5AF8");
     public static readonly Color PurpleLight = Color.Parse("#F0EDFE");
     public static readonly Color Dark = Color.Parse("#1C1F27");
 
@@ -20,7 +20,14 @@ public static class Palette
     public static double FontScale = 1.0;
     public static bool IsDark;
 
-    // ── 主题相关（浅色 / 深色）──
+    // ── 语义色（浅 / 深）──
+    public static Color Accent { get; private set; } = Color.Parse("#4365F0");
+    public static Color Red { get; private set; } = Color.Parse("#E24A4A");
+    public static Color Orange { get; private set; } = Color.Parse("#F08A3C");
+    public static Color Green { get; private set; } = Color.Parse("#2FA36B");
+    public static Color Purple { get; private set; } = Color.Parse("#7A5AF8");
+
+    // ── 表面（浅 / 深）──
     public static Color Bg { get; private set; } = Color.Parse("#F6F7FA");
     public static Color Card { get; private set; } = Colors.White;
     public static Color Line { get; private set; } = Color.Parse("#E4E7EE");
@@ -29,26 +36,44 @@ public static class Palette
     public static Color AccentLight { get; private set; } = Color.Parse("#E9EDFE");
     public static Color Hover { get; private set; } = Color.Parse("#F0F2F7");
 
-    /// <summary>桌面与深色主题的字体颜色候选，前 4 个为深色系，后 4 个适合深色/半透明背景。</summary>
-    public static readonly Color[] TextChoices =
+    // ── 字体颜色候选：与 macOS 的 Palette.textChoices 同名同序同色（每项都有浅/深一对）──
+    public static readonly string[] TextChoiceNames =
     {
-        Color.Parse("#1C1F27"), // 墨黑
-        Color.Parse("#000000"), // 纯黑
-        Color.Parse("#2B3A67"), // 藏蓝
-        Color.Parse("#4A4038"), // 暖褐
-        Colors.White,           // 纯白
-        Color.Parse("#EAF0FF"), // 冷白
-        Color.Parse("#EAF3E7"), // 浅绿白
-        Color.Parse("#FFF0DC"), // 暖白
+        "墨黑", "藏蓝", "朱红", "暖橙", "松绿", "黛紫", "中灰", "浅灰",
     };
 
-    private static Color _text = TextChoices[0];
+    private static readonly (string Light, string Dark)[] _textChoices =
+    {
+        ("#1C1F27", "#F2F4FA"), // 墨黑
+        ("#4365F0", "#6E8BFF"), // 藏蓝
+        ("#E24A4A", "#FF6B6B"), // 朱红
+        ("#F08A3C", "#FFA45C"), // 暖橙
+        ("#2FA36B", "#4FC98C"), // 松绿
+        ("#7A5AF8", "#9B83FF"), // 黛紫
+        ("#4A5163", "#A8AFC0"), // 中灰
+        ("#8B92A4", "#767D91"), // 浅灰
+    };
+
+    public static int TextChoiceCount => _textChoices.Length;
+
+    /// <summary>第 index 个字体颜色候选（0 起）；dark 决定取深色对里的那一半。</summary>
+    public static Color TextChoiceColor(int index, bool dark)
+    {
+        var i = Math.Clamp(index, 0, _textChoices.Length - 1);
+        var pair = _textChoices[i];
+        return Color.Parse(dark ? pair.Dark : pair.Light);
+    }
+
+    private static Color _text = Color.Parse("#1C1F27");
     private static Color _text2 = Color.Parse("#4A5163");
     private static Color _text3 = Color.Parse("#8B92A4");
 
     public static Color Text => _text;
     public static Color Text2 => _text2;
     public static Color Text3 => _text3;
+
+    private static Color Text2For(bool dark) => Color.Parse(dark ? "#A8AFC0" : "#4A5163");
+    private static Color Text3For(bool dark) => Color.Parse(dark ? "#767D91" : "#8B92A4");
 
     // ── 常驻条专用配色（可以独立于工作台，按桌面壁纸深浅选亮底/暗底）──
     public static bool SidebarDark { get; private set; }
@@ -74,6 +99,11 @@ public static class Palette
         IsDark = dark;
         if (dark)
         {
+            Accent = Color.Parse("#6E8BFF");
+            Red = Color.Parse("#FF6B6B");
+            Orange = Color.Parse("#FFA45C");
+            Green = Color.Parse("#4FC98C");
+            Purple = Color.Parse("#9B83FF");
             Bg = Color.Parse("#1A1D24");
             Card = Color.Parse("#232830");
             Line = Color.Parse("#333845");
@@ -84,6 +114,11 @@ public static class Palette
         }
         else
         {
+            Accent = Color.Parse("#4365F0");
+            Red = Color.Parse("#E24A4A");
+            Orange = Color.Parse("#F08A3C");
+            Green = Color.Parse("#2FA36B");
+            Purple = Color.Parse("#7A5AF8");
             Bg = Color.Parse("#F6F7FA");
             Card = Colors.White;
             Line = Color.Parse("#E4E7EE");
@@ -92,16 +127,19 @@ public static class Palette
             AccentLight = Color.Parse("#E9EDFE");
             Hover = Color.Parse("#F0F2F7");
         }
+        _text2 = Text2For(dark);
+        _text3 = Text3For(dark);
     }
 
+    /// <summary>设置正文字色；次级文字固定取 macOS 的 text2/text3（不再跟随正文字色染色）。</summary>
     public static void ApplyTextColor(Color c)
     {
         _text = c;
-        _text2 = Blend(c, Bg, IsDark ? 0.38 : 0.30);
-        _text3 = Blend(c, Bg, IsDark ? 0.60 : 0.56);
+        _text2 = Text2For(IsDark);
+        _text3 = Text3For(IsDark);
     }
 
-    /// <summary>按字号缩放。网格尺寸类数值四舍五入到 0.5，字号类保留一位小数，避免「滑块一格才动一次」。</summary>
+    /// <summary>按字号缩放。字号类保留一位小数。</summary>
     public static double F(double v) => Math.Round(v * FontScale, 1);
 
     public static Color Blend(Color a, Color b, double t)
@@ -119,29 +157,51 @@ public static class Palette
 
     public static IBrush BA(Color c, double alpha) => new SolidColorBrush(WithAlpha(c, alpha));
 
-    public static Color CategoryColor(string category) => category switch
+    public static Color CategoryColor(string category) => CategoryColorFor(category, IsDark);
+
+    public static Color CategoryColorFor(string category, bool dark) => category switch
     {
-        "工作" => Color.Parse("#2563EB"),
-        "学习" => Color.Parse("#B02724"),
-        "生活" => Color.Parse("#0E9F6E"),
-        "个人" => Color.Parse("#F08A3C"),
-        _ => Text3,
+        "工作" => Color.Parse(dark ? "#5B8DEF" : "#2563EB"),
+        "学习" => Color.Parse(dark ? "#F07A72" : "#D9534F"),
+        "生活" => Color.Parse(dark ? "#3FC192" : "#0E9F6E"),
+        "个人" => Color.Parse(dark ? "#FFA45C" : "#F08A3C"),
+        _ => Text3For(dark),
     };
 
-    public static Color CategoryLight(string category) => category switch
+    public static Color CategoryLight(string category) => CategoryLightFor(category, IsDark);
+
+    public static Color CategoryLightFor(string category, bool dark) => category switch
     {
-        "工作" => Color.Parse("#C6D9FF"),
-        "学习" => Color.Parse("#F5CAC6"),
-        "生活" => Color.Parse("#D3F0E4"),
-        "个人" => Color.Parse("#FBE7CE"),
-        _ => GrayLight,
+        "工作" => Color.Parse(dark ? "#2A3450" : "#C6D9FF"),
+        "学习" => Color.Parse(dark ? "#4A2A2A" : "#F5CAC6"),
+        "生活" => Color.Parse(dark ? "#1E4237" : "#D3F0E4"),
+        "个人" => Color.Parse(dark ? "#4A3722" : "#FBE7CE"),
+        _ => Color.Parse(dark ? "#2A2F3A" : "#EFF1F6"),
     };
 
-    public static Color PriorityColor(int p) => p switch { 0 => Red, 1 => Color.Parse("#D69A2D"), _ => Text3 };
+    public static Color PriorityColor(int p) => PriorityColorFor(p, IsDark);
+
+    public static Color PriorityColorFor(int p, bool dark) => p switch
+    {
+        0 => dark ? Color.Parse("#FF6B6B") : Color.Parse("#E24A4A"),
+        1 => Color.Parse(dark ? "#E8B45A" : "#D69A2D"),
+        _ => Text3For(dark),
+    };
 
     public static string PriorityLabel(int p) => TaskLabels.PriorityLabel(p);
 
     public static string[] Categories => TaskLabels.Categories;
+
+    /// <summary>「跟随系统」时由 UI 层注入：当前系统是否处于深色外观。</summary>
+    public static Func<bool> SystemDarkProbe = static () => false;
+
+    /// <summary>把主题模式（system / light / dark）解析成实际是否深色。</summary>
+    public static bool ResolveDark(string? themeMode) => themeMode switch
+    {
+        "light" => false,
+        "dark" => true,
+        _ => SystemDarkProbe(),
+    };
 
     /// <summary>
     /// 把 AppSettings 套到调色板上。
@@ -151,11 +211,9 @@ public static class Palette
     public static void ApplySettings(AppSettings s)
     {
         FontScale = s.FontScale;
-        ApplyTheme(s.DarkTheme);
-        var idx = Math.Clamp(s.TextColorIndex, 0, TextChoices.Length - 1);
-        // 深色主题下默认用白字，避免黑字看不见
-        if (s.DarkTheme && idx < 4)
-            idx += 4;
-        ApplyTextColor(TextChoices[idx]);
+        var dark = ResolveDark(s.ThemeMode);
+        ApplyTheme(dark);
+        var idx = Math.Clamp(s.TextColorIndex, 0, TextChoiceCount - 1);
+        ApplyTextColor(TextChoiceColor(idx, dark));
     }
 }

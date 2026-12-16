@@ -4,6 +4,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Avalonia.Platform;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using DayBar.Services;
 using DayBar.Views;
@@ -13,6 +15,36 @@ namespace DayBar;
 public partial class App : Application
 {
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
+
+    /// <summary>当前系统外观是否为深色（「跟随系统」用）。</summary>
+    private static bool SystemIsDark()
+    {
+        try
+        {
+            var values = Application.Current?.PlatformSettings?.GetColorValues();
+            return values?.ThemeVariant == PlatformThemeVariant.Dark;
+        }
+        catch (Exception ex)
+        {
+            Log.Err("SystemTheme", ex);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 让 Fluent 控件（TextBox / ComboBox / CheckBox / Slider / DatePicker）跟着调色板走深浅色。
+    /// App.axaml 里钉死的是 Light，这里按实际主题改写。
+    /// </summary>
+    private void ApplyChromeTheme()
+    {
+        try
+        {
+            var want = Palette.IsDark ? ThemeVariant.Dark : ThemeVariant.Light;
+            if (RequestedThemeVariant != want)
+                RequestedThemeVariant = want;
+        }
+        catch (Exception ex) { Log.Err("ThemeVariant", ex); }
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {
@@ -37,11 +69,25 @@ public partial class App : Application
             {
                 var store = new Store();
                 // 主题落地回调由 UI 层注入：Core 不依赖 Avalonia，调色板怎么上色在这一侧决定。
-                var vm = new MainViewModel(store, Palette.ApplySettings);
-                if (Environment.GetEnvironmentVariable("DAYBAR_THEME") == "dark")
-                    vm.Settings.DarkTheme = true;
-                if (Environment.GetEnvironmentVariable("DAYBAR_THEME") == "light")
-                    vm.Settings.DarkTheme = false;
+                Palette.SystemDarkProbe = SystemIsDark;
+                var vm = new MainViewModel(store, s =>
+                {
+                    Palette.ApplySettings(s);
+                    ApplyChromeTheme();
+                });
+                var themeEnv = Environment.GetEnvironmentVariable("DAYBAR_THEME");
+                if (themeEnv == "dark" || themeEnv == "light")
+                {
+                    vm.Settings.ThemeMode = themeEnv;
+                }
+                else if (vm.Settings.ThemeMode == "system" && vm.Settings.DarkTheme)
+                {
+                    // 旧版只有「深色」布尔量：一次性迁移成显式 dark，免得老用户被「跟随系统」翻回浅色。
+                    vm.Settings.ThemeMode = "dark";
+                    try
+                    { vm.Settings.Save(store); }
+                    catch (Exception ex) { Log.Err("ThemeMigrate", ex); }
+                }
                 vm.Settings.Apply();
 
                 if (Environment.GetEnvironmentVariable("DAYBAR_SIDEBAR_CAL") == "1")
@@ -67,6 +113,24 @@ public partial class App : Application
 
                 var main = new MainWindow(vm);
                 var bar = new SidebarWindow(vm);
+
+                // 「跟随系统」时，系统外观一变就重新落地调色板与 Fluent 控件外观。
+                try
+                {
+                    if (PlatformSettings is { } platformSettings)
+                        platformSettings.ColorValuesChanged += (_, _) => Dispatcher.UIThread.Post(() =>
+                        {
+                            try
+                            {
+                                if (vm.Settings.ThemeMode != "system")
+                                    return;
+                                vm.Settings.Apply();
+                                vm.NotifySettings();
+                            }
+                            catch (Exception ex) { Log.Err("SystemTheme", ex); }
+                        });
+                }
+                catch (Exception ex) { Log.Err("SystemTheme", ex); }
 
                 // 常驻条菜单与托盘的统一入口：从「已关闭（Hide）」或「已最小化」状态恢复工作台。
                 void RevealMain(string? view)
