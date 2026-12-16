@@ -45,12 +45,27 @@ public static class SyncJson
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
-    /// <summary>账号级设置键（跨设备同步）；窗口位置/尺寸等设备级键不在此列。</summary>
+    /// <summary>
+    /// 账号级设置键（跨设备同步）。只放「换了设备也应该一致」的偏好。
+    /// 外观类键一律不在此列：它们属于设备级设置，见 <see cref="LocalOnlySettings"/>。
+    /// </summary>
     public static readonly HashSet<string> AccountLevelSettings = new()
     {
-        "fontScale", "sidebarOpacity", "sidebarLocked", "textColorIndex", "darkTheme",
-        "sidebarCalendarMode", "leftNavCollapsed", "sidebarTintMode", "sidebarRowGap",
-        "remindEnabled", "sidebarBlur",
+        "remindEnabled",
+    };
+
+    /// <summary>
+    /// 设备级（外观）设置键：只保存在本机，绝不参与云同步。
+    /// 既不上传（Store.SaveSettings / SyncService 全量快照跳过），
+    /// 也不接受服务器回灌（Store.ApplyServerSetting 与远端 delete 一律忽略），
+    /// 因此在另一台设备上改外观不会影响本机。
+    /// 窗口位置/尺寸等键（sidebarX/Y/Width*）同样不同步，但不在此列显式登记。
+    /// </summary>
+    public static readonly HashSet<string> LocalOnlySettings = new()
+    {
+        "fontScale", "textColorIndex", "darkTheme", "themeMode",
+        "sidebarTintMode", "sidebarOpacity", "sidebarBlur", "sidebarRowGap",
+        "sidebarLocked", "sidebarCalendarMode", "leftNavCollapsed",
     };
 
     /// <summary>生成同步 UUID（hex 32，与服务端 crypto 风格一致）。</summary>

@@ -6,7 +6,7 @@
 > 背景：便笺纸容易脱落、无法做阶段性整理；Win11 移除「日历」App 后只能在 Outlook 里查看，
 > 打开慢、不便。Windows 自带能力与 Outlook 都不支持「桌面常驻 + 日历回看」，因此自研此工具。
 
-## 功能（v4.1.1）
+## 功能（v4.1.2）
 
 ### 常驻条（贴边，默认贴屏幕右侧、垂直居中）
 
@@ -55,6 +55,9 @@
 ### 云同步（M8，v4.0，可选）
 
 - **多台电脑同步任务与账号级偏好**：工作电脑和家里电脑登录同一账号，30 秒内互相可见
+- **外观只存本机、不参与同步**（4.1.2 起）：主题 / 字号 / 字体颜色 / 常驻条外观与布局（不透明度、模糊度、行距、底色、锁定、导航折叠、日历模式）
+  只写本机数据库——本机改动不上传，服务器上的旧外观值也不回灌、远端删除也忽略；在另一台电脑上改外观不会影响这台。
+  任务与提醒开关照常同步
 - **服务器自己部署**：零依赖单文件 Cloudflare Worker（`server/daybar-api.js`）+ D1，控制台粘贴即部署，见 `server/DEPLOY.md`；协议与冲突设计见 `docs/同步设计.md`
 - **不登录 = 和 3.x 完全一样**：纯本地、离线可用，没有任何网络请求
 - **离线可用**：本地先写 SQLite（outbox 队列），联网后自动补推；断网期间照常加任务
@@ -161,20 +164,20 @@ dotnet publish src/DayBar -c Release -o dist
 
 已发布的程序：`dist/DayBar.exe`（同目录 dll 为运行库，需整体拷贝）。
 
-v4.1.1 打包产物（Windows）：
+v4.1.2 打包产物（Windows）：
 
-- **安装包（唯一交付物）**：`release/DayBar-4.1.1-win64-Setup.exe`（约 57 MB，Velopack 安装器：开始菜单 / 桌面快捷方式、静默安装 `-s`；未签名）
+- **安装包（唯一交付物）**：`release/DayBar-4.1.2-win64-Setup.exe`（约 57 MB，Velopack 安装器：开始菜单 / 桌面快捷方式、静默安装 `-s`；未签名）
 - SHA256 见 `release/SHA256SUMS.txt`
 
-4.1.1 只发布安装版，不再出绿色版 zip（v4.1.1 的 mac 版是 dmg，两者一起挂同一个 GitHub Release）。
-历史包：`release/DayBar-4.0-win64-Setup.exe`、`release/DayBar-4.0-win64.zip`、`release/DayBar-3.7-win64.zip`。
+4.1.2 只发布安装版，不再出绿色版 zip（mac 版仍是 4.1.1 的 dmg，本次改动要在 Mac 上重打才会带上）。
+历史包：`release/DayBar-4.1.1-win64-Setup.exe`、`release/DayBar-4.0-win64-Setup.exe`、`release/DayBar-4.0-win64.zip`、`release/DayBar-3.7-win64.zip`。
 
 安装包由 Velopack 生成：
 
 ```powershell
 dotnet publish src/DayBar -c Release -o artifacts/publish/win-x64   # 自包含产物（csproj 已固定 win-x64 + SelfContained）
 # 发布目录 = 上面产物 + README.md + docs/使用说明.md
-vpk pack --packId DayBar --packVersion 4.1.1 --packDir <发布目录> --mainExe DayBar.exe --channel win-x64 --runtime win-x64
+vpk pack --packId DayBar --packVersion 4.1.2 --packDir <发布目录> --mainExe DayBar.exe --channel win-x64 --runtime win-x64
 ```
 
 应用内只接了 `VelopackApp.Build().Run()` 安装钩子（src/DayBar/Program.cs），**没有配置更新源**，
@@ -407,3 +410,4 @@ tools/
 - 后续可做：真正的自动更新（需发布渠道/签名）、已完成任务按周/按项目归档视图、Outlook 双向同步
 - macOS 适配：v4.1 已完成原生 SwiftUI 版（工作台 + WidgetKit 小组件 + agent 进程），详见上文与 `docs/macOS开发计划.md`
 - v4.1.1（Windows 已跟进）：工作台整体重做，与 macOS 版同一套布局（左侧导航 + 日历 / 甘特图 / 全部任务 / 已完成 / 回顾与总结 / 设置六页）；日历双击空白格新建任务；提醒按档位提醒、每档只响一次；点提醒卡标题直接打开任务编辑窗；「稍后提醒」改为本机 10 分钟后补弹一次，不再改动任务截止时间、也不推同步；提醒状态只记本机
+- v4.1.2：外观设置（主题 / 字号 / 字体颜色 / 常驻条外观与布局）改为**设备级、只存本机**，不再随账号同步——本机改动不上传，服务器上的旧外观值也不回灌、远端删除也忽略；升级后首次同步会自动清掉旧版本残留的外观同步痕迹（本机已存的外观值原样保留）。任务与提醒开关照常同步。macOS 版需在 Mac 上重打 dmg 才会带上这条改动

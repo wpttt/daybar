@@ -671,6 +671,9 @@ public class Store
     /// <summary>应用服务器删除：按 uuid 删本地行与同步状态（未同步过的本地行不受影响）。</summary>
     public void ApplyServerDelete(string entity, string entityId)
     {
+        // 设备级（外观）设置键只存本机：服务器上的旧删除一律忽略，否则会抹掉本机外观。
+        if (entity == "setting" && SyncJson.LocalOnlySettings.Contains(entityId))
+            return;
         using var c = Open();
         using var tx = c.BeginTransaction();
         if (entity == "task")
@@ -715,6 +718,9 @@ public class Store
     /// <summary>应用服务器设置变更（仅账号级键）。</summary>
     public void ApplyServerSetting(string key, string value, long version)
     {
+        // 设备级（外观）设置键不接受回灌：另一台设备或服务器上的旧值不得覆盖本机外观。
+        if (SyncJson.LocalOnlySettings.Contains(key))
+            return;
         if (!SyncJson.AccountLevelSettings.Contains(key))
             return;
         using var c = Open();
@@ -772,6 +778,31 @@ public class Store
             cmd.Transaction = tx;
             cmd.CommandText = "DELETE FROM sync_state; DELETE FROM outbox;";
             cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
+    }
+
+    /// <summary>
+    /// 清掉设备级（外观）设置键在同步层留下的历史痕迹：旧版本把它们当账号级键推过，
+    /// 升级后这些键不再同步，残留的 outbox 行会再上传一次、sync_state 版本会造成误判，
+    /// 因此启动时一次性清掉。本机 settings 表里的值原样保留。
+    /// </summary>
+    public void PurgeLocalOnlySettingOps()
+    {
+        using var c = Open();
+        using var tx = c.BeginTransaction();
+        // 表名为固定字面量，不含外部输入。
+        foreach (var table in new[] { "outbox", "sync_state" })
+        {
+            using var cmd = c.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = $"DELETE FROM {table} WHERE entity='setting' AND entity_id=$k";
+            var p = cmd.Parameters.Add("$k", SqliteType.Text);
+            foreach (var key in SyncJson.LocalOnlySettings)
+            {
+                p.Value = key;
+                cmd.ExecuteNonQuery();
+            }
         }
         tx.Commit();
     }

@@ -92,7 +92,7 @@ struct SettingsView: View {
     // MARK: 外观
 
     private var appearanceCard: some View {
-        SettingsCard("外观", "外观会立即作用于工作台、菜单栏与设置页。") {
+        SettingsCard("外观", "外观会立即作用于工作台、菜单栏与设置页；只保存在这台电脑，不随账号同步。") {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Text("主题")
@@ -229,7 +229,7 @@ struct SettingsView: View {
     // MARK: 云同步
 
     private var syncCard: some View {
-        SettingsCard("云同步", "任务与账号级偏好在多台电脑间同步；不登录则完全本地使用，数据不上传。") {
+        SettingsCard("云同步", "任务与提醒开关在多台电脑间同步；外观只保存在这台电脑。不登录则完全本地使用，数据不上传。") {
             VStack(alignment: .leading, spacing: 10) {
                 kvRow("状态", statusLabel, tint: statusTint)
                 kvRow("服务器", client.syncStatus.serverUrl ?? "—")

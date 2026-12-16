@@ -47,7 +47,7 @@ public class SyncTests
         var t2 = new TaskItem { Title = "存量任务二", DueAt = DateTime.Now.AddDays(1) };
         t2.Subtasks.Add(new Subtask { Title = "子任务甲" });
         a.Store.InsertTask(t2);
-        a.Store.SaveSettings(new Dictionary<string, string> { ["fontScale"] = "1.3" });
+        a.Store.SaveSettings(new Dictionary<string, string> { ["fontScale"] = "1.3", ["remindEnabled"] = "0" });
 
         // 再补一条「从无 outbox」的实体（等价旧版本存量数据）——删掉 outbox 再验证引导。
         var legacy = new TaskItem { Title = "旧版升级数据" };
@@ -79,7 +79,9 @@ public class SyncTests
         var b2 = bTasks.Single(t => t.Title == "存量任务二");
         Assert.Single(b2.Subtasks);
         Assert.Equal("子任务甲", b2.Subtasks[0].Title);
-        Assert.Equal("1.3", b.Store.LoadSettings()["fontScale"]);
+        // 账号级设置（提醒开关）复制到 B；外观类键是设备级的，不上传也不回灌。
+        Assert.Equal("0", b.Store.LoadSettings()["remindEnabled"]);
+        Assert.False(b.Store.LoadSettings().ContainsKey("fontScale"));
 
         // B 新增任务 → A 拉取后可见（完整往返）。
         b.Store.InsertTask(new TaskItem { Title = "B 的新任务" });
@@ -202,5 +204,83 @@ public class SyncTests
         var collapsed = sync.LoadOutboxCollapsed(10);
         var op = Assert.Single(collapsed);
         Assert.Equal("user-edit", op.OpId);
+    }
+
+    [Fact]
+    public async Task AppearanceSettings_StayLocal_AndIgnoreServerValues()
+    {
+        using var server = new FakeDayBarServer();
+        using var a = Device.Create();
+        using var b = Device.Create();
+
+        a.Store.SaveSettings(new Dictionary<string, string> { ["fontScale"] = "1.3", ["darkTheme"] = "1" });
+        Assert.True((await a.Sync.RegisterAsync(server.Url, "user@example.com", "password123", null, null)).Success);
+        await a.Sync.SyncNowAsync();
+        // 外观键没有进同步层：既没有版本号，也没有待推操作。
+        Assert.Equal(0, a.Store.GetEntityVersion("setting", "fontScale"));
+        using (var conn = a.Temp.OpenConnection())
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT COUNT(*) FROM outbox WHERE entity='setting' AND entity_id='fontScale'";
+            Assert.Equal(0L, (long)cmd.ExecuteScalar()!);
+        }
+
+        // B 登录拉取：A 的外观不应出现在 B 上。
+        Assert.True((await b.Sync.LoginAsync(server.Url, "user@example.com", "password123")).Success);
+        await b.Sync.SyncNowAsync();
+        Assert.False(b.Store.LoadSettings().ContainsKey("fontScale"));
+        Assert.False(b.Store.LoadSettings().ContainsKey("darkTheme"));
+
+        // B 自己改外观 → 不同步；A 拉取后仍是自己原来的外观。
+        b.Store.SaveSettings(new Dictionary<string, string> { ["fontScale"] = "0.9" });
+        await b.Sync.SyncNowAsync();
+        await a.Sync.SyncNowAsync();
+        Assert.Equal("1.3", a.Store.LoadSettings()["fontScale"]);
+        Assert.Equal("0.9", b.Store.LoadSettings()["fontScale"]);
+
+        // 服务器上的旧外观值（其他设备在旧版本推上去的）不得回灌，也不得被远端删除抹掉。
+        a.Store.ApplyServerSetting("fontScale", "1.5", 99);
+        a.Store.ApplyServerDelete("setting", "darkTheme");
+        var settings = a.Store.LoadSettings();
+        Assert.Equal("1.3", settings["fontScale"]);
+        Assert.Equal("1", settings["darkTheme"]);
+    }
+
+    [Fact]
+    public void LocalOnlySettingOps_ArePurged_WhenSyncStoreIsCreated()
+    {
+        using var temp = new TempDirectory();
+        var store = new Store(temp.DirectoryPath);
+        var sync = new SyncStore(store);
+
+        // 模拟旧版本残留：外观键曾被当账号级键入队并记过版本。
+        sync.Enqueue(new OutboxOp
+        {
+            OpId = "legacy-appearance",
+            Entity = "setting",
+            EntityId = "fontScale",
+            Kind = "upsert",
+            BaseVersion = 0,
+            Payload = "1.3",
+            CreatedAt = DateTime.Now,
+        });
+        sync.Enqueue(new OutboxOp
+        {
+            OpId = "account-level",
+            Entity = "setting",
+            EntityId = "remindEnabled",
+            Kind = "upsert",
+            BaseVersion = 0,
+            Payload = "0",
+            CreatedAt = DateTime.Now,
+        });
+        store.SetEntityVersion("setting", "fontScale", 7);
+        Assert.Equal(2, sync.OutboxCount());
+
+        _ = new SyncStore(store);
+
+        var op = Assert.Single(sync.LoadOutboxCollapsed(10));
+        Assert.Equal("account-level", op.OpId);
+        Assert.Equal(0, store.GetEntityVersion("setting", "fontScale"));
     }
 }

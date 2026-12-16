@@ -105,7 +105,7 @@ public static class SettingsView
             colorRow.Children.Add(ColorSwatch(vm, i));
         body.Children.Add(colorRow);
 
-        return Card("外观", "外观会立即作用于工作台、菜单栏与设置页。", body);
+        return Card("外观", "外观会立即作用于工作台、菜单栏与设置页；只保存在这台电脑，不随账号同步。", body);
     }
 
     /// <summary>字体颜色色块：26 圆 + 选中 3px accent 描边 / 未选中 1px line 描边。</summary>
@@ -346,7 +346,7 @@ public static class SettingsView
         if (!cloud.IsLoggedIn)
             body.Children.Add(Kit.Text("多台电脑同步：登录你自己部署的 DayBar 服务器；凭据只保存在本机。", 10.5, Palette.Text3, wrap: true));
 
-        return Card("云同步", "任务与账号级偏好在多台电脑间同步；不登录则完全本地使用，数据不上传。", body);
+        return Card("云同步", "任务与提醒开关在多台电脑间同步；外观只保存在这台电脑。不登录则完全本地使用，数据不上传。", body);
     }
 
     private static async Task LoginAsync(MainViewModel vm, SyncService cloud, Control anchor)

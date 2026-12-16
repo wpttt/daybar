@@ -64,7 +64,13 @@ public class SyncStore
 {
     private readonly Store _store;
 
-    public SyncStore(Store store) => _store = store;
+    public SyncStore(Store store)
+    {
+        _store = store;
+        // 外观类设置已改为设备级（不同步）：清掉旧版本残留的 outbox / sync_state，
+        // 避免升级后这些键还被最后一次推上服务器或被误判为已同步。
+        _store.PurgeLocalOnlySettingOps();
+    }
 
     public SyncAccount? LoadAccount()
     {

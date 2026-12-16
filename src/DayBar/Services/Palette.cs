@@ -203,6 +203,14 @@ public static class Palette
         _ => SystemDarkProbe(),
     };
 
+    /// <summary>字号下限/上限：与常驻条（SidebarWindow）和 macOS 端 ThemeRuntime.fontScaleRange 对齐。</summary>
+    public const double FontScaleMin = 0.85;
+    public const double FontScaleMax = 1.5;
+
+    private static double _appliedFontScale = -1;
+    private static bool? _appliedDark;
+    private static int _appliedTextIndex = int.MinValue;
+
     /// <summary>
     /// 把 AppSettings 套到调色板上。
     /// UI 层注入给 Core 的「主题落地回调」——Core 不认识 Avalonia 的 Color，
@@ -210,10 +218,20 @@ public static class Palette
     /// </summary>
     public static void ApplySettings(AppSettings s)
     {
-        FontScale = s.FontScale;
+        // 旧版本可能存了越界字号（滑块范围或导入值），这里统一夹到合法区间。
+        var scale = Math.Clamp(s.FontScale, FontScaleMin, FontScaleMax);
         var dark = ResolveDark(s.ThemeMode);
-        ApplyTheme(dark);
         var idx = Math.Clamp(s.TextColorIndex, 0, TextChoiceCount - 1);
+
+        // 幂等：同步刷新、设置页重建都会再调一次；三项解析结果都没变就不重设整套语义色，避免整窗闪动。
+        if (_appliedDark == dark && _appliedTextIndex == idx && Math.Abs(_appliedFontScale - scale) < 1e-6)
+            return;
+
+        FontScale = scale;
+        ApplyTheme(dark);
         ApplyTextColor(TextChoiceColor(idx, dark));
+        _appliedDark = dark;
+        _appliedTextIndex = idx;
+        _appliedFontScale = scale;
     }
 }
