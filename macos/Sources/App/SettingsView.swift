@@ -49,7 +49,7 @@ struct SettingsView: View {
                     conflictCard
                 }
 
-                Text("DayBar 4.1.0 (macOS)")
+                Text("DayBar \(appVersion) (macOS)")
                     .font(Palette.font(10.5))
                     .foregroundStyle(Palette.text3)
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -90,6 +90,15 @@ struct SettingsView: View {
     }
 
     // MARK: 外观
+
+    /// 版本号从 Info.plist 读，不写死在代码里。
+    ///
+    /// 之前这里硬编码 "DayBar 4.1.0 (macOS)"，每次发版都得记得改，
+    /// 漏改就出现「已经是 4.1.2 了，设置页还写着 4.1.0」——不报错，只是信息是错的。
+    /// 打包脚本（build.sh）会把版本号写进 CFBundleShortVersionString，直接读它即可。
+    private var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+    }
 
     private var appearanceCard: some View {
         SettingsCard("外观", "外观会立即作用于工作台、菜单栏与设置页；只保存在这台电脑，不随账号同步。") {
@@ -452,8 +461,9 @@ struct SettingsView: View {
         s.fontScale = (fontScale * 100).rounded() / 100
         s.textColorIndex = textColorIndex
         s.remindEnabled = remindEnabled
-        // 常驻条相关字段（sidebar*）macOS 不用，但原样带回，
-        // 免得在多设备同步时把 Windows 端的值抹掉。
+        // 常驻条相关字段（sidebar*）macOS 不用，但原样带回：
+        // 它们和外观一样是「设备级」设置（4.1.2 起只存本机、不进云同步），
+        // 回带上只是保持 agent 本地库里那份值不被默认值覆盖。
         guard differs(s) else { return }
         // 记录「在途」值：服务端回灌时用它挡掉旧值。
         inflightThemeMode = s.themeMode

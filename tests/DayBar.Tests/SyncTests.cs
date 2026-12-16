@@ -15,6 +15,7 @@ public class SyncTests
         public TempDirectory Temp = null!;
         public Store Store = null!;
         public SyncService Sync = null!;
+        public SyncStore SyncStore = null!;
 
         public static Device Create()
         {
@@ -23,7 +24,8 @@ public class SyncTests
                 Temp = new TempDirectory(),
             };
             d.Store = new Store(d.Temp.DirectoryPath);
-            d.Sync = new SyncService(new SyncStore(d.Store), d.Store);
+            d.SyncStore = new SyncStore(d.Store);
+            d.Sync = new SyncService(d.SyncStore, d.Store);
             return d;
         }
 
@@ -88,6 +90,43 @@ public class SyncTests
         await b.Sync.SyncNowAsync();
         await a.Sync.SyncNowAsync();
         Assert.Contains(a.Store.LoadTasks(), t => t.Title == "B 的新任务");
+    }
+
+    /// <summary>
+    /// 登录之后再改账号级设置（提醒开关）必须同步到另一台设备。
+    ///
+    /// 这是「首次同步」之外的路径：Store.SaveSettings 负责把变更登记进 outbox。
+    /// 之前那里是「先写新值、再读旧值比较」，读回来的就是刚写进去的新值，
+    /// 于是永远判定「没变化」而跳过入队——提醒开关改了不推送、不报错，
+    /// 表现为「这台关了提醒，另一台还在响」。
+    /// </summary>
+    [Fact]
+    public async Task AccountLevelSetting_ChangedAfterLogin_ReachesOtherDevice()
+    {
+        using var server = new FakeDayBarServer();
+        using var a = Device.Create();
+        using var b = Device.Create();
+
+        Assert.True((await a.Sync.RegisterAsync(server.Url, "user@example.com", "password123", null, null)).Success);
+        await a.Sync.SyncNowAsync();
+        Assert.True((await b.Sync.LoginAsync(server.Url, "user@example.com", "password123")).Success);
+        await b.Sync.SyncNowAsync();
+
+        // 登录后 A 关掉提醒开关 → 必须真的入队并推送。
+        a.Store.SaveSettings(new Dictionary<string, string> { ["remindEnabled"] = "0" });
+        var pending = a.SyncStore.LoadOutboxCollapsed(10).Where(o => o.Entity == "setting").ToList();
+        Assert.Single(pending);
+        Assert.Equal("remindEnabled", pending[0].EntityId);
+
+        await a.Sync.SyncNowAsync();
+        await b.Sync.SyncNowAsync();
+        Assert.Equal("0", b.Store.LoadSettings()["remindEnabled"]);
+
+        // 改回开启 → 同样要同步过去。
+        b.Store.SaveSettings(new Dictionary<string, string> { ["remindEnabled"] = "1" });
+        await b.Sync.SyncNowAsync();
+        await a.Sync.SyncNowAsync();
+        Assert.Equal("1", a.Store.LoadSettings()["remindEnabled"]);
     }
 
     [Fact]
@@ -282,5 +321,56 @@ public class SyncTests
         var op = Assert.Single(sync.LoadOutboxCollapsed(10));
         Assert.Equal("account-level", op.OpId);
         Assert.Equal(0, store.GetEntityVersion("setting", "fontScale"));
+    }
+
+    /// <summary>
+    /// macOS 端的外观持久化链路：agent 收到 settings.save 后经 AppSettings.Save 落库，
+    /// 重启后 Load 必须原样读回；同时 remindEnabled 仍要进同步队列。
+    ///
+    /// 这条测试盯的是「外观存了但读不回来」这类不报错的坏：
+    /// 单元层面（Store）看起来正常，只有走 AppSettings 这一层才会发现键名对不上或被漏写。
+    /// </summary>
+    [Fact]
+    public void AppearanceSettings_RoundTripThroughAppSettings_AndOnlyRemindEnabledIsSynced()
+    {
+        using var temp = new TempDirectory();
+        var store = new Store(temp.DirectoryPath);
+        var sync = new SyncStore(store);
+
+        // 模拟 macOS 端 settings.save：外观四项 + 提醒开关。
+        var settings = new AppSettings();
+        settings.Load(store);
+        settings.FontScale = 1.3;
+        settings.TextColorIndex = 2;
+        settings.ThemeMode = "dark";
+        settings.DarkTheme = true;
+        settings.RemindEnabled = false;
+        settings.Save(store);
+
+        // 持久化：换一个新 Store 实例模拟 agent 重启，值必须还在。
+        var reopened = new Store(temp.DirectoryPath);
+        var after = new AppSettings();
+        after.Load(reopened);
+        Assert.Equal(1.3, after.FontScale, 3);
+        Assert.Equal(2, after.TextColorIndex);
+        Assert.Equal("dark", after.ThemeMode);
+        Assert.True(after.DarkTheme);
+        Assert.False(after.RemindEnabled);
+
+        // 只存本机：外观键不得进 outbox，也不得有版本号。
+        foreach (var key in new[] { "fontScale", "textColorIndex", "themeMode", "darkTheme" })
+        {
+            Assert.Equal(0, reopened.GetEntityVersion("setting", key));
+            using var conn = temp.OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT COUNT(*) FROM outbox WHERE entity='setting' AND entity_id=$k";
+            cmd.Parameters.AddWithValue("$k", key);
+            Assert.Equal(0L, (long)cmd.ExecuteScalar()!);
+        }
+
+        // 账号级开关照旧进同步队列。
+        var ops = sync.LoadOutboxCollapsed(10).Where(o => o.Entity == "setting").ToList();
+        Assert.Single(ops);
+        Assert.Equal("remindEnabled", ops[0].EntityId);
     }
 }

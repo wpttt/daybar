@@ -418,6 +418,28 @@ public class Store
     {
         using var c = Open();
         using var tx = c.BeginTransaction();
+        // ⚠️ 顺序要紧：**先读旧值，再写新值**。
+        // 之前是「先写后读」，读回来的就是刚写进去的新值，
+        // 于是「旧值 == 新值」恒成立，每次都判定「没变化」而跳过入队——
+        // 结果 remindEnabled 永远进不了 outbox，跨设备改了也不生效，
+        // 而且不报任何错（这正是 5.2 坑清单里说的那种「不报错但功能是坏的」）。
+        var changed = new List<(string Key, string Value)>();
+        using (var cur = c.CreateCommand())
+        {
+            cur.Transaction = tx;
+            cur.CommandText = "SELECT v FROM settings WHERE k=$k";
+            var ck = cur.Parameters.Add("$k", SqliteType.Text);
+            foreach (var pair in values)
+            {
+                if (!SyncJson.AccountLevelSettings.Contains(pair.Key))
+                    continue;
+                ck.Value = pair.Key;
+                var old = cur.ExecuteScalar() as string;
+                if (old == pair.Value)
+                    continue;
+                changed.Add((pair.Key, pair.Value));
+            }
+        }
         using (var cmd = c.CreateCommand())
         {
             cmd.Transaction = tx;
@@ -432,22 +454,10 @@ public class Store
             }
         }
         // 账号级设置键的变更与业务写入同事务登记 outbox（值没变化的跳过，避免无谓流量）。
-        using (var cur = c.CreateCommand())
+        foreach (var (key, value) in changed)
         {
-            cur.Transaction = tx;
-            cur.CommandText = "SELECT v FROM settings WHERE k=$k";
-            var ck = cur.Parameters.Add("$k", SqliteType.Text);
-            foreach (var pair in values)
-            {
-                if (!SyncJson.AccountLevelSettings.Contains(pair.Key))
-                    continue;
-                ck.Value = pair.Key;
-                var old = cur.ExecuteScalar() as string;
-                if (old == pair.Value)
-                    continue;
-                var baseVersion = GetEntityVersion(c, tx, "setting", pair.Key);
-                EnqueueOutbox(c, tx, SyncJson.NewUid(), "setting", pair.Key, "upsert", baseVersion, pair.Value);
-            }
+            var baseVersion = GetEntityVersion(c, tx, "setting", key);
+            EnqueueOutbox(c, tx, SyncJson.NewUid(), "setting", key, "upsert", baseVersion, value);
         }
         tx.Commit();
     }
