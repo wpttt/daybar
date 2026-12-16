@@ -53,12 +53,15 @@ public static class TaskReminder
     public static List<ReminderEvent> FindAllDue(IEnumerable<TaskItem> tasks, DateTime now)
     {
         var list = new List<ReminderEvent>();
-        if (tasks == null) return list;
+        if (tasks == null)
+            return list;
         foreach (var t in tasks)
         {
-            if (t == null || t.IsDone) continue;
+            if (t == null || t.IsDone)
+                continue;
             var ev = Evaluate(t, now);
-            if (ev != null) list.Add(ev);
+            if (ev != null)
+                list.Add(ev);
         }
         return list
             .OrderByDescending(e => e.Stage)
@@ -76,21 +79,26 @@ public static class TaskReminder
         Point? candidate = null;
         foreach (var p in PointsFor(t))
         {
-            if (now < p.TriggerAt) break;              // 触发时刻按升序排列，后面的只会更晚
-            if (p.Stage <= t.RemindedStage) continue;  // 这一档已经提醒过了
+            if (now < p.TriggerAt)
+                break;              // 触发时刻按升序排列，后面的只会更晚
+            if (p.Stage <= t.RemindedStage)
+                continue;  // 这一档已经提醒过了
             // 提醒是「任务存在的时候」才有意义：任务建好时这一档已经过去的，
             // 别再拿它开刀（比如刚建的任务不该收到「提前一天到期」）。
-            if (p.Stage <= StageQuarterBefore && t.CreatedAt > p.TriggerAt) continue;
+            if (p.Stage <= StageQuarterBefore && t.CreatedAt > p.TriggerAt)
+                continue;
             candidate = p;
         }
-        if (candidate == null) return null;
+        if (candidate == null)
+            return null;
 
         // 错过太久就不补发了。
         //
         // 补发窗口没有上限的话，agent 每次重启（装更新、重启机器）都会把
         // 所有早就逾期的任务一次性弹一遍——用户看到的是「一开机就是十条通知」。
         // 窗口内（比如设备睡了一小时）再补一条是合理的，超过就算了。
-        if (now - candidate.Value.TriggerAt > GraceFor(candidate.Value.Stage)) return null;
+        if (now - candidate.Value.TriggerAt > GraceFor(candidate.Value.Stage))
+            return null;
 
         return Build(t, candidate.Value, now);
     }
@@ -125,7 +133,8 @@ public static class TaskReminder
             // 注意新任务的 StartAt 默认等于创建时刻，所以「提前 15 分钟」那一档
             // 会被 CreatedAt 挡掉——刚建的任务不会莫名其妙弹提醒。
             var reference = t.SoftDue ?? t.StartAt;
-            if (!reference.HasValue) return points;
+            if (!reference.HasValue)
+                return points;
             points.Add(new Point(StageQuarterBefore, reference.Value.AddMinutes(-15)));
         }
         return points;
@@ -161,7 +170,8 @@ public static class TaskReminder
             default:
                 var due = t.DueAt!.Value;
                 var hours = (int)Math.Ceiling((now - due).TotalHours);
-                if (hours < 1) hours = 1;
+                if (hours < 1)
+                    hours = 1;
                 return ($"已逾期 {hours} 小时", stamp);
         }
     }

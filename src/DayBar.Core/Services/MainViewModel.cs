@@ -184,6 +184,14 @@ public class MainViewModel
         (t.HasDeadline && t.DueAt.HasValue && t.DueAt.Value.Date > DateTime.Today && t.DueAt.Value.Date <= DateTime.Today.AddDays(7))
         || (!t.HasDeadline && t.SoftDue.HasValue && t.SoftDue.Value.Date <= DateTime.Today.AddDays(7)));
 
+    /// <summary>
+    /// 以后到期：有结束时间、且在 7 天之后（或压根没填结束时间）。
+    /// 常驻条的兜底组：没有它，这些未完成的任务在常驻条里就一个都看不到了。
+    /// </summary>
+    public IEnumerable<TaskItem> Later => Pending.Where(t =>
+        t.HasDeadline && (!t.DueAt.HasValue || t.DueAt.Value.Date > DateTime.Today.AddDays(7)))
+        .OrderBy(t => t.DueAt);
+
     public IEnumerable<TaskItem> Recent => Pending.Where(t => !t.HasDeadline && !(t.SoftDue.HasValue && t.SoftDue.Value.Date <= DateTime.Today.AddDays(7))).OrderBy(t => t.SoftDue);
 
     /// <summary>已完成：最近完成的排最前（没有完成时刻的老数据退回按创建时间）。</summary>

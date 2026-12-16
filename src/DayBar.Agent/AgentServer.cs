@@ -62,7 +62,8 @@ internal sealed class AgentServer : IDisposable
                 lock (_gate)
                 { _clients.Add(client); }
                 client.Start();
-                try { OnClientConnected?.Invoke(client); }
+                try
+                { OnClientConnected?.Invoke(client); }
                 catch (Exception ex) { Log.Err("ClientConnected", ex); }
             }
             catch (Exception ex)

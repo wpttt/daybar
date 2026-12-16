@@ -278,6 +278,50 @@ public sealed class ViewModelAndReminderTests
         Assert.Null(loaded.RemindedAt);
     }
 
+    [Fact]
+    public void SidebarGroups_CoverEveryPendingTaskOnceAndNeverShowCompleted()
+    {
+        using var temp = new TempDirectory();
+        var store = new Store(temp.DirectoryPath);
+        var today = DateTime.Today;
+        var now = DateTime.Now;
+
+        store.InsertTask(new TaskItem { Title = "今天到期", HasDeadline = true, DueAt = today.AddHours(23) });
+        store.InsertTask(new TaskItem { Title = "三天后", HasDeadline = true, DueAt = today.AddDays(3).AddHours(9) });
+        store.InsertTask(new TaskItem { Title = "一个月后", HasDeadline = true, DueAt = today.AddDays(30).AddHours(9) });
+        store.InsertTask(new TaskItem { Title = "有结束无时间", HasDeadline = true });
+        store.InsertTask(new TaskItem { Title = "无期限", HasDeadline = false });
+        store.InsertTask(new TaskItem { Title = "软期限本周", HasDeadline = false, SoftDue = today.AddDays(2) });
+        store.InsertTask(new TaskItem { Title = "软期限以后", HasDeadline = false, SoftDue = today.AddDays(30) });
+        store.InsertTask(new TaskItem { Title = "已逾期", HasDeadline = true, DueAt = now.AddHours(-2) });
+        store.InsertTask(new TaskItem { Title = "早就做完的", HasDeadline = true, DueAt = now.AddHours(-5), IsDone = true });
+
+        var viewModel = new MainViewModel(store);
+
+        // 常驻条的五组：今日到期 / 本周 / 以后到期 / 待安排（无期限）/ 逾期
+        List<TaskItem> SidebarGroups() => new[] { viewModel.Today, viewModel.ThisWeek, viewModel.Later, viewModel.Recent, viewModel.Overdue }
+            .SelectMany(g => g)
+            .ToList();
+
+        var shown = SidebarGroups();
+        Assert.Equal(viewModel.Pending.Count(), shown.Count);      // 未完成的一个不漏、也不重复
+        Assert.All(shown, t => Assert.False(t.IsDone));            // 已完成的不出现
+        Assert.Empty(shown.Except(viewModel.Pending));
+
+        Assert.Contains(viewModel.ThisWeek, t => t.Title == "三天后");
+        Assert.Contains(viewModel.Later, t => t.Title == "一个月后");
+        Assert.Contains(viewModel.Later, t => t.Title == "有结束无时间");
+        Assert.Contains(viewModel.Recent, t => t.Title == "无期限");
+        Assert.Contains(viewModel.Overdue, t => t.Title == "已逾期");
+        Assert.DoesNotContain(shown, t => t.Title == "早就做完的");
+        Assert.Contains(viewModel.Done, t => t.Title == "早就做完的");
+
+        // 在常驻条里勾选完成后，这一行要立刻从所有分组里消失
+        viewModel.ToggleDone(viewModel.Tasks.Single(t => t.Title == "一个月后"));
+        Assert.DoesNotContain(SidebarGroups(), t => t.Title == "一个月后");
+        Assert.Contains(viewModel.Done, t => t.Title == "一个月后");
+    }
+
     private static TaskItem DeadlineTask(DateTime due) => new()
     {
         Id = 1,

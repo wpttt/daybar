@@ -119,10 +119,10 @@ public partial class App : Application
                 }
                 catch (Exception ex) { Log.Err("Hotkey", ex); }
 
-                // 任务提醒（到期弹右下角小卡）
+                // 任务提醒（到期弹右下角小卡；点标题可打开任务）
                 ReminderService? reminder = null;
                 try
-                { reminder = new ReminderService(vm); }
+                { reminder = new ReminderService(vm, main.OpenTaskFromOutside); }
                 catch (Exception ex) { Log.Err("Reminder", ex); }
 
                 // 系统托盘：常驻条「关闭桌面常驻」后仍可从托盘图标重新启用。

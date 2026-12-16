@@ -11,7 +11,7 @@ namespace DayBar.Views;
 /// <summary>任务提醒：右下角小卡片，12 秒自动消失。</summary>
 public class ReminderToast : Window
 {
-    public ReminderToast(TaskItem task, string headline, Action onDone, Action onSnooze)
+    public ReminderToast(TaskItem task, string headline, Action onDone, Action onSnooze, Action? onOpen = null)
     {
         Title = "任务提醒";
         Width = 340;
@@ -45,7 +45,29 @@ public class ReminderToast : Window
         });
         head.Children.Add(Ui.Txt("任务提醒", 11, Palette.Text3));
         root.Children.Add(head);
-        root.Children.Add(Ui.Txt(task.Title, 14, Palette.Text, FontWeight.SemiBold));
+        var title = Ui.Txt(task.Title, 14, Palette.Text, FontWeight.SemiBold);
+        if (onOpen != null)
+        {
+            // 点标题直接打开任务（与 macOS 4.1.1「点通知打开任务」对齐）。
+            var open = Ui.Ghost(title, () =>
+            {
+                try
+                { onOpen(); Close(); }
+                catch (Exception ex)
+                {
+                    Log.Err("ReminderOpen", ex);
+                    _ = Ui.ShowError(this, "打开任务", ex);
+                }
+            }, padX: 0, padY: 0, hover: 0.06);
+            open.HorizontalAlignment = HorizontalAlignment.Left;
+            open.HorizontalContentAlignment = HorizontalAlignment.Left;
+            ToolTip.SetTip(open, "打开任务");
+            root.Children.Add(open);
+        }
+        else
+        {
+            root.Children.Add(title);
+        }
         // 提醒档位说明（「还有 15 分钟到期」「已逾期 2 小时」…）
         if (!string.IsNullOrEmpty(headline))
             root.Children.Add(Ui.Txt(headline, 12, Palette.Accent, FontWeight.SemiBold));

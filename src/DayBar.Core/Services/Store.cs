@@ -298,7 +298,8 @@ public class Store
                 """;
             AddParams(cmd, t);
             cmd.Parameters["$rs"].Value = timeChanged ? 0 : t.RemindedStage;
-            if (timeChanged) cmd.Parameters["$ra"].Value = DBNull.Value;
+            if (timeChanged)
+                cmd.Parameters["$ra"].Value = DBNull.Value;
             cmd.Parameters.AddWithValue("$id", t.Id);
             if (cmd.ExecuteNonQuery() != 1)
                 throw new InvalidOperationException($"任务 {t.Id} 不存在或已被删除。");
@@ -545,7 +546,8 @@ public class Store
         cmd.CommandText = "SELECT has_deadline, start_at, due_at, soft_due FROM tasks WHERE id=$id";
         cmd.Parameters.AddWithValue("$id", t.Id);
         using var r = cmd.ExecuteReader();
-        if (!r.Read()) return false;
+        if (!r.Read())
+            return false;
         var oldHasDeadline = r.GetInt32(0) != 0;
         var oldStart = ParseDate(r, 1);
         var oldDue = ParseDate(r, 2);

@@ -73,7 +73,8 @@ internal static class Program
             // WidgetBridge 里的 _snapshotSource / _execute 因此必须在它自己的锁之外调用。
             server = new AgentServer(AgentPaths.SocketPath, req =>
             {
-                lock (vm) { return core!.Dispatch(req); }
+                lock (vm)
+                { return core!.Dispatch(req); }
             });
             widget = new WidgetBridge(
                 () => { lock (vm) { return BuildGroups(vm); } },
@@ -91,7 +92,8 @@ internal static class Program
                 // （Windows 端在 App.axaml.cs 里做的是同一件事）。
                 try
                 {
-                    lock (vm) { vm.ReloadFromStore(); }
+                    lock (vm)
+                    { vm.ReloadFromStore(); }
                 }
                 catch (Exception ex) { Log.Err("SyncApply", ex); }
 
@@ -214,7 +216,8 @@ internal static class Program
     {
         // 刚启动时先等一下：主程序可能正在重连，等它连上了再开始推提醒，
         // 免得「提醒推了但没人接」。
-        if (ct.WaitHandle.WaitOne(TimeSpan.FromSeconds(8))) return;
+        if (ct.WaitHandle.WaitOne(TimeSpan.FromSeconds(8)))
+            return;
 
         while (!ct.IsCancellationRequested)
         {
@@ -273,7 +276,8 @@ internal static class Program
                 {
                     // 定期从库重读一次内存表：同步落库的变更、其他路径写进来的变更都能看到。
                     // 用 ReloadFromStore（不灌示例数据），否则用户把任务删空后会被重新种回来。
-                    lock (vm) { vm.ReloadFromStore(); }
+                    lock (vm)
+                    { vm.ReloadFromStore(); }
                     nextReloadAt = DateTime.Now.AddSeconds(30);
                 }
 

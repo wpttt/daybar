@@ -578,5 +578,23 @@ public class MainWindow : Window
         await w.ShowDialog<bool>(this);
         Render();
     }
+
+    /// <summary>
+    /// 外部入口（提醒卡「点标题打开任务」）：先唤起工作台，再打开任务编辑窗。
+    /// 编辑窗以本窗口为 owner，所以窗口必须先可见。
+    /// </summary>
+    public void OpenTaskFromOutside(TaskItem t)
+    {
+        try
+        {
+            if (!IsVisible)
+                Show();
+            if (WindowState == WindowState.Minimized)
+                WindowState = WindowState.Normal;
+            Activate();
+            _ = Ui.Guard(() => OpenEditor(t), "编辑任务", this);
+        }
+        catch (Exception ex) { Log.Err("OpenTaskFromOutside", ex); }
+    }
 }
 

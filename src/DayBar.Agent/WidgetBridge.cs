@@ -52,7 +52,8 @@ internal sealed class WidgetBridge
         // 取数据必须在 _gate 之外：_snapshotSource 要拿 vm 的锁，
         // 而本类的锁必须排在 vm 之后（见 Program.cs 里的锁顺序说明）。
         List<TaskGroupDTO> groups;
-        try { groups = _snapshotSource(); }
+        try
+        { groups = _snapshotSource(); }
         catch (Exception ex) { Log.Err("WidgetSnapshot", ex); return; }
 
         lock (_gate)
@@ -65,7 +66,8 @@ internal sealed class WidgetBridge
 
                 // 只比较分组内容（updatedAt 每次都变，比了也没意义）
                 var groupsJson = JsonSerializer.Serialize(groups, WidgetJson.Options);
-                if (!force && groupsJson == _lastGroupsJson) return;
+                if (!force && groupsJson == _lastGroupsJson)
+                    return;
                 _lastGroupsJson = groupsJson;
 
                 var payload = new WidgetSnapshot
@@ -143,7 +145,8 @@ internal sealed class WidgetBridge
 
         if (claimed != null)
         {
-            try { File.Delete(claimed); }
+            try
+            { File.Delete(claimed); }
             catch { }
         }
     }
