@@ -19,6 +19,11 @@ public class AppSettings
     public string ThemeMode { get; set; } = "system";
     public bool SidebarCalendarMode { get; set; }
     public bool LeftNavCollapsed { get; set; }
+
+    /// <summary>工作台左侧导航宽度（逻辑像素）。可拖拽范围与 macOS 版一致：168–220。</summary>
+    public const double LeftNavWidthMin = 168;
+    public const double LeftNavWidthMax = 220;
+    public double LeftNavWidth { get; set; } = 176;
     public double SidebarWidthTodo { get; set; }
     public double SidebarHeightTodo { get; set; }
     public double SidebarWidthCalendar { get; set; }
@@ -46,6 +51,7 @@ public class AppSettings
         ThemeMode = GetS(d, "themeMode", ThemeMode);
         SidebarCalendarMode = GetB(d, "sidebarCalendarMode", SidebarCalendarMode);
         LeftNavCollapsed = GetB(d, "leftNavCollapsed", LeftNavCollapsed);
+        LeftNavWidth = Math.Clamp(GetD(d, "leftNavWidth", LeftNavWidth), LeftNavWidthMin, LeftNavWidthMax);
         SidebarWidthTodo = GetD(d, "sidebarWidthTodo", SidebarWidthTodo);
         SidebarHeightTodo = GetD(d, "sidebarHeightTodo", SidebarHeightTodo);
         SidebarWidthCalendar = GetD(d, "sidebarWidthCalendar", SidebarWidthCalendar);
@@ -70,6 +76,7 @@ public class AppSettings
             ["themeMode"] = ThemeMode,
             ["sidebarCalendarMode"] = SidebarCalendarMode ? "1" : "0",
             ["leftNavCollapsed"] = LeftNavCollapsed ? "1" : "0",
+            ["leftNavWidth"] = LeftNavWidth.ToString("0.##", CultureInfo.InvariantCulture),
             ["sidebarWidthTodo"] = SidebarWidthTodo.ToString("0", CultureInfo.InvariantCulture),
             ["sidebarHeightTodo"] = SidebarHeightTodo.ToString("0", CultureInfo.InvariantCulture),
             ["sidebarWidthCalendar"] = SidebarWidthCalendar.ToString("0", CultureInfo.InvariantCulture),

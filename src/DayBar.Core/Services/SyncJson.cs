@@ -65,7 +65,7 @@ public static class SyncJson
     {
         "fontScale", "textColorIndex", "darkTheme", "themeMode",
         "sidebarTintMode", "sidebarOpacity", "sidebarBlur", "sidebarRowGap",
-        "sidebarLocked", "sidebarCalendarMode", "leftNavCollapsed",
+        "sidebarLocked", "sidebarCalendarMode", "leftNavCollapsed", "leftNavWidth",
     };
 
     /// <summary>生成同步 UUID（hex 32，与服务端 crypto 风格一致）。</summary>

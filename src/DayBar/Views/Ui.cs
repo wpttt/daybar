@@ -126,6 +126,17 @@ public static class Ui
             dialog.Show();
     }
 
+    /// <summary>实心图形图标（用户给的一对侧栏 SVG，1024 视图框）。数据已归一化成绝对指令（M/L/C/A/Z），
+    /// 绘制时等比缩放并居中到 24 视图框，用填充而不是描边。Height = 图形在 1024 视图框里的实际高度，
+    /// 用来把两个不同外框比例的图形统一成同样的视觉高度。</summary>
+    private static readonly Dictionary<string, (string Data, double Height)> FilledIcons = new()
+    {
+        // 外框 + 左侧粗竖条：侧栏展开
+        ["侧栏展开"] = ("M 657.07 170.67 C 715.52 170.67 745.05 176.38 775.81 192.81 C 804.1 207.96 826.58 230.4 841.69 258.69 C 858.11 289.41 863.83 318.98 863.83 377.43 L 863.83 646.57 C 863.83 705.02 858.11 734.59 841.64 765.31 A 158.98 158.98 0 0 1 775.81 831.19 C 745.09 847.62 715.52 853.33 657.07 853.33 L 366.93 853.33 C 308.48 853.33 278.95 847.62 248.19 831.19 A 158.98 158.98 0 0 1 182.31 765.31 C 165.89 734.59 160.17 705.02 160.17 646.57 L 160.17 377.43 C 160.17 318.98 165.89 289.41 182.36 258.69 A 158.98 158.98 0 0 1 248.15 192.85 C 278.91 176.38 308.48 170.67 366.93 170.67 L 657.07 170.67 Z M 657.07 256 L 366.93 256 C 321.37 256 305.11 259.11 288.43 268.07 C 275.03 275.24 264.75 285.53 257.58 298.92 C 248.62 315.61 245.5 331.86 245.5 377.43 L 245.5 646.57 C 245.5 692.14 248.66 708.39 257.58 725.08 C 264.75 738.47 275.03 748.76 288.47 755.93 C 305.11 764.89 321.32 768 366.93 768 L 657.07 768 C 702.63 768 718.89 764.89 735.57 755.93 C 748.97 748.76 759.25 738.47 766.42 725.08 C 775.38 708.39 778.5 692.14 778.5 646.57 L 778.5 377.43 C 778.5 331.86 775.34 315.61 766.42 298.92 A 73.64 73.64 0 0 0 735.53 268.07 C 718.93 259.11 702.72 256 657.07 256 Z M 405.33 320 A 42.67 42.67 0 0 1 448 362.67 L 448 661.33 A 42.67 42.67 0 0 1 405.33 704 L 362.67 704 A 42.67 42.67 0 0 1 320 661.33 L 320 362.67 A 42.67 42.67 0 0 1 362.67 320 L 405.33 320 Z", 682.67),
+        // 外框 + 左侧细竖条：侧栏收起
+        ["侧栏收起"] = ("M 256 217.6 A 102.4 102.4 0 0 0 153.6 320 L 153.6 704 A 102.4 102.4 0 0 0 256 806.4 L 768 806.4 A 102.4 102.4 0 0 0 870.4 704 L 870.4 320 A 102.4 102.4 0 0 0 768 217.6 L 256 217.6 M 256 128 L 768 128 A 192 192 0 0 1 960 320 L 960 704 A 192 192 0 0 1 768 896 L 256 896 A 192 192 0 0 1 64 704 L 64 320 A 192 192 0 0 1 256 128 Z M 256 748.8 A 44.8 44.8 0 0 1 211.2 704 L 211.2 320 A 44.8 44.8 0 1 1 300.8 320 L 300.8 704 A 44.8 44.8 0 0 1 256 748.8 Z", 768.0),
+    };
+
     /// <summary>线条图标（统一 24×24 视图框，所有图标共用同一坐标系，保证大小与基线一致）。</summary>
     public static Control Icon(string kind, Color color, double size = 15, double thickness = 1.6)
     {
@@ -138,6 +149,29 @@ public static class Ui
                 FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
                 FontSize = Palette.F(size) * 1.16,
                 Foreground = new SolidColorBrush(color),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+        }
+        if (FilledIcons.TryGetValue(kind, out var filled))
+        {
+            var geometry = Geometry.Parse(filled.Data);
+            var s = 17.0 / filled.Height; // 两个图形统一成 17 单位高，和导航图标的纵向占位一致
+            geometry.Transform = new MatrixTransform { Matrix = new Matrix(s, 0, 0, s, 12 - 512 * s, 12 - 512 * s) };
+            var boxPx = Palette.F(size) * 1.32;
+            return new Viewbox
+            {
+                Width = boxPx,
+                Height = boxPx,
+                Stretch = Stretch.Uniform,
+                Child = new Path
+                {
+                    Data = geometry,
+                    Fill = new SolidColorBrush(color),
+                    Stretch = Stretch.None,
+                    Width = 24,
+                    Height = 24,
+                },
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             };
@@ -170,8 +204,6 @@ public static class Ui
             "加" => "M12 5 V19 M5 12 H19",
             "左" => "M14.5 6 L8.5 12 L14.5 18",
             "右" => "M9.5 6 L15.5 12 L9.5 18",
-            "收起" => "M15 4.5 V19.5 M11 12 H4 M7 9 L4 12 L7 15",
-            "展开" => "M9 4.5 V19.5 M13 12 H20 M17 9 L20 12 L17 15",
             "日历展开" => "M6 5 H18 V20 H6 Z M6 9.5 H18",
             "子任务" => "M5 7 H15 M5 12 H15 M5 17 H11",
             "关" => "M6.5 6.5 L17.5 17.5 M17.5 6.5 L6.5 17.5",

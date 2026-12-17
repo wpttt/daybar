@@ -18,7 +18,7 @@ namespace DayBar.Views;
 /// <summary>
 /// 设置页（对齐 macOS SettingsView）：
 /// 滚动页 padding 20 → 标题 22 bold + 副标题 → 卡片分组
-/// （外观 / 常驻条 / 提醒与日历共享 / 云同步 / 冲突归档 / 数据与退出）→ 版本页脚。
+/// （外观 / 常驻条 / 提醒与日历共享 / 云同步 / 冲突归档 / 数据与退出 / 关于）。
 /// 卡片 = Kit.Panel（card 填充 + 1px line 描边 + 圆角 12，内边距 14）；
 /// 按钮/开关/色块全部走 Kit 的 Border+Tapped 自绘，不吃 Fluent 主题态。
 /// </summary>
@@ -44,12 +44,7 @@ public static class SettingsView
                 root.Children.Add(ConflictCard(vm, cloud));
         }
         root.Children.Add(DataCard(vm));
-
-        var ver = typeof(App).Assembly.GetName().Version;
-        var footer = Kit.Text($"DayBar {ver?.Major}.{ver?.Minor}.{ver?.Build} (Windows)", 10.5, Palette.Text3);
-        footer.HorizontalAlignment = HorizontalAlignment.Center;
-        footer.Margin = new Thickness(0, Palette.F(4), 0, 0);
-        root.Children.Add(footer);
+        root.Children.Add(AboutCard(vm));
 
         var page = new Border
         {
@@ -460,6 +455,23 @@ public static class SettingsView
         body.Children.Add(Kit.Text("隐私：默认纯本地存储、无上后台上传；登录云同步后任务经你自己的服务器传输（请用 HTTPS）。数据库与备份未加密，能读取这些文件的人也能读取任务内容。", 10.5, Palette.Text3, wrap: true));
 
         return Card("数据与退出", "本地 SQLite 数据库，离线可用；退出后常驻条也会关闭。", body);
+    }
+
+    // ── 关于 ────────────────────────────────────────────────────────────
+
+    /// <summary>最底部「关于」：软件版本 / 运行环境 / 数据目录，一眼看清装的是哪一版。</summary>
+    private static Control AboutCard(MainViewModel vm)
+    {
+        var ver = typeof(App).Assembly.GetName().Version;
+        var version = ver == null ? "未知" : $"{ver.Major}.{ver.Minor}.{ver.Build}";
+
+        var body = new StackPanel { Spacing = Palette.F(8) };
+        body.Children.Add(KvRow("版本", $"DayBar {version} (Windows)"));
+        body.Children.Add(KvRow("运行环境", $"Windows · .NET {Environment.Version}"));
+        body.Children.Add(KvRow("数据目录", vm.Store.DataDir));
+        body.Children.Add(Kit.Text("外观设置只保存在这台电脑，不随账号同步；登录云同步后，只有任务与提醒开关会经你自己的服务器同步。", 10.5, Palette.Text3, wrap: true));
+
+        return Card("关于", "本地优先的任务与日程工具。", body);
     }
 
     // ── 积木 ────────────────────────────────────────────────────────────

@@ -6,7 +6,7 @@
 > 背景：便笺纸容易脱落、无法做阶段性整理；Win11 移除「日历」App 后只能在 Outlook 里查看，
 > 打开慢、不便。Windows 自带能力与 Outlook 都不支持「桌面常驻 + 日历回看」，因此自研此工具。
 
-## 功能（v4.1.2）
+## 功能（v4.1.3）
 
 ### 常驻条（贴边，默认贴屏幕右侧、垂直居中）
 
@@ -55,7 +55,7 @@
 ### 云同步（M8，v4.0，可选）
 
 - **多台电脑同步任务与账号级偏好**：工作电脑和家里电脑登录同一账号，30 秒内互相可见
-- **外观只存本机、不参与同步**（4.1.2 起）：主题 / 字号 / 字体颜色 / 常驻条外观与布局（不透明度、模糊度、行距、底色、锁定、导航折叠、日历模式）
+- **外观只存本机、不参与同步**（4.1.2 起）：主题 / 字号 / 字体颜色 / 常驻条外观与布局（不透明度、模糊度、行距、底色、锁定、导航折叠、导航宽度、日历模式）
   只写本机数据库——本机改动不上传，服务器上的旧外观值也不回灌、远端删除也忽略；在另一台电脑上改外观不会影响这台。
   任务与提醒开关照常同步
 - **服务器自己部署**：零依赖单文件 Cloudflare Worker（`server/daybar-api.js`）+ D1，控制台粘贴即部署，见 `server/DEPLOY.md`；协议与冲突设计见 `docs/同步设计.md`
@@ -67,9 +67,13 @@
 
 ### 工作台（主窗口，v4.1.1 起与 macOS 版同一套布局）
 
-单窗口 = **左侧导航**（176 宽：日历 / 甘特图 / 全部任务 / 已完成 / 回顾与总结 / 设置，选中项为 accent 填充的圆角行 + 白字）
-+ **右侧内容区**；左下角页脚显示云同步状态（已同步 / 同步中 / 离线 / 同步出错 / 未登录）。六个页面各自独立成文件，放在 `Views/Pages/`，
+单窗口 = **左侧导航**（默认 176 宽：日历 / 甘特图 / 全部任务 / 已完成 / 回顾与总结 / 设置，选中项为 accent 填充的圆角行 + 白字）
++ **右侧内容区**；左下角页脚显示云同步状态（已同步 / 同步中 / 离线 / 同步出错 / 未登录）与折叠开关。六个页面各自独立成文件，放在 `Views/Pages/`，
 统一走 `Views/Kit.cs` 的自绘控件（不吃 Fluent 主题态），浅色/深色配色由 `Services/Palette.cs` 按系统主题解析。
+
+- **侧栏可折叠、可调宽**（4.1.3）：点页脚右下角的开关收起成 52 宽的窄栏（只留图标，页脚只留居中的展开按钮），再点一次展开；
+  展开时拖侧栏右缘可在 168–220 之间调宽。折叠状态与宽度都只存本机（`leftNavCollapsed` / `leftNavWidth`），不参与云同步
+- **设置页底部「关于」卡片**（4.1.3）：显示版本号、运行环境（Windows · .NET 版本）与数据目录，一眼确认装的是哪一版
 
 - **日历**（`Pages/CalendarPage.cs` + `Views/MonthCalendar.cs`）：顶部是上/下月图标按钮、「YYYY 年 M 月」、「今天」胶囊，右侧「共 N 项待办 · 逾期 M 项」；
   6×7 月网格，格间 1px 间隙透出分隔线，今天为 accent 6% 底 + accent 描边 + accent 胶囊日号，非本月灰显；
@@ -164,21 +168,21 @@ dotnet publish src/DayBar -c Release -o dist
 
 已发布的程序：`dist/DayBar.exe`（同目录 dll 为运行库，需整体拷贝）。
 
-v4.1.2 打包产物：
+v4.1.3 打包产物：
 
-- **Windows 安装包（唯一交付物）**：`release/DayBar-4.1.2-win64-Setup.exe`（约 57 MB，Velopack 安装器：开始菜单 / 桌面快捷方式、静默安装 `-s`；未签名）
+- **Windows 安装包（唯一交付物）**：`release/DayBar-4.1.3-win64-Setup.exe`（约 57 MB，Velopack 安装器：开始菜单 / 桌面快捷方式、静默安装 `-s`；未签名）
 - SHA256 见 `release/SHA256SUMS.txt`
 - **macOS 安装包**：`dist/DayBar-4.1.2.dmg`（mac 版已同步到 4.1.2：外观参数只存本机、外观持久化、设置页版本号改为自动读取）
 
-4.1.2 的 Windows 端只发布安装版，不再出绿色版 zip。
-历史包：`release/DayBar-4.1.1-win64-Setup.exe`、`release/DayBar-4.0-win64-Setup.exe`、`release/DayBar-4.0-win64.zip`、`release/DayBar-3.7-win64.zip`。
+4.1.3 的 Windows 端只发布安装版，不再出绿色版 zip。
+历史包：`release/DayBar-4.1.2-win64-Setup.exe`、`release/DayBar-4.1.1-win64-Setup.exe`、`release/DayBar-4.0-win64-Setup.exe`、`release/DayBar-4.0-win64.zip`、`release/DayBar-3.7-win64.zip`。
 
 安装包由 Velopack 生成：
 
 ```powershell
 dotnet publish src/DayBar -c Release -o artifacts/publish/win-x64   # 自包含产物（csproj 已固定 win-x64 + SelfContained）
 # 发布目录 = 上面产物 + README.md + docs/使用说明.md
-vpk pack --packId DayBar --packVersion 4.1.2 --packDir <发布目录> --mainExe DayBar.exe --channel win-x64 --runtime win-x64
+vpk pack --packId DayBar --packVersion 4.1.3 --packDir <发布目录> --mainExe DayBar.exe --channel win-x64 --runtime win-x64
 ```
 
 应用内只接了 `VelopackApp.Build().Run()` 安装钩子（src/DayBar/Program.cs），**没有配置更新源**，
@@ -413,3 +417,4 @@ tools/
 - v4.1.1（Windows 已跟进）：工作台整体重做，与 macOS 版同一套布局（左侧导航 + 日历 / 甘特图 / 全部任务 / 已完成 / 回顾与总结 / 设置六页）；日历双击空白格新建任务；提醒按档位提醒、每档只响一次；点提醒卡标题直接打开任务编辑窗；「稍后提醒」改为本机 10 分钟后补弹一次，不再改动任务截止时间、也不推同步；提醒状态只记本机
 - v4.1.2：外观设置（主题 / 字号 / 字体颜色 / 常驻条外观与布局）改为**设备级、只存本机**，不再随账号同步——本机改动不上传，服务器上的旧外观值也不回灌、远端删除也忽略；升级后首次同步会自动清掉旧版本残留的外观同步痕迹（本机已存的外观值原样保留）。任务与提醒开关照常同步。macOS 版已同步到 4.1.2 并重打 dmg
 - v4.1.2 顺带修掉一个跨设备的旧 bug：账号级设置（提醒开关）在**登录之后**修改不再同步到其他设备——`Store.SaveSettings` 原先「先写新值再读旧值比较」，读到的就是刚写进去的新值，于是永远判定「没变化」而跳过入队，全程不报错。现改为先读旧值再写新值
+- v4.1.3（Windows）：工作台侧栏可折叠（收起后 52 宽只留图标，页脚只留居中的展开按钮）、右缘可拖拽调宽（168–220），折叠状态与宽度只存本机；折叠/展开图标换成一对实心 SVG（展开 = 粗竖条、收起 = 细竖条，画的是当前状态）；设置页底部新增「关于」卡片（版本 / 运行环境 / 数据目录）。macOS 版不含这些改动
