@@ -8,6 +8,8 @@ import SwiftUI
 
 struct TaskEditorView: View {
     @ObservedObject var client: DayBarClient
+    /// 全局业务常量（分类表、优先级文案）：agent 连上后才有值，变了要重画。
+    @ObservedObject private var meta = DayBarMeta.shared
     /// nil 表示新建
     var task: TaskDTO?
     /// 双击日历某格带入的日期（仅新建时生效）
@@ -22,7 +24,9 @@ struct TaskEditorView: View {
 
     @State private var title = ""
     @State private var notes = ""
-    @State private var category = "工作"
+    /// 默认分类：全局分类表里的第一个（不再硬编码「工作」）。
+    /// 表由 agent 的 meta.get 下发，agent 没连上时退回到空串。
+    @State private var category = ""
     @State private var priority = 1
     @State private var project = ""
     /// true = 设定结束时间；false = 最近完成即可（无期限）
@@ -37,7 +41,11 @@ struct TaskEditorView: View {
     @State private var seeded = false
     @FocusState private var titleFocused: Bool
 
-    private static let categories = ["工作", "学习", "生活", "个人"]
+    /// 分类列表：全局唯一来源（Core 的 DayBarMeta 经 meta.get 下发）。
+    private static var categories: [String] { DayBarMeta.shared.categories }
+
+    /// 新建任务时的默认分类：分类表里的第一个（agent 没连上时为空串）。
+    private static var defaultCategory: String { DayBarMeta.shared.categories.first ?? "" }
 
     /// 标签列宽度：够放「优先级」「软期限」「子任务」三个字（11pt × 3 ≈ 33pt），
     /// 字体放大到 1.1 也不会被截断。
@@ -301,43 +309,26 @@ struct TaskEditorView: View {
         }
     }
 
+    /// 任务编辑器的按钮（共享样式见 DayBarStyle）。
     private func plainButton(_ label: String, tint: Color = Palette.text2, primary: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(label)
-                .font(Palette.font(12, weight: primary ? .semibold : .regular))
-                .foregroundStyle(primary ? Color.white : tint)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(primary ? Palette.accent : Palette.card)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(primary ? Color.clear : Palette.line, lineWidth: 1)
-                )
+        FlatButton(label: label,
+                   tint: tint,
+                   primary: primary,
+                   fontSize: 12,
+                   horizontalPadding: 16,
+                   verticalPadding: 6,
+                   cornerRadius: 8) {
+            action()
         }
-        .buttonStyle(.plain)
     }
 
     private func smallButton(_ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(label)
-                .font(Palette.font(11))
-                .foregroundStyle(Palette.text2)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Palette.grayLight))
-        }
-        .buttonStyle(.plain)
+        SmallButton(label: label) { action() }
     }
 
+    /// 优先级文案：全局唯一来源（agent 的 meta.get）。
     private func priorityName(_ p: Int) -> String {
-        switch p {
-        case 0: return "高"
-        case 1: return "中"
-        default: return "低"
-        }
+        DayBarMeta.shared.priorityName(p)
     }
 
     // MARK: 初始化表单
@@ -349,7 +340,7 @@ struct TaskEditorView: View {
         if let t = task {
             title = t.title
             notes = t.notes
-            category = Self.categories.contains(t.category) ? t.category : "工作"
+            category = Self.categories.contains(t.category) ? t.category : Self.defaultCategory
             priority = min(max(t.priority, 0), 2)
             project = t.project ?? ""
             hasDeadline = t.hasDeadline
@@ -368,6 +359,12 @@ struct TaskEditorView: View {
             due = nextDayAt18(s)
             hasDeadline = false
             softDate = dayAt(18, 0, of: defaultSoftDay)
+            // 新建任务：默认选中第一个分类。
+            // 不能只靠 @State 初值——视图初始化时 meta 还没从 agent 拉回来，
+            // 那时分类表是空的，初值会退成空串，界面上一个分类都不选中。
+            if category.isEmpty {
+                category = Self.defaultCategory
+            }
         }
     }
 
@@ -452,7 +449,7 @@ struct TaskEditorView: View {
 
         var t = task ?? TaskDTO(
             id: 0, uid: "", title: "", notes: "",
-            category: "工作", priority: 1, project: nil,
+            category: Self.defaultCategory, priority: 1, project: nil,
             hasDeadline: true, startAt: nil, dueAt: nil, softDue: nil,
             isDone: false, doneAt: nil, createdAt: nil, subtasks: []
         )
@@ -499,9 +496,6 @@ struct TaskEditorView: View {
     }
 
     private func stamp(_ d: Date) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "zh_CN")
-        f.dateFormat = "M月d日 HH:mm"
-        return f.string(from: d)
+        DayBarFormat.stamp.string(from: d)
     }
 }

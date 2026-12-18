@@ -25,7 +25,7 @@ public static class QuickParse
         string Summary,
         string? Error = null);
 
-    private static readonly string[] Categories = { "工作", "学习", "生活", "个人" };
+    // 分类表见 DayBarMeta.Categories（全局唯一来源，界面也用它）。
     private static readonly Regex DurationRe = new(@"(?<n>\d+(?:\.\d+)?|一|半|两|三|四|五)(?:个)?(?<unit>小时|钟头|分钟|min)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex ClockRe = new(@"(?<pre>上午|下午|晚上|中午|凌晨|早上|早晨)?(?<h>\d{1,2})[:：](?<m>\d{2})", RegexOptions.Compiled);
     private static readonly Regex PointRe = new(@"(?<pre>上午|下午|晚上|中午|凌晨|早上|早晨)?(?<h>\d{1,2})点(?<half>半|一刻|整|(?<mm>\d{1,2})分?)?", RegexOptions.Compiled);
@@ -150,7 +150,7 @@ public static class QuickParse
         string? project = null;
 
         // 分类/优先级/项目：#标签、【】或独立空格词
-        foreach (var c in Categories)
+        foreach (var c in DayBarMeta.Categories)
         {
             var bm = FindToken(text, c);
             if (bm.Success)

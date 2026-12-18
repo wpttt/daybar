@@ -15,6 +15,8 @@ import SwiftUI
 
 struct GanttChartView: View {
     @ObservedObject var client: DayBarClient
+    /// 全局业务常量（分类表）：agent 连上后才有值，变了要重画。
+    @ObservedObject private var meta = DayBarMeta.shared
     /// 当前视窗左端日期，可左右滚动/拖动改变
     @Binding var rangeStart: Date
     /// 点击任务条打开编辑器
@@ -49,7 +51,8 @@ struct GanttChartView: View {
     @State private var didAnchor = false
 
     private let cal = Calendar.current
-    private let categoryOrder = ["工作", "学习", "生活", "个人"]
+    /// 分类的分组顺序：与全局分类表一致（Core 的 DayBarMeta 经 meta.get 下发）。
+    private var categoryOrder: [String] { DayBarMeta.shared.categories }
 
     /// 「今天」在时间轴上的默认位置：左侧黄金分割点（0.382）。
     /// 放在最左端等于一进来只能看到过去、看不到未来；黄金分割位两边都留得开。
@@ -506,10 +509,5 @@ struct GanttChartView: View {
 // MARK: - 日期格式
 
 private enum GanttFmt {
-    static let short: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "zh_CN")
-        f.dateFormat = "M/d"
-        return f
-    }()
+    static var short: DateFormatter { DayBarFormat.shortSlash }
 }

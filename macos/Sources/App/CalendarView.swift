@@ -547,15 +547,9 @@ struct CalendarMonthView: View {
 // MARK: - 日期格式
 
 /// 固定中文格式，避免跟随系统语言变成英文月份。
+// 日期格式统一走 DayBarFormat（唯一一处）。
 private enum CalFmt {
-    static let month: DateFormatter = make("yyyy 年 M 月")
-    static let day: DateFormatter = make("M 月 d 日 EEEE")
-    static let short: DateFormatter = make("M/d")
-
-    private static func make(_ format: String) -> DateFormatter {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "zh_CN")
-        f.dateFormat = format
-        return f
-    }
+    static var month: DateFormatter { DayBarFormat.month }
+    static var day: DateFormatter { DayBarFormat.day }
+    static var short: DateFormatter { DayBarFormat.shortSlash }
 }

@@ -397,23 +397,17 @@ struct SettingsView: View {
         }
     }
 
+    /// 设置页的小按钮（共享样式见 DayBarStyle）。
     private func plainButton(_ label: String, tint: Color = Palette.text2, primary: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(label)
-                .font(Palette.font(11.5, weight: primary ? .semibold : .regular))
-                .foregroundStyle(primary ? Color.white : tint)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 5)
-                .background(
-                    RoundedRectangle(cornerRadius: 7)
-                        .fill(primary ? Palette.accent : Palette.card)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7)
-                        .stroke(primary ? Color.clear : Palette.line, lineWidth: 1)
-                )
+        FlatButton(label: label,
+                   tint: tint,
+                   primary: primary,
+                   fontSize: 11.5,
+                   horizontalPadding: 14,
+                   verticalPadding: 5,
+                   cornerRadius: 7) {
+            action()
         }
-        .buttonStyle(.plain)
     }
 
     // MARK: 设置回写

@@ -7,6 +7,8 @@ import SwiftUI
 
 struct QuickAddView: View {
     @ObservedObject var client: DayBarClient
+    /// 全局业务常量（分类表、优先级文案）：agent 连上后才有值，变了要重画。
+    @ObservedObject private var meta = DayBarMeta.shared
     var onClose: () -> Void
 
     @State private var text = ""
@@ -113,31 +115,21 @@ struct QuickAddView: View {
         d.formatted(.dateTime.hour().minute())
     }
 
+    /// 优先级文案：全局唯一来源（agent 的 meta.get）。
     private func priorityName(_ p: Int) -> String {
-        switch p {
-        case 0: return "高"
-        case 1: return "中"
-        default: return "低"
-        }
+        DayBarMeta.shared.priorityName(p)
     }
 
+    /// 取消/保存按钮（共享样式见 DayBarStyle）。
     private func plainButton(_ label: String, primary: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(label)
-                .font(Palette.font(12, weight: primary ? .semibold : .regular))
-                .foregroundStyle(primary ? Color.white : Palette.text2)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(primary ? Palette.accent : Palette.card)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(primary ? Color.clear : Palette.line, lineWidth: 1)
-                )
+        FlatButton(label: label,
+                   primary: primary,
+                   fontSize: 12,
+                   horizontalPadding: 18,
+                   verticalPadding: 6,
+                   cornerRadius: 8) {
+            action()
         }
-        .buttonStyle(.plain)
     }
 
     // MARK: 解析与保存

@@ -119,6 +119,21 @@ internal sealed class QuickParseDTO
     [JsonPropertyName("summary")] public string Summary { get; set; } = "";
 }
 
+/// <summary>与 Swift 侧 MetaDTO 对应：全局业务常量（分类、优先级文案、本周边界）。</summary>
+internal sealed class MetaDTO
+{
+    /// <summary>分类列表（固定顺序）。</summary>
+    [JsonPropertyName("categories")] public List<string> Categories { get; set; } = new();
+    /// <summary>优先级文案，下标即 priority 值：0 高 / 1 中 / 2 低。</summary>
+    [JsonPropertyName("priorityNames")] public List<string> PriorityNames { get; set; } = new();
+    /// <summary>今天（本地自然日），格式 yyyy-MM-dd。</summary>
+    [JsonPropertyName("today")] public string Today { get; set; } = "";
+    /// <summary>本周一，格式 yyyy-MM-dd。</summary>
+    [JsonPropertyName("weekStart")] public string WeekStart { get; set; } = "";
+    /// <summary>本周日，格式 yyyy-MM-dd。</summary>
+    [JsonPropertyName("weekEnd")] public string WeekEnd { get; set; } = "";
+}
+
 /// <summary>JSON 工具：序列化选项与 epoch 毫秒换算。</summary>
 internal static class IpcJson
 {

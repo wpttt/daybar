@@ -10,6 +10,8 @@ import SwiftUI
 
 struct ReviewView: View {
     @ObservedObject var client: DayBarClient
+    /// 全局业务常量（分类表、优先级文案）：agent 连上后才有值，变了要重画。
+    @ObservedObject private var meta = DayBarMeta.shared
 
     var body: some View {
         ScrollView {
@@ -86,7 +88,7 @@ struct ReviewView: View {
         var counts: [String: Int] = [:]
         for task in doneTasks { counts[task.category, default: 0] += 1 }
 
-        let known = ["工作", "学习", "生活", "个人"]
+        let known = DayBarMeta.shared.categories
         var result: [CategorySlice] = []
         for name in known {
             if let count = counts[name], count > 0 {
@@ -414,19 +416,12 @@ private struct CategoryBreakdown: View {
 // MARK: - 时间文案
 
 private enum ReviewTime {
-    static let monthDay = formatter("M月d日")
-    static let stampFormat = formatter("M月d日 HH:mm")
-    static let weekdayFormat = formatter("EEE")
-
-    private static func formatter(_ format: String) -> DateFormatter {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "zh_CN")
-        f.dateFormat = format
-        return f
-    }
+    static var monthDay: DateFormatter { DayBarFormat.monthDay }
+    static var stampFormat: DateFormatter { DayBarFormat.stamp }
+    static var weekdayFormat: DateFormatter { DayBarFormat.weekday }
 
     static func weekdayName(_ date: Date) -> String {
-        weekdayFormat.string(from: date)
+        DayBarFormat.weekdayName(date)
     }
 
     static func stampText(_ ms: Int64?) -> String {

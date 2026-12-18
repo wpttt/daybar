@@ -330,9 +330,27 @@ final class DayBarClient: ObservableObject {
     // MARK: 业务封装
 
     func reloadAll() async {
+        // ⚠️ 顺序要紧：**先拉 meta，再拉任务**。
+        // 分类色与优先级文案都按 meta 里的顺序/文案取，
+        // 若任务先到、meta 后到，界面会先渲染一帧「分类全是灰、优先级是空字」，
+        // 然后突然变成正常颜色——就是那种一闪而过、很难复现的视觉抖动。
+        await reloadMeta()
         await reloadTasks()
         await reloadSettings()
         await reloadSync()
+    }
+
+    /// 拉取全局元数据（分类、优先级文案、本周边界）。
+    ///
+    /// 这些常量只在 agent 里有一份实现（Core 的 DayBarMeta），
+    /// Swift 侧不再自己写一份分类表和 priorityName。
+    func reloadMeta() async {
+        do {
+            let v = try await call("meta.get")
+            if let m = v.decode(MetaDTO.self) {
+                DayBarMeta.shared.update(from: m)
+            }
+        } catch { lastError = error.localizedDescription }
     }
 
     func reloadTasks() async {

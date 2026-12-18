@@ -91,6 +91,21 @@ struct SettingsDTO: Codable, Equatable {    var fontScale: Double = 1.0
     var sidebarCalendarMode: Bool = false
 }
 
+// MARK: - 全局元数据（分类、优先级文案、本周边界）
+
+struct MetaDTO: Codable {
+    /// 分类列表（固定顺序）。
+    var categories: [String] = []
+    /// 优先级文案，下标即 priority 值：0 高 / 1 中 / 2 低。
+    var priorityNames: [String] = []
+    /// 今天（yyyy-MM-dd）。
+    var today: String = ""
+    /// 本周一（yyyy-MM-dd）。
+    var weekStart: String = ""
+    /// 本周日（yyyy-MM-dd）。
+    var weekEnd: String = ""
+}
+
 // MARK: - 同步状态
 
 struct SyncStatusDTO: Codable {

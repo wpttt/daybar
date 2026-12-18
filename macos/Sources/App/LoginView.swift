@@ -116,25 +116,18 @@ struct LoginView: View {
         }
     }
 
+    /// 登录/注册按钮（共享样式见 DayBarStyle）。
     private func plainButton(_ label: String, primary: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(label)
-                .font(Palette.font(12, weight: primary ? .semibold : .regular))
-                .foregroundStyle(primary ? Color.white : Palette.text2)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(primary ? Palette.accent : Palette.card)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(primary ? Color.clear : Palette.line, lineWidth: 1)
-                )
+        FlatButton(label: label,
+                   primary: primary,
+                   fontSize: 12,
+                   horizontalPadding: 18,
+                   verticalPadding: 6,
+                   cornerRadius: 8,
+                   disabledOpacity: busy ? 0.6 : 0) {
+            action()
         }
-        .buttonStyle(.plain)
         .disabled(busy)
-        .opacity(busy ? 0.6 : 1)
     }
 
     // MARK: 提交

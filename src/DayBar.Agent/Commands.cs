@@ -49,6 +49,7 @@ internal sealed class AgentCore
                 "tasks.toggleSubtask" => TasksToggleSubtask(req),
                 "settings.get" => Ok(ToDto(_vm.Settings)),
                 "settings.save" => SettingsSave(req),
+                "meta.get" => Ok(Meta()),
                 "quickParse" => QuickParse(req),
                 "sync.status" => Ok(SyncStatus()),
                 "sync.login" => SyncLogin(req),
@@ -63,6 +64,27 @@ internal sealed class AgentCore
                 _ => Fail($"未知命令：{req.Cmd}"),
             };
         }
+    }
+
+    // MARK: - 全局元数据
+
+    /// <summary>
+    /// 全局业务常量：分类、优先级文案、本周边界。
+    ///
+    /// 客户端（Swift）不再自己写一份分类表和 priorityName——
+    /// 以前两边各写各的，改一次要改 8 个地方，漏一处就出现文案不一致。
+    /// 这里的值来自 DayBar.Core（唯一来源）。
+    /// </summary>
+    private MetaDTO Meta()
+    {
+        return new MetaDTO
+        {
+            Categories = DayBarMeta.Categories.ToList(),
+            PriorityNames = DayBarMeta.PriorityNames.ToList(),
+            Today = DayBarMeta.Today.ToString("yyyy-MM-dd"),
+            WeekStart = DayBarMeta.WeekStart.ToString("yyyy-MM-dd"),
+            WeekEnd = DayBarMeta.WeekEnd.ToString("yyyy-MM-dd"),
+        };
     }
 
     // MARK: - 任务

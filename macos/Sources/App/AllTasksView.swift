@@ -10,6 +10,8 @@ import SwiftUI
 
 struct AllTasksView: View {
     @ObservedObject var client: DayBarClient
+    /// 全局业务常量（分类表、优先级文案）：agent 连上后才有值，变了要重画。
+    @ObservedObject private var meta = DayBarMeta.shared
     /// 分类筛选：「全部」或「工作」/「学习」/「生活」/「个人」
     @Binding var filterCategory: String
     /// 是否显示已完成
@@ -20,7 +22,9 @@ struct AllTasksView: View {
     /// 已展开子任务的任务 id。按 task.id 记，任务列表重新加载后展开状态不丢。
     @State private var expandedIds: Set<Int64> = []
 
-    static let categoryOptions = ["全部", "工作", "学习", "生活", "个人"]
+    /// 分类筛选项：「全部」+ agent 给出的分类列表。
+    /// 分类表只有一份来源（Core 的 DayBarMeta，经 meta.get 下发）。
+    static var categoryOptions: [String] { ["全部"] + DayBarMeta.shared.categories }
 
     init(client: DayBarClient,
          filterCategory: Binding<String>,
@@ -342,27 +346,10 @@ private struct AllTasksRow: View {
 
 // MARK: - 时间文案
 
+// 日期格式与文案统一走 DayBarFormat（唯一一处）。
 private enum TaskTime {
-    static let clock = formatter("HH:mm")
-    static let short = formatter("M月d日 HH:mm")
-    static let full = formatter("yyyy年M月d日 HH:mm")
-
-    private static func formatter(_ format: String) -> DateFormatter {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "zh_CN")
-        f.dateFormat = format
-        return f
-    }
-
     /// 截止时间的相对写法：今天/明天/昨天 + 时刻，更远的日期给月日。
     static func deadline(_ date: Date) -> String {
-        let cal = Calendar.current
-        if cal.isDateInToday(date) { return "今天 " + clock.string(from: date) }
-        if cal.isDateInTomorrow(date) { return "明天 " + clock.string(from: date) }
-        if cal.isDateInYesterday(date) { return "昨天 " + clock.string(from: date) }
-        if cal.component(.year, from: date) == cal.component(.year, from: Date()) {
-            return short.string(from: date)
-        }
-        return full.string(from: date)
+        DayBarFormat.deadlineText(date)
     }
 }

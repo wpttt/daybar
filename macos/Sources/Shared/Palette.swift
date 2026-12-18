@@ -74,21 +74,40 @@ enum Palette {
 
     /// 分类色（与 Windows 端 CategoryColor 一致）。
     ///
+    /// 下标对应全局分类表的顺序（Core 的 DayBarMeta，经 meta.get 下发）：
+    /// 0 工作 / 1 学习 / 2 生活 / 3 个人。
+    ///
     /// 「学习」在 macOS 上单独调浅了一档：原来的 #B02724 太深，
     /// 小圆点几乎看不清，也不好和红色的「逾期」标记区分。
     /// （Windows 端仍用深色，两端这一项暂不一致。）
+    ///
+    /// 这里按**下标**取色而不是按分类名匹配：分类名只有一份来源（meta.get），
+    /// Swift 侧不再写死「工作/学习/生活/个人」这些字面量。
+    private static let categoryColors: [(light: UInt32, dark: UInt32)] = [
+        (0x2563EB, 0x5B8DEF),   // 工作
+        (0xD9534F, 0xF07A72),   // 学习
+        (0x0E9F6E, 0x3FC192),   // 生活
+        (0xF08A3C, 0xFFA45C),   // 个人
+    ]
+
+    /// 浅底填充（分类色块背景），下标同上。
+    private static let categoryLightColors: [(light: UInt32, dark: UInt32)] = [
+        (0xC6D9FF, 0x2A3450),   // 工作
+        (0xF5CAC6, 0x4A2A2A),   // 学习
+        (0xD3F0E4, 0x1E4237),   // 生活
+        (0xFBE7CE, 0x4A3722),   // 个人
+    ]
+
     static func category(_ name: String) -> Color {
-        switch name {
-        case "工作": return dynamic(light: 0x2563EB, dark: 0x5B8DEF)
-        case "学习": return dynamic(light: 0xD9534F, dark: 0xF07A72)
-        case "生活": return dynamic(light: 0x0E9F6E, dark: 0x3FC192)
-        case "个人": return dynamic(light: 0xF08A3C, dark: 0xFFA45C)
-        default: return text3
+        guard let idx = DayBarMeta.shared.index(of: name), categoryColors.indices.contains(idx) else {
+            return text3
         }
+        let c = categoryColors[idx]
+        return dynamic(light: c.light, dark: c.dark)
     }
 
-    /// 四个分类的固定顺序（与 Windows 端一致）。
-    static let categoryNames = ["工作", "学习", "生活", "个人"]
+    /// 四个分类的固定顺序：全局分类表（Core 的 DayBarMeta，经 meta.get 下发）。
+    static var categoryNames: [String] { DayBarMeta.shared.categories }
 
     /// 优先级色：0 高（红）/ 1 中（琥珀）/ 2 低（灰）。
     static func priority(_ p: Int) -> Color {
@@ -101,13 +120,11 @@ enum Palette {
 
     /// 浅底填充（分类色块背景）。
     static func categoryLight(_ name: String) -> Color {
-        switch name {
-        case "工作": return dynamic(light: 0xC6D9FF, dark: 0x2A3450)
-        case "学习": return dynamic(light: 0xF5CAC6, dark: 0x4A2A2A)
-        case "生活": return dynamic(light: 0xD3F0E4, dark: 0x1E4237)
-        case "个人": return dynamic(light: 0xFBE7CE, dark: 0x4A3722)
-        default: return grayLight
+        guard let idx = DayBarMeta.shared.index(of: name), categoryLightColors.indices.contains(idx) else {
+            return grayLight
         }
+        let c = categoryLightColors[idx]
+        return dynamic(light: c.light, dark: c.dark)
     }
 
     /// 按深浅模式给一个基础色。
@@ -149,7 +166,7 @@ struct PriorityLabel: View {
     let priority: Int
 
     var body: some View {
-        Text(priority == 0 ? "高" : (priority == 1 ? "中" : "低"))
+        Text(DayBarMeta.shared.priorityName(priority))
             .font(Palette.font(10, weight: .medium))
             .foregroundStyle(Palette.priority(priority))
     }
