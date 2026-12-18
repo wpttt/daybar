@@ -47,6 +47,16 @@ struct AllTasksView: View {
             }
         }
         .background(Palette.bg)
+        // 排序结果由 agent 算（tasks.sorted），筛选条件变了要重新拉。
+        .onChange(of: filterCategory) { _, _ in Task { await refreshSorted() } }
+        .onChange(of: showDone) { _, _ in Task { await refreshSorted() } }
+        .task {
+            await refreshSorted()
+        }
+    }
+
+    private func refreshSorted() async {
+        await client.reloadSorted(category: filterCategory, includeDone: showDone)
     }
 
     // MARK: 工具条
@@ -165,24 +175,10 @@ struct AllTasksView: View {
 
     // MARK: 筛选与排序
 
+    /// 列表内容：由 agent 按当前筛选条件排好序（tasks.sorted）。
+    /// 排序规则在 Core 的 TaskQuery.Sorted 里，Swift 侧不再自己排一遍。
     private var visibleTasks: [TaskDTO] {
-        let filtered = client.tasks.filter { task in
-            let matchCategory = (filterCategory == "全部" || task.category == filterCategory)
-            let matchDone = showDone || !task.isDone
-            return matchCategory && matchDone
-        }
-        return filtered.sorted(by: Self.orderedBefore)
-    }
-
-    /// 未完成在前 → 优先级高在前 → 有截止时间在前 → 截止时间由近到远。
-    static func orderedBefore(_ a: TaskDTO, _ b: TaskDTO) -> Bool {
-        if a.isDone != b.isDone { return !a.isDone }
-        if a.priority != b.priority { return a.priority < b.priority }
-        let aDue = a.deadline
-        let bDue = b.deadline
-        if (aDue != nil) != (bDue != nil) { return aDue != nil }
-        if let aDue, let bDue, aDue != bDue { return aDue < bDue }
-        return a.id < b.id
+        client.sortedTasks
     }
 
     private func toggleExpanded(_ id: Int64) {

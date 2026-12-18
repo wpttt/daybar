@@ -119,6 +119,12 @@ enum UnixSocketError: LocalizedError {
 final class DayBarClient: ObservableObject {
     @Published private(set) var connected = false
     @Published private(set) var tasks: [TaskDTO] = []
+    /// 六个分组的任务（由 agent 计算，见 tasks.grouped）。
+    @Published private(set) var groups: [TaskGroupDTO] = []
+    /// 「全部任务」页的排序结果（由 agent 计算，见 tasks.sorted）。
+    @Published private(set) var sortedTasks: [TaskDTO] = []
+    /// 「全部任务」页当前的筛选条件：任务变化时要按同样的条件重新拉排序结果。
+    private(set) var sortedFilter = (category: "全部", includeDone: true)
     @Published private(set) var settings = SettingsDTO()
     @Published private(set) var syncStatus = SyncStatusDTO(state: "disabled")
     @Published private(set) var conflicts: [ConflictDTO] = []
@@ -282,6 +288,10 @@ final class DayBarClient: ObservableObject {
         switch event {
         case "tasks.changed":
             await reloadTasks()
+            // 分组与排序是 agent 算的，任务变了要重新拉，
+            // 否则菜单栏/全部任务页会显示旧的分界与顺序。
+            await reloadGroups()
+            await reloadSorted(category: sortedFilter.category, includeDone: sortedFilter.includeDone)
         case "settings.changed":
             await reloadSettings()
         case "sync.status":
@@ -336,6 +346,8 @@ final class DayBarClient: ObservableObject {
         // 然后突然变成正常颜色——就是那种一闪而过、很难复现的视觉抖动。
         await reloadMeta()
         await reloadTasks()
+        await reloadGroups()
+        await reloadSorted(category: sortedFilter.category, includeDone: sortedFilter.includeDone)
         await reloadSettings()
         await reloadSync()
     }
@@ -349,6 +361,43 @@ final class DayBarClient: ObservableObject {
             let v = try await call("meta.get")
             if let m = v.decode(MetaDTO.self) {
                 DayBarMeta.shared.update(from: m)
+            }
+        } catch { lastError = error.localizedDescription }
+    }
+
+    /// 拉取分组的任务。
+    ///
+    /// 分组规则在 Core 的 TaskQuery.Grouped 里，与小组件快照、Windows 常驻条同一份实现。
+    /// Swift 侧原来自己分一遍（MenuTaskList），两边的分组边界迟早会不一致。
+    ///
+    /// - Parameters:
+    ///   - doneLimit: 「已完成」组最多取几条；0 = 不限。
+    ///   - includeDone: 是否包含「已完成」组。菜单栏待办列表不要它（默认 false）；
+    ///                   含「已完成」的完整分组由小组件快照走另一条路产出。
+    func reloadGroups(doneLimit: Int = 20, includeDone: Bool = false) async {
+        do {
+            let v = try await call("tasks.grouped", [
+                "doneLimit": .of(doneLimit),
+                "includeDone": .of(includeDone),
+            ])
+            if let g = v.decode(TaskGroupsDTO.self) {
+                groups = g.groups
+            }
+        } catch { lastError = error.localizedDescription }
+    }
+
+    /// 拉取「全部任务」页的扁平列表（按分类筛选 + 可选含已完成 + 固定排序）。
+    ///
+    /// 排序规则在 Core 的 TaskQuery.Sorted 里，Swift 侧原来自己排一遍。
+    func reloadSorted(category: String, includeDone: Bool) async {
+        sortedFilter = (category, includeDone)
+        do {
+            let v = try await call("tasks.sorted", [
+                "category": .of(category),
+                "includeDone": .of(includeDone),
+            ])
+            if let l = v.decode(TaskListDTO.self) {
+                sortedTasks = l.tasks
             }
         } catch { lastError = error.localizedDescription }
     }

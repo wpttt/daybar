@@ -106,6 +106,27 @@ struct MetaDTO: Codable {
     var weekEnd: String = ""
 }
 
+// MARK: - 分组与排序（由 agent 计算，Swift 只渲染）
+
+/// 一个任务分组（key 供客户端判断语义，title 直接显示）。
+struct TaskGroupDTO: Codable, Identifiable {
+    var key: String
+    var title: String
+    var tasks: [TaskDTO] = []
+
+    var id: String { key }
+}
+
+/// tasks.grouped 的返回。
+struct TaskGroupsDTO: Codable {
+    var groups: [TaskGroupDTO] = []
+}
+
+/// tasks.sorted 的返回。
+struct TaskListDTO: Codable {
+    var tasks: [TaskDTO] = []
+}
+
 // MARK: - 同步状态
 
 struct SyncStatusDTO: Codable {

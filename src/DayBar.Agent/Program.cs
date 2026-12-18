@@ -292,29 +292,19 @@ internal static class Program
     /// <summary>
     /// 组装小组件快照的六个分组，顺序与 Windows 常驻条一致（src/DayBar/Views/SidebarWindow.cs:577-582）。
     /// 原来只有四组，逾期与「7 天后到期」的任务在小组件上一个都看不到。
+    ///
+    /// 分组规则统一走 Core 的 TaskQuery.Grouped —— 与 <c>tasks.grouped</c> 命令
+    /// 同一份实现，客户端不再自己分一遍。
     /// </summary>
     private static List<TaskGroupDTO> BuildGroups(MainViewModel vm)
     {
-        return new List<TaskGroupDTO>
+        return TaskQuery.Grouped(vm, 20).Select(g => new TaskGroupDTO
         {
-            Group("today", "今日到期", vm.Today),
-            Group("week", "本周内", vm.ThisWeek),
-            Group("later", "以后到期", vm.Later),
-            Group("recent", "待安排", vm.Recent),
-            Group("overdue", "逾期", vm.Overdue),
-            Group("done", "已完成", vm.Done.Take(20)),
-        };
-    }
-
-    private static TaskGroupDTO Group(string key, string title, IEnumerable<TaskItem> tasks)
-    {
-        return new TaskGroupDTO
-        {
-            Key = key,
-            Title = title,
+            Key = g.Key,
+            Title = g.Title,
             // 与 IPC 的 task.list 共用同一份 TaskDTO（Swift 侧 Codable 忽略多余字段）。
-            Tasks = tasks.Select(AgentCore.ToDto).ToList(),
-        };
+            Tasks = g.Tasks.Select(AgentCore.ToDto).ToList(),
+        }).ToList();
     }
 
     private static void ExecuteWidgetCommand(MainViewModel vm, AgentCore core, WidgetCommand cmd)

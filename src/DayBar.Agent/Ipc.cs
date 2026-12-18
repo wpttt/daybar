@@ -134,6 +134,18 @@ internal sealed class MetaDTO
     [JsonPropertyName("weekEnd")] public string WeekEnd { get; set; } = "";
 }
 
+/// <summary>tasks.grouped 的返回：六个分组。</summary>
+internal sealed class TaskGroupsDTO
+{
+    [JsonPropertyName("groups")] public List<TaskGroupDTO> Groups { get; set; } = new();
+}
+
+/// <summary>tasks.sorted 的返回：排好序的扁平列表。</summary>
+internal sealed class TaskListDTO
+{
+    [JsonPropertyName("tasks")] public List<TaskDTO> Tasks { get; set; } = new();
+}
+
 /// <summary>JSON 工具：序列化选项与 epoch 毫秒换算。</summary>
 internal static class IpcJson
 {

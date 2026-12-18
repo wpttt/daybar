@@ -42,6 +42,8 @@ internal sealed class AgentCore
             return req.Cmd switch
             {
                 "tasks.list" => Ok(TaskList()),
+                "tasks.grouped" => Ok(TasksGrouped(req)),
+                "tasks.sorted" => Ok(TasksSorted(req)),
                 "tasks.add" => TasksAdd(req),
                 "tasks.update" => TasksUpdate(req),
                 "tasks.toggleDone" => TasksToggleDone(req),
@@ -93,6 +95,42 @@ internal sealed class AgentCore
     {
         // 读内存里的列表（MainViewModel 已在数据变化时 Reload）
         return _vm.Tasks.Select(ToDto).ToList();
+    }
+
+    /// <summary>
+    /// 六个分组的任务列表（今日到期 / 本周内 / 以后到期 / 待安排 / 逾期 / 已完成）。
+    ///
+    /// 分组规则在 Core 的 TaskQuery.Grouped 里，与小组件快照同一份实现，
+    /// 客户端（Swift）不再自己分一遍。
+    /// </summary>
+    private TaskGroupsDTO TasksGrouped(IpcRequest req)
+    {
+        // doneLimit 缺省 20；显式传 0 表示不限。
+        var doneLimit = (int)(ReadLongOrNull(req, "doneLimit") ?? 20);
+        // 菜单栏待办列表不要「已完成」组。
+        var includeDone = ReadBool(req, "includeDone", true);
+        var groups = TaskQuery.Grouped(_vm, doneLimit, includeDone);
+        return new TaskGroupsDTO
+        {
+            Groups = groups.Select(g => new TaskGroupDTO
+            {
+                Key = g.Key,
+                Title = g.Title,
+                Tasks = g.Tasks.Select(ToDto).ToList(),
+            }).ToList(),
+        };
+    }
+
+    /// <summary>
+    /// 「全部任务」页的扁平列表：按分类筛选 + 可选包含已完成 + 固定排序。
+    /// 排序规则在 Core 的 TaskQuery.Sorted 里。
+    /// </summary>
+    private TaskListDTO TasksSorted(IpcRequest req)
+    {
+        var category = ReadString(req, "category");
+        var includeDone = ReadBool(req, "includeDone", true);
+        var tasks = TaskQuery.Sorted(_vm.Tasks, category, includeDone);
+        return new TaskListDTO { Tasks = tasks.Select(ToDto).ToList() };
     }
 
     private IpcResponse TasksAdd(IpcRequest req)
@@ -458,5 +496,32 @@ internal sealed class AgentCore
         if (el.ValueKind == JsonValueKind.String && long.TryParse(el.GetString(), out var v))
             return v;
         return 0;
+    }
+
+    /// <summary>读整型参数；没有这个参数时返回 null（区别于「显式传 0」）。</summary>
+    private static long? ReadLongOrNull(IpcRequest req, string key)
+    {
+        var args = Args(req);
+        if (args == null || !args.Value.TryGetProperty(key, out var el))
+            return null;
+        if (el.ValueKind == JsonValueKind.Number)
+            return el.GetInt64();
+        if (el.ValueKind == JsonValueKind.String && long.TryParse(el.GetString(), out var v))
+            return v;
+        return null;
+    }
+
+    /// <summary>读布尔参数；缺省时用 <paramref name="fallback"/>。</summary>
+    private static bool ReadBool(IpcRequest req, string key, bool fallback)
+    {
+        var args = Args(req);
+        if (args == null || !args.Value.TryGetProperty(key, out var el))
+            return fallback;
+        if (el.ValueKind == JsonValueKind.True) return true;
+        if (el.ValueKind == JsonValueKind.False) return false;
+        if (el.ValueKind == JsonValueKind.String && bool.TryParse(el.GetString(), out var v))
+            return v;
+        if (el.ValueKind == JsonValueKind.Number) return el.GetInt64() != 0;
+        return fallback;
     }
 }

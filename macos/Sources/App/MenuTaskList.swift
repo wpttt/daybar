@@ -2,7 +2,8 @@ import SwiftUI
 
 // 菜单栏左键弹出的待办列表。
 //
-// 分组规则与小组件快照（agent 侧的 BuildGroups）保持一致：
+// 分组由 agent 计算（tasks.grouped），规则在 Core 的 TaskQuery.Grouped 里，
+// 与小组件快照、Windows 常驻条同一份实现：
 //   今日到期 —— 有截止时间、截止日就是今天、且还没过期
 //   本周内   —— 截止日在今天之后 7 天内，或无截止但「最近完成」的软期限在 7 天内
 //   以后到期 —— 有截止时间、且在 7 天之后（或没填具体时刻）
@@ -92,7 +93,7 @@ struct MenuTaskList: View {
     private var list: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(groups, id: \.title) { group in
+                ForEach(groups) { group in
                     Text(group.title)
                         .font(Palette.font(10, weight: .semibold))
                         .foregroundStyle(Palette.text3)
@@ -190,63 +191,13 @@ struct MenuTaskList: View {
 
     // MARK: - 数据
 
-    private struct Group {
-        let title: String
-        let tasks: [TaskDTO]
-    }
-
     private var pending: [TaskDTO] {
         client.tasks.filter { !$0.isDone }
     }
 
-    private var groups: [Group] {
-        let cal = Calendar.current
-        let today = cal.startOfDay(for: Date())
-        let weekEnd = cal.date(byAdding: .day, value: 7, to: today) ?? today
-
-        func day(_ ms: Int64?) -> Date? {
-            guard let ms else { return nil }
-            return cal.startOfDay(for: Date(timeIntervalSince1970: Double(ms) / 1000))
-        }
-
-        var todayTasks: [TaskDTO] = []
-        var weekTasks: [TaskDTO] = []
-        var laterTasks: [TaskDTO] = []
-        var recentTasks: [TaskDTO] = []
-        var overdueTasks: [TaskDTO] = []
-
-        for t in pending {
-            let due = day(t.dueAt)
-            let soft = day(t.softDue)
-            if t.isOverdue {
-                // 逾期单独成组（与 Windows 常驻条一致）。原来逾期任务既不进「今日到期」
-                // 也不进「本周内」，在菜单栏里直接消失了。
-                overdueTasks.append(t)
-            } else if t.hasDeadline, let due {
-                if due == today {
-                    todayTasks.append(t)
-                } else if due > today && due <= weekEnd {
-                    weekTasks.append(t)
-                } else if due > weekEnd {
-                    laterTasks.append(t)
-                }
-            } else if t.hasDeadline {
-                // 勾了「有截止时间」但没填具体时刻：与 Windows 的「以后到期」一致
-                laterTasks.append(t)
-            } else if let soft, soft <= weekEnd {
-                weekTasks.append(t)
-            } else {
-                recentTasks.append(t)
-            }
-        }
-
-        var result: [Group] = []
-        if !todayTasks.isEmpty { result.append(Group(title: "今日到期", tasks: todayTasks)) }
-        if !weekTasks.isEmpty { result.append(Group(title: "本周内", tasks: weekTasks)) }
-        if !laterTasks.isEmpty { result.append(Group(title: "以后到期", tasks: laterTasks)) }
-        if !recentTasks.isEmpty { result.append(Group(title: "待安排", tasks: recentTasks)) }
-        if !overdueTasks.isEmpty { result.append(Group(title: "逾期", tasks: overdueTasks)) }
-        return result
+    /// 分组：agent 算好的（tasks.grouped），空组直接不显示。
+    private var groups: [TaskGroupDTO] {
+        client.groups.filter { !$0.tasks.isEmpty }
     }
 
     // MARK: - 交互
