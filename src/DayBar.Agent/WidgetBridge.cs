@@ -103,7 +103,6 @@ internal sealed class WidgetBridge
             try
             {
                 var path = AgentPaths.WidgetCommandsPath;
-                Log.Info($"widget poll path={path} exists={File.Exists(path)}");
                 if (!File.Exists(path))
                     return;
 
@@ -116,7 +115,6 @@ internal sealed class WidgetBridge
                 try
                 {
                     var json = File.ReadAllText(claimed);
-                    Log.Info($"widget commands: {json}");
                     cmds = JsonSerializer.Deserialize<List<WidgetCommand>>(json, WidgetJson.Options);
                     Log.Info($"widget commands parsed: {cmds?.Count ?? -1}");
                 }
@@ -164,20 +162,7 @@ internal sealed class TaskGroupDTO
 {
     [JsonPropertyName("key")] public string Key { get; set; } = "";
     [JsonPropertyName("title")] public string Title { get; set; } = "";
-    [JsonPropertyName("tasks")] public List<WidgetTaskDTO> Tasks { get; set; } = new();
-}
-
-/// <summary>小组件里的单条任务（只带渲染需要的字段）。</summary>
-internal sealed class WidgetTaskDTO
-{
-    [JsonPropertyName("id")] public long Id { get; set; }
-    [JsonPropertyName("uid")] public string Uid { get; set; } = "";
-    [JsonPropertyName("title")] public string Title { get; set; } = "";
-    [JsonPropertyName("category")] public string Category { get; set; } = "";
-    [JsonPropertyName("priority")] public int Priority { get; set; }
-    [JsonPropertyName("hasDeadline")] public bool HasDeadline { get; set; }
-    [JsonPropertyName("dueAt")] public long? DueAt { get; set; }
-    [JsonPropertyName("isDone")] public bool IsDone { get; set; }
+    [JsonPropertyName("tasks")] public List<TaskDTO> Tasks { get; set; } = new();
 }
 
 /// <summary>扩展 → 主程序的命令。</summary>

@@ -43,9 +43,9 @@ internal sealed class FakeDayBarServer : IDisposable
             if (q >= 0)
             { path = target[..q]; query = target[(q + 1)..]; }
             if (method == "POST" && path == "/auth/register")
-                return (200, AuthJson());
+                return (200, AuthJson(body));
             if (method == "POST" && path == "/auth/login")
-                return (200, AuthJson());
+                return (200, AuthJson(body));
             if (method == "GET" && path == "/sync/pull")
                 return Pull(query);
             if (method == "POST" && path == "/sync/push")
@@ -58,14 +58,31 @@ internal sealed class FakeDayBarServer : IDisposable
         }
     }
 
-    private static string AuthJson()
+    private static string AuthJson(string? body)
     {
+        // 不同邮箱视为不同账号：客户端「换账号」的清理逻辑靠 user_id 变化触发。
+        // （push/pull 仍是全局的，不做用户隔离——这里只需要 user_id 能区分。）
+        var email = "user@example.com";
+        if (!string.IsNullOrEmpty(body))
+        {
+            try
+            {
+                var parsed = JsonNode.Parse(body) as JsonObject;
+                var fromBody = parsed?["email"]?.GetValue<string>();
+                if (!string.IsNullOrEmpty(fromBody))
+                    email = fromBody;
+            }
+            catch
+            {
+                // 请求体不是预期 JSON：退回默认账号。
+            }
+        }
         var node = new JsonObject
         {
-            ["user_id"] = "u1",
-            ["email"] = "user@example.com",
+            ["user_id"] = "u:" + email,
+            ["email"] = email,
             ["display_name"] = "测试用户",
-            ["token"] = "tok-u1",
+            ["token"] = "tok:" + email,
             ["expires_at"] = DateTimeOffset.UtcNow.AddDays(90).ToUnixTimeSeconds(),
         };
         return node.ToJsonString();

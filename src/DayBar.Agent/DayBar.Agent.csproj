@@ -28,4 +28,9 @@
     <ProjectReference Include="..\DayBar.Core\DayBar.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- AgentServer / IpcRequest 等是 internal，测试工程需要直接用 -->
+    <InternalsVisibleTo Include="DayBar.Tests" />
+  </ItemGroup>
+
 </Project>

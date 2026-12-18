@@ -141,8 +141,16 @@ public class SyncService : IDisposable
         var lastUserId = _sync.LoadLastUserId();
         if (!string.IsNullOrEmpty(lastUserId) && lastUserId != userId)
         {
-            _store.ClearSyncState();
+            // 1) 旧账号未推送的本地修改先归档（可找回），不能静默丢弃。
+            var archived = _sync.ArchiveAllPending("account-switch");
+            // 2) 旧账号的本地业务数据连同同步状态一起清空。只清 sync_state/outbox 是不够的：
+            //    那些行会以「从未同步」（版本 0）被 EnqueueBootstrap 引导上传到新账号（跨账号泄露）。
+            _store.WipeForAccountSwitch();
             _sync.SaveCursor(0);
+            if (archived > 0)
+                _events.RaiseConflict("account", lastUserId, $"account-switch: {archived} 条未推送修改已归档");
+            // 3) 通知界面重读（任务与账号级设置已清空）。
+            _events.RaiseDataChanged();
         }
         _sync.SaveLastUserId(userId);
 
@@ -426,13 +434,17 @@ public class SyncService : IDisposable
                         // upsert 确认：记录服务端最新版本；delete 确认无需版本（本地行与 sync_state 已删）。
                         if (op.Kind == "upsert" && r.Version is long v)
                             _store.SetEntityVersion(op.Entity, op.EntityId, v);
-                        _sync.RemoveOutboxForEntity(op.Entity, op.EntityId);
+                        // 只确认「不比这条新」的 outbox 行：推送飞行期间用户可能又编辑了同一实体，
+                        // 那条更新的行必须保留（否则这次编辑被静默丢弃），并把它的 base_version
+                        // 提到服务器刚返回的版本，避免下一轮被误判冲突。
+                        long? newBase = op.Kind == "upsert" ? r.Version : 0;
+                        _sync.AckOutboxEntity(op.Entity, op.EntityId, op.RowId, op.CreatedAtText, newBase);
                         break;
 
                     case "invalid":
                         // 服务端拒收（字段非法/超长）：终态。归档后丢弃，避免同批死循环。
                         _sync.ArchiveConflict(op.Entity, op.EntityId, op.Payload, null, "invalid: " + r.Detail);
-                        _sync.RemoveOutboxForEntity(op.Entity, op.EntityId);
+                        _sync.AckOutboxEntity(op.Entity, op.EntityId, op.RowId, op.CreatedAtText, null);
                         _events.RaiseConflict(op.Entity, op.EntityId, "invalid: " + r.Detail);
                         break;
 
@@ -468,21 +480,26 @@ public class SyncService : IDisposable
     /// <summary>conflict 结果落地：应用服务器快照（或接受服务器侧删除），本地内容归档进 sync_conflicts。</summary>
     private void ApplyConflict(OutboxOp op, PushOpResult r)
     {
+        // 剩余（更新的）outbox 行的新 base_version：null = 不动（服务器版本未知）。
+        long? newBase;
         if (r.ServerSnapshot is null)
         {
             // 服务器侧实体已不存在（他机删除/服务端重置）：接受删除，本地内容归档可找回。
             _store.ApplyServerDelete(op.Entity, op.EntityId);
             _sync.ArchiveConflict(op.Entity, op.EntityId, op.Payload, null, "server-deleted");
+            newBase = 0; // 服务器已无该实体：后续本地编辑按 insert 推送
         }
         else
         {
             _sync.ArchiveConflict(op.Entity, op.EntityId, op.Payload, r.ServerSnapshot, "conflict");
+            newBase = null;
             using var doc = JsonDocument.Parse(r.ServerSnapshot);
             var root = doc.RootElement; // {version, data}
             if (root.TryGetProperty("version", out var ve) && ve.ValueKind == JsonValueKind.Number
                 && root.TryGetProperty("data", out var dataEl))
             {
                 var version = ve.GetInt64();
+                newBase = version;
                 if (op.Entity == "task")
                 {
                     var dto = SyncJson.FromElement<ServerTaskDto>(dataEl);
@@ -495,7 +512,7 @@ public class SyncService : IDisposable
                 }
             }
         }
-        _sync.RemoveOutboxForEntity(op.Entity, op.EntityId);
+        _sync.AckOutboxEntity(op.Entity, op.EntityId, op.RowId, op.CreatedAtText, newBase);
     }
 
     private async Task<List<(OutboxOp op, PushOpResult result)>> PushBatchAsync(List<OutboxOp> ops, CancellationToken ct)

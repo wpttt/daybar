@@ -9,9 +9,6 @@ namespace DayBar.Agent;
 /// </summary>
 internal static class AgentPaths
 {
-    /// <summary>主 bundle id（与 macos/build.sh 中的 APP_ID 保持一致）。</summary>
-    public const string AppBundleId = "top.daybar.app";
-
     /// <summary>小组件 bundle id。小组件沙盒后 HOME 被重定向到它的容器目录，
     /// 主程序写这里、小组件读这里，两边指向同一个文件。</summary>
     public const string WidgetBundleId = "top.daybar.app.widget";

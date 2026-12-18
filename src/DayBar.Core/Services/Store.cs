@@ -524,7 +524,8 @@ public class Store
         }
     }
 
-    private static void AddParams(SqliteCommand cmd, TaskItem t)
+    /// <summary>绑定任务字段参数。本地写入带提醒状态；服务器来的变更不带（提醒状态是设备本地的）。</summary>
+    private static void AddParams(SqliteCommand cmd, TaskItem t, bool includeReminder = true)
     {
         cmd.Parameters.AddWithValue("$t", t.Title);
         cmd.Parameters.AddWithValue("$n", t.Notes ?? "");
@@ -539,6 +540,7 @@ public class Store
         cmd.Parameters.AddWithValue("$dn", t.IsDone ? 1 : 0);
         cmd.Parameters.AddWithValue("$da", (object?)t.DoneAt?.ToString("o") ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$ca", t.CreatedAt.ToString("o"));
+        if (!includeReminder) return;
         cmd.Parameters.AddWithValue("$ra", (object?)t.RemindedAt?.ToString("o") ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$rs", t.RemindedStage);
     }
@@ -595,6 +597,7 @@ public class Store
     {
         using var c = Open();
         using var tx = c.BeginTransaction();
+        var task = SyncJson.FromDto(dto, uid);
         long id;
         using (var sel = c.CreateCommand())
         {
@@ -613,7 +616,8 @@ public class Store
                     VALUES($u,$t,$n,$c,$p,$pr,$h,$s,$d,$sd,$rr,$dn,$da,$ca);
                     SELECT last_insert_rowid();
                     """;
-                AddTaskParams(cmd, uid, dto);
+                AddParams(cmd, task, includeReminder: false);
+                cmd.Parameters.AddWithValue("$u", uid);
                 id = (long)(cmd.ExecuteScalar() ?? 0L);
             }
         }
@@ -631,51 +635,15 @@ public class Store
                 // 提醒状态是设备本地的，服务器上的值属于另一台设备。
                 // 覆盖过去等于「别的设备提醒过，本机就别提醒了」——
                 // 这正是 2026-12「Windows 端响过、mac 端毫无反应」的根因。
-                AddTaskParams(cmd, uid, dto);
+                AddParams(cmd, task, includeReminder: false);
                 cmd.Parameters.AddWithValue("$id", id);
                 cmd.ExecuteNonQuery();
             }
         }
-        // 子任务整组替换（按服务器快照）；本地 id 重建，uid 保留服务器值。
-        using (var d = c.CreateCommand())
-        {
-            d.Transaction = tx;
-            d.CommandText = "DELETE FROM subtasks WHERE task_id=$id";
-            d.Parameters.AddWithValue("$id", id);
-            d.ExecuteNonQuery();
-        }
-        foreach (var s in dto.Subtasks ?? new List<ServerSubtaskDto>())
-        {
-            using var cmd = c.CreateCommand();
-            cmd.Transaction = tx;
-            cmd.CommandText = "INSERT INTO subtasks(uid,task_id,title,is_done,done_at) VALUES($u,$tid,$ti,$i,$da)";
-            cmd.Parameters.AddWithValue("$u", string.IsNullOrEmpty(s.Uid) ? SyncJson.NewUid() : s.Uid);
-            cmd.Parameters.AddWithValue("$tid", id);
-            cmd.Parameters.AddWithValue("$ti", s.Title ?? "");
-            cmd.Parameters.AddWithValue("$i", s.IsDone ? 1 : 0);
-            cmd.Parameters.AddWithValue("$da", (object?)(s.DoneAt is null ? null : SyncJson.ParseDate(s.DoneAt)?.ToString("o")) ?? DBNull.Value);
-            cmd.ExecuteNonQuery();
-        }
+        // 子任务整组替换（按服务器快照）；本地 id 重建，uid 保留服务器值（空 uid 由 SaveSubtasks 补一个）。
+        SaveSubtasks(c, tx, id, task);
         SetEntityVersion(c, tx, "task", uid, version);
         tx.Commit();
-    }
-
-    private static void AddTaskParams(SqliteCommand cmd, string uid, ServerTaskDto dto)
-    {
-        cmd.Parameters.AddWithValue("$u", uid);
-        cmd.Parameters.AddWithValue("$t", dto.Title ?? "");
-        cmd.Parameters.AddWithValue("$n", dto.Notes ?? "");
-        cmd.Parameters.AddWithValue("$c", string.IsNullOrEmpty(dto.Category) ? "工作" : dto.Category);
-        cmd.Parameters.AddWithValue("$p", dto.Priority);
-        cmd.Parameters.AddWithValue("$pr", (object?)dto.Project ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$h", dto.HasDeadline ? 1 : 0);
-        cmd.Parameters.AddWithValue("$s", (object?)SyncJson.ParseDate(dto.StartAt)?.ToString("o") ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$d", (object?)SyncJson.ParseDate(dto.DueAt)?.ToString("o") ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$sd", (object?)SyncJson.ParseDate(dto.SoftDue)?.ToString("o") ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$rr", (object?)dto.RepeatRule ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$dn", dto.IsDone ? 1 : 0);
-        cmd.Parameters.AddWithValue("$da", (object?)SyncJson.ParseDate(dto.DoneAt)?.ToString("o") ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$ca", (object?)SyncJson.ParseDate(dto.CreatedAt)?.ToString("o") ?? DateTime.Now.ToString("o"));
     }
 
     /// <summary>应用服务器删除：按 uuid 删本地行与同步状态（未同步过的本地行不受影响）。</summary>
@@ -777,17 +745,36 @@ public class Store
         return GetEntityVersion(c, null, entity, entityId);
     }
 
-    /// <summary>换账号时清空同步版本状态与待推队列（游标由调用方重置）。
-    /// 不清业务表：本地任务本身保留，由新账号的全量拉取覆盖。</summary>
-    public void ClearSyncState()
+    /// <summary>
+    /// 换账号时清空旧账号的本地业务数据与同步状态（游标由调用方重置）。
+    ///
+    /// 业务表必须一起清：否则旧账号的任务/设置会以「从未同步」（版本 0）被引导上传到新账号
+    /// （跨账号数据泄露）。旧账号未推送的本地修改由调用方先归档进 sync_conflicts。
+    /// 设备级（外观）设置属于本机，保留不动；账号级设置键（<see cref="SyncJson.AccountLevelSettings"/>）
+    /// 随账号清空，新账号的数据由 cursor=0 的全量拉取带回来。
+    /// </summary>
+    public void WipeForAccountSwitch()
     {
         using var c = Open();
         using var tx = c.BeginTransaction();
         using (var cmd = c.CreateCommand())
         {
             cmd.Transaction = tx;
-            cmd.CommandText = "DELETE FROM sync_state; DELETE FROM outbox;";
+            // subtasks 有 ON DELETE CASCADE（Open() 里 foreign_keys=ON），这里仍显式清一次，
+            // 免得历史库没开外键时留下孤儿行。
+            cmd.CommandText = "DELETE FROM subtasks; DELETE FROM tasks; DELETE FROM sync_state; DELETE FROM outbox;";
             cmd.ExecuteNonQuery();
+        }
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = "DELETE FROM settings WHERE k=$k";
+            var p = cmd.Parameters.Add("$k", SqliteType.Text);
+            foreach (var key in SyncJson.AccountLevelSettings)
+            {
+                p.Value = key;
+                cmd.ExecuteNonQuery();
+            }
         }
         tx.Commit();
     }

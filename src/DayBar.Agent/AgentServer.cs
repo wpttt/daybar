@@ -43,6 +43,15 @@ internal sealed class AgentServer : IDisposable
         _listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         _listener.Bind(new UnixDomainSocketEndPoint(socketPath));
         _listener.Listen(16);
+
+        // 同机其他用户不该能连上 agent（它能读写全部任务与同步凭据）：
+        // 把 socket 文件权限收到 0600。Windows 没有 Unix 权限位，进程本身在用户会话里，跳过。
+        if (!OperatingSystem.IsWindows())
+        {
+            try
+            { File.SetUnixFileMode(socketPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); }
+            catch (Exception ex) { Log.Err("SocketChmod", ex); }
+        }
     }
 
     public void Start()
@@ -145,8 +154,15 @@ internal sealed class AgentServer : IDisposable
         private readonly Socket _socket;
         private readonly AgentServer _server;
         private readonly Thread _thread;
-        private readonly byte[] _buf = new byte[8192];
+        /// <summary>初始读缓冲；单行超过它时按需翻倍，上限 <see cref="MaxLineBytes"/>。</summary>
+        private const int InitialBufferBytes = 8192;
+
+        /// <summary>单行上限：正常命令远小于它，超过即视为坏客户端并丢弃该行。</summary>
+        private const int MaxLineBytes = 1024 * 1024;
+
+        private byte[] _buf = new byte[InitialBufferBytes];
         private int _bufLen;
+        private bool _discarding; // 正在丢弃一条超长行（直到下一个 \n 为止）
 
         public Client(Socket socket, AgentServer server)
         {
@@ -182,10 +198,22 @@ internal sealed class AgentServer : IDisposable
             {
                 while (true)
                 {
-                    var n = _socket.Receive(_buf);
+                    // 必须接着上次剩下的字节继续收：原来每次都从偏移 0 收并覆盖残留，
+                    // 于是任何跨包（>8KB）的行都会被截断成半行，命令永远解析失败。
+                    if (_bufLen == _buf.Length && !GrowBuffer())
+                    {
+                        // 缓冲已到上限且仍没有换行：这条行超长，丢弃到下一个 \n，
+                        // 保留连接与后续行的分帧。
+                        _bufLen = 0;
+                        _discarding = true;
+                        Log.Info($"ipc line exceeds {MaxLineBytes} bytes, discarded");
+                        Send(Reply(new IpcResponse { Ok = false, Error = "命令过长" }));
+                    }
+
+                    var n = _socket.Receive(_buf, _bufLen, _buf.Length - _bufLen, SocketFlags.None);
                     if (n <= 0)
                         break;
-                    _bufLen = n;
+                    _bufLen += n;
 
                     foreach (var line in ExtractLines())
                     {
@@ -206,6 +234,15 @@ internal sealed class AgentServer : IDisposable
             }
         }
 
+        /// <summary>缓冲写满时扩容；已达上限返回 false。</summary>
+        private bool GrowBuffer()
+        {
+            if (_buf.Length >= MaxLineBytes)
+                return false;
+            Array.Resize(ref _buf, Math.Min(_buf.Length * 2, MaxLineBytes));
+            return true;
+        }
+
         /// <summary>从缓冲区里取出所有完整的行（以 \n 结尾），剩余部分留在缓冲里。</summary>
         private List<byte[]> ExtractLines()
         {
@@ -215,7 +252,12 @@ internal sealed class AgentServer : IDisposable
             {
                 if (_buf[i] != 0x0A)
                     continue;
-                if (i > start)
+                if (_discarding)
+                {
+                    // 超长行的尾巴：整行丢弃，恢复正常解析
+                    _discarding = false;
+                }
+                else if (i > start)
                 {
                     // 注意：必须把内容拷出来，new byte[n] 只是零填充
                     var line = new byte[i - start];

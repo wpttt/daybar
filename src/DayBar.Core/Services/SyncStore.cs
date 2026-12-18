@@ -33,6 +33,9 @@ public class OutboxOp
     public long BaseVersion { get; set; }
     public string? Payload { get; set; }        // JSON 快照（delete 为 null）
     public DateTime CreatedAt { get; set; }
+    /// <summary>库里的 created_at 原文（o 格式）。确认 outbox 时要按「与折叠一致的顺序」
+    /// 判定哪些行不比被确认的那条新，必须用原文做字符串比较，不能经 DateTime 往返。</summary>
+    public string CreatedAtText { get; set; } = "";
 }
 
 public enum SyncStatus
@@ -77,12 +80,18 @@ public class SyncStore
         var d = _store.LoadSettings();
         if (!d.TryGetValue("sync.userId", out var userId) || string.IsNullOrEmpty(userId))
             return null;
+        var storedToken = d.TryGetValue("sync.token", out var t) ? t : "";
+        var token = SecretStore.Unprotect("sync.token", storedToken);
+        // 旧版本留下的明文 token：顺手改成受保护形式。
+        // sync.* 不属于账号级设置，这里不会产生 outbox，也就不会被推上服务器。
+        if (token.Length > 0 && !SecretStore.IsProtected(storedToken))
+            _store.SaveSettings(new Dictionary<string, string> { ["sync.token"] = SecretStore.Protect("sync.token", token) });
         return new SyncAccount
         {
             UserId = userId,
             Email = d.TryGetValue("sync.email", out var e) ? e : "",
             DisplayName = d.TryGetValue("sync.displayName", out var n) ? n : "",
-            Token = d.TryGetValue("sync.token", out var t) ? t : "",
+            Token = token,
             ExpiresAt = long.TryParse(d.TryGetValue("sync.expiresAt", out var x) ? x : "", out var exp) ? exp : 0,
         };
     }
@@ -94,13 +103,14 @@ public class SyncStore
             ["sync.userId"] = account.UserId,
             ["sync.email"] = account.Email,
             ["sync.displayName"] = account.DisplayName ?? "",
-            ["sync.token"] = account.Token,
+            ["sync.token"] = SecretStore.Protect("sync.token", account.Token),
             ["sync.expiresAt"] = account.ExpiresAt.ToString(System.Globalization.CultureInfo.InvariantCulture),
         });
     }
 
     public void ClearAccount()
     {
+        SecretStore.Forget("sync.token");
         _store.SaveSettings(new Dictionary<string, string>
         {
             ["sync.userId"] = "",
@@ -171,19 +181,10 @@ public class SyncStore
                 BaseVersion = r.GetInt64(5),
                 Payload = r.IsDBNull(6) ? null : r.GetString(6),
                 CreatedAt = DateTime.Parse(r.GetString(7), null, System.Globalization.DateTimeStyles.RoundtripKind),
+                CreatedAtText = r.GetString(7),
             });
         }
         return list;
-    }
-
-    /// <summary>按幂等 op_id 删除已确认的 outbox 行。</summary>
-    public void RemoveOutbox(string opId)
-    {
-        using var c = _store.OpenShared();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "DELETE FROM outbox WHERE op_id=$op";
-        cmd.Parameters.AddWithValue("$op", opId);
-        cmd.ExecuteNonQuery();
     }
 
     public int OutboxCount()
@@ -237,20 +238,66 @@ public class SyncStore
                 BaseVersion = r.GetInt64(5),
                 Payload = r.IsDBNull(6) ? null : r.GetString(6),
                 CreatedAt = DateTime.Parse(r.GetString(7), null, System.Globalization.DateTimeStyles.RoundtripKind),
+                CreatedAtText = r.GetString(7),
             });
         }
         return list;
     }
 
-    /// <summary>实体确认（ok/invalid/conflict 终态）后清掉它全部 outbox 行（含被折叠的旧操作）。</summary>
-    public void RemoveOutboxForEntity(string entity, string entityId)
+    /// <summary>
+    /// 确认实体的一条 outbox 操作（ok / invalid / conflict 终态）。
+    ///
+    /// 只删除「不比被确认的那条新」的行：顺序与 <see cref="LoadOutboxCollapsed"/> 一致
+    /// （created_at 后 rowid）。推送在飞行期间用户可能又编辑了同一实体，那条更新的行必须保留，
+    /// 否则这次编辑会被静默丢弃（数据丢失）。
+    /// </summary>
+    /// <param name="newBaseVersion">
+    /// 剩余（更新的）行的新 base_version：传服务器刚返回的版本号；传 0 表示服务器侧已不存在该实体
+    /// （后续编辑按 insert 推送）；传 null 表示不动 base_version（服务器版本未知的非法操作）。
+    /// </param>
+    public void AckOutboxEntity(string entity, string entityId, long rowId, string createdAtText,
+        long? newBaseVersion)
     {
         using var c = _store.OpenShared();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "DELETE FROM outbox WHERE entity=$e AND entity_id=$ei";
-        cmd.Parameters.AddWithValue("$e", entity);
-        cmd.Parameters.AddWithValue("$ei", entityId);
-        cmd.ExecuteNonQuery();
+        using var tx = c.BeginTransaction();
+        using (var del = c.CreateCommand())
+        {
+            del.Transaction = tx;
+            // created_at 是定长 o 格式文本，同一时区下字典序即时间序（与折叠排序一致）。
+            del.CommandText = """
+                DELETE FROM outbox WHERE entity=$e AND entity_id=$ei
+                AND (created_at < $ca OR (created_at = $ca AND rowid <= $rid))
+                """;
+            del.Parameters.AddWithValue("$e", entity);
+            del.Parameters.AddWithValue("$ei", entityId);
+            del.Parameters.AddWithValue("$ca", createdAtText);
+            del.Parameters.AddWithValue("$rid", rowId);
+            del.ExecuteNonQuery();
+        }
+        if (newBaseVersion is long bv)
+        {
+            using var upd = c.CreateCommand();
+            upd.Transaction = tx;
+            upd.CommandText = """
+                UPDATE outbox SET base_version=$bv
+                WHERE entity=$e AND entity_id=$ei AND base_version < $bv
+                """;
+            upd.Parameters.AddWithValue("$e", entity);
+            upd.Parameters.AddWithValue("$ei", entityId);
+            upd.Parameters.AddWithValue("$bv", bv);
+            upd.ExecuteNonQuery();
+        }
+        tx.Commit();
+    }
+
+    /// <summary>把当前全部待推操作归档进 sync_conflicts（换账号前调用），返回归档条数。
+    /// 旧账号未推送的本地修改不能静默丢弃：归档后仍可在设置页查看/导出。</summary>
+    public int ArchiveAllPending(string reason)
+    {
+        var ops = LoadOutbox(int.MaxValue);
+        foreach (var op in ops)
+            ArchiveConflict(op.Entity, op.EntityId, op.Payload, null, reason);
+        return ops.Count;
     }
 
     /// <summary>冲突/非法操作归档：本地版本内容 + 服务器快照，供用户事后找回。</summary>

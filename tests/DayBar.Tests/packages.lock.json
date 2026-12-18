@@ -144,6 +144,12 @@
           "xunit.extensibility.core": "[2.9.3]"
         }
       },
+      "daybar-agent": {
+        "type": "Project",
+        "dependencies": {
+          "DayBar.Core": "[1.0.0, )"
+        }
+      },
       "daybar.core": {
         "type": "Project",
         "dependencies": {

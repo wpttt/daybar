@@ -24,6 +24,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\DayBar.Core\DayBar.Core.csproj" />
+    <!-- agent 的 IPC 读循环要有回归测试（见 AgentIpcTests.cs） -->
+    <ProjectReference Include="..\..\src\DayBar.Agent\DayBar.Agent.csproj" />
   </ItemGroup>
 
   <ItemGroup>

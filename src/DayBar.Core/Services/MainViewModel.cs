@@ -162,12 +162,14 @@ public class MainViewModel
         Sync?.RequestSoon();
     }
 
-    /// <summary>云同步拉取落地后由 App 调度到 UI 线程：重读设置与任务并刷新界面。</summary>
+    /// <summary>云同步拉取落地后由 App 调度到 UI 线程：重读设置与任务并刷新界面。
+    /// 必须用 ReloadFromStore：用户把任务删空并同步后库为空，若走 Reload() 会重新灌示例任务，
+    /// 示例任务随后又被引导上传到服务器（删空操作被复活）。</summary>
     public void SyncReload()
     {
         Settings.Load(Store);
         Settings.Apply();
-        Reload();
+        ReloadFromStore();
         NotifySettings();
     }
 
@@ -198,15 +200,6 @@ public class MainViewModel
     public IEnumerable<TaskItem> Done => Tasks.Where(t => t.IsDone)
         .OrderByDescending(t => t.DoneAt ?? t.CreatedAt);
 
-    /// <summary>某天被任务覆盖（跨天任务在它经过的每一天都出现）。含已完成，日历上要留痕。</summary>
-    public IEnumerable<TaskItem> ForDate(DateTime date)
-    {
-        var d = date.Date;
-        return Tasks.Where(t =>
-            t.SpanFrom.HasValue && t.SpanTo.HasValue
-            && t.SpanFrom.Value.Date <= d && d <= t.SpanTo.Value.Date);
-    }
-
     /// <summary>勾选/取消子任务并落库（子任务表每次整体重写，直接走 UpdateTask）。</summary>
     public void ToggleSubtask(TaskItem t, Subtask s)
     {
@@ -219,24 +212,6 @@ public class MainViewModel
         Update(draft);
     }
 
-    public IEnumerable<TaskItem> InRange(DateTime start, int days)
-    {
-        for (int i = 0; i < days; i++)
-            foreach (var t in ForDate(start.AddDays(i)))
-                yield return t;
-    }
-
     public int CountDoneOn(DateTime d) =>
         Tasks.Count(t => t.IsDone && t.DoneAt.HasValue && t.DoneAt.Value.Date == d.Date);
-
-    public IEnumerable<TaskItem> Filtered
-    {
-        get
-        {
-            var q = FilterCategory == "全部" ? Tasks : Tasks.Where(t => t.Category == FilterCategory);
-            if (!ShowDone)
-                q = q.Where(t => !t.IsDone);
-            return q.OrderBy(t => t.IsDone).ThenBy(t => t.Priority).ThenBy(t => t.HasDeadline ? 1 : 0).ThenBy(t => t.DueAt);
-        }
-    }
 }

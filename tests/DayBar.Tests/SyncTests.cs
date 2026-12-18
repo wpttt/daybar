@@ -373,4 +373,154 @@ public class SyncTests
         Assert.Single(ops);
         Assert.Equal("remindEnabled", ops[0].EntityId);
     }
+
+    /// <summary>
+    /// 确认 outbox 只能删掉「不比被确认的那条新」的行：推送飞行期间新增的编辑必须保留，
+    /// 否则这次编辑会被静默丢弃（数据丢失）。保留下来的行 base_version 提到服务器刚返回的版本，
+    /// 下一轮才不会把同一份本地状态误判成冲突。
+    /// </summary>
+    [Fact]
+    public void AckOutboxEntity_KeepsNewerRows_AndBumpsTheirBaseVersion()
+    {
+        using var temp = new TempDirectory();
+        var store = new Store(temp.DirectoryPath);
+        var sync = new SyncStore(store);
+
+        sync.Enqueue(new OutboxOp
+        {
+            OpId = "older", Entity = "task", EntityId = "t1", Kind = "upsert",
+            BaseVersion = 0, Payload = "old", CreatedAt = DateTime.Now.AddMinutes(-2),
+        });
+        sync.Enqueue(new OutboxOp
+        {
+            OpId = "acked", Entity = "task", EntityId = "t1", Kind = "upsert",
+            BaseVersion = 0, Payload = "mid", CreatedAt = DateTime.Now.AddMinutes(-1),
+        });
+        sync.Enqueue(new OutboxOp
+        {
+            OpId = "newer", Entity = "task", EntityId = "t1", Kind = "upsert",
+            BaseVersion = 0, Payload = "new", CreatedAt = DateTime.Now,
+        });
+        // 引导快照：入队最晚（rowid 最大）但时间戳更早 → 在折叠次序里比 acked 旧，必须一并确认删除。
+        sync.Enqueue(new OutboxOp
+        {
+            OpId = "snap", Entity = "task", EntityId = "t1", Kind = "upsert",
+            BaseVersion = 0, Payload = "snap", CreatedAt = DateTime.Now.AddMinutes(-5),
+        });
+
+        var acked = sync.LoadOutbox(int.MaxValue).Single(o => o.OpId == "acked");
+        sync.AckOutboxEntity("task", "t1", acked.RowId, acked.CreatedAtText, 42);
+
+        var kept = Assert.Single(sync.LoadOutbox(int.MaxValue));
+        Assert.Equal("newer", kept.OpId);
+        Assert.Equal(42, kept.BaseVersion);
+
+        // 再确认最新一条 → 该实体的 outbox 行全部清除。
+        sync.AckOutboxEntity("task", "t1", kept.RowId, kept.CreatedAtText, 43);
+        Assert.Equal(0, sync.OutboxCount());
+    }
+
+    /// <summary>
+    /// 换账号：旧账号未推送的修改先归档（可找回），本地业务数据连同同步状态一起清空；
+    /// 设备级（外观）设置保留。只清 sync_state/outbox 是不够的——那些行会以「从未同步」
+    /// （版本 0）被引导上传到新账号。
+    /// </summary>
+    [Fact]
+    public void AccountSwitch_ArchivesPendingOps_AndWipesOldAccountData()
+    {
+        using var temp = new TempDirectory();
+        var store = new Store(temp.DirectoryPath);
+        var sync = new SyncStore(store);
+
+        var t = new TaskItem { Title = "旧账号的任务" };
+        store.InsertTask(t);
+        store.SaveSettings(new Dictionary<string, string> { ["remindEnabled"] = "0", ["fontScale"] = "1.3" });
+        store.SetEntityVersion("task", t.Uid, 5);
+        var pending = sync.OutboxCount();
+        Assert.True(pending > 0);
+
+        var archived = sync.ArchiveAllPending("account-switch");
+        Assert.Equal(pending, archived);
+        store.WipeForAccountSwitch();
+
+        Assert.Empty(store.LoadTasks());
+        Assert.Equal(0, sync.OutboxCount());
+        Assert.Equal(0, store.GetEntityVersion("task", t.Uid));
+        var settings = store.LoadSettings();
+        Assert.False(settings.ContainsKey("remindEnabled")); // 账号级键随账号清空
+        Assert.Equal("1.3", settings["fontScale"]);          // 设备级键保留
+
+        var conflict = Assert.Single(sync.ListConflicts(),
+            c => c.Reason == "account-switch" && c.EntityId == t.Uid);
+        Assert.Equal("旧账号的任务", JsonTitle(conflict.LocalPayload!));
+    }
+
+    /// <summary>
+    /// 同步落地后的刷新不得重新灌示例任务：用户把任务删空并同步后库为空，
+    /// 若走 Reload()（那是给首次启动用的）会把 7 条示例任务种回来并被引导上传，删空操作被复活。
+    /// </summary>
+    [Fact]
+    public async Task SyncReload_DoesNotResurrectSeedTasks_AfterEverythingIsDeleted()
+    {
+        using var server = new FakeDayBarServer();
+        using var a = Device.Create();
+
+        a.Store.InsertTask(new TaskItem { Title = "唯一任务" });
+        var vm = new MainViewModel(a.Store); // 库非空：构造不会灌示例
+        Assert.Single(vm.Tasks);
+
+        Assert.True((await a.Sync.RegisterAsync(server.Url, "user@example.com", "password123", null, null)).Success);
+        await a.Sync.SyncNowAsync();
+        Assert.Equal(1, server.TaskCount);
+
+        var only = a.Store.LoadTasks().Single();
+        a.Store.DeleteTask(only.Id);
+        await a.Sync.SyncNowAsync();
+        Assert.Equal(0, server.TaskCount);
+
+        vm.SyncReload();
+        Assert.Empty(vm.Tasks);
+        Assert.Empty(a.Store.LoadTasks());
+
+        await a.Sync.SyncNowAsync(); // 再同步一轮：不应有被复活的示例任务上传
+        Assert.Equal(0, server.TaskCount);
+        Assert.Equal(0, a.SyncStore.OutboxCount());
+    }
+
+    /// <summary>
+    /// 换账号端到端：A 有一条已上云的任务和一条未推送的修改，随后登出并登录 B。
+    /// 未推送的修改必须归档进 sync_conflicts，且绝不能被推上服务器（那会变成 B 的数据）。
+    /// </summary>
+    [Fact]
+    public async Task SwitchingAccount_DoesNotUploadOldAccountPendingEdits()
+    {
+        using var server = new FakeDayBarServer();
+        using var a = Device.Create();
+        using var b = Device.Create();
+
+        a.Store.InsertTask(new TaskItem { Title = "A 的任务" });
+        Assert.True((await a.Sync.RegisterAsync(server.Url, "a@example.com", "password123", null, null)).Success);
+        await a.Sync.SyncNowAsync();
+        Assert.Equal(1, server.TaskCount);
+
+        Assert.True((await b.Sync.RegisterAsync(server.Url, "b@example.com", "password123", null, null)).Success);
+        await b.Sync.SyncNowAsync();
+        Assert.Equal(1, server.TaskCount); // B 是空账号
+
+        var offline = new TaskItem { Title = "A 未推送的任务" };
+        a.Store.InsertTask(offline);
+        Assert.True(a.SyncStore.OutboxCount() > 0);
+
+        await a.Sync.LogoutAsync();
+        var login = await a.Sync.LoginAsync(server.Url, "b@example.com", "password123");
+        Assert.True(login.Success, login.Error);
+        await a.Sync.SyncNowAsync();
+
+        Assert.Null(server.TaskPayload(offline.Uid));                          // 没被推上服务器
+        Assert.DoesNotContain(a.Store.LoadTasks(), t => t.Title == "A 未推送的任务");
+        Assert.Equal(0, a.SyncStore.OutboxCount());
+        var conflict = Assert.Single(a.SyncStore.ListConflicts(),
+            c => c.Reason == "account-switch" && c.EntityId == offline.Uid);
+        Assert.Equal("A 未推送的任务", JsonTitle(conflict.LocalPayload!));
+    }
 }

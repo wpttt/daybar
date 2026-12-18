@@ -136,10 +136,10 @@ public class SidebarWindow : Window
         Content = root;
         HookPointer();
 
-        _vm.Changed += () => Dispatcher.UIThread.Post(Rebuild);
-        _vm.SettingsChanged += () => Dispatcher.UIThread.Post(() => { ApplyLook(); ApplyChrome(); ApplySize(); Rebuild(); });
+        _vm.Changed += () => QueueRebuild(full: false);
+        _vm.SettingsChanged += () => QueueRebuild(full: true);
         // 拖动设置滑块时的轻量预览：只刷新常驻条，不重建工作台，避免正在拖的滑块被换掉。
-        _vm.SettingsPreview += () => Dispatcher.UIThread.Post(() => { ApplyLook(); ApplyChrome(); ApplySize(); Rebuild(); });
+        _vm.SettingsPreview += () => QueueRebuild(full: true);
 
         Opened += (_, _) =>
         {
@@ -210,6 +210,10 @@ public class SidebarWindow : Window
     /// 自绘毛玻璃：裁桌面壁纸对应区块 + 模糊，铺在卡片最底层；模糊强度来自设置里的「模糊度」。
     /// 拿不到壁纸时退回纯色（此时模糊度会稍微改一下底色浓淡，保证滑块始终有反馈）。
     /// </summary>
+    private PixelRect _backdropRect;
+    private PixelSize _backdropScreen;
+    private double _backdropStrength = -1;
+
     private void UpdateBackdrop()
     {
         var s = _vm.Settings;
@@ -219,6 +223,7 @@ public class SidebarWindow : Window
             if (strength <= 0.02 || Bounds.Width < 40 || Bounds.Height < 40)
             {
                 _bg.Source = null;
+                _backdropStrength = -1;   // 下次开模糊时必须重新截屏
                 return;
             }
             var b = Screens.Primary?.Bounds ?? new PixelRect(0, 0, 1920, 1080);
@@ -226,7 +231,14 @@ public class SidebarWindow : Window
             var pw = (int)Math.Round(Bounds.Width * sc);
             var ph = (int)Math.Round(Bounds.Height * sc);
             var rect = new PixelRect(Position.X - b.X, Position.Y - b.Y, pw, ph);
-            var bmp = Backdrop.Render(rect, new PixelSize(b.Width, b.Height), strength);
+            var screen = new PixelSize(b.Width, b.Height);
+            // 位置/尺寸/屏幕/模糊度都没变就复用上一张：勾一下任务不该重新截屏再模糊整屏。
+            if (_backdropStrength == strength && _backdropRect == rect && _backdropScreen == screen)
+                return;
+            _backdropRect = rect;
+            _backdropScreen = screen;
+            _backdropStrength = strength;
+            var bmp = Backdrop.Render(rect, screen, strength);
             _bg.Source = bmp;
             if (bmp == null)
                 _tint.Background = Palette.BA(Palette.SidebarSurface, Math.Clamp(s.SidebarOpacity + 0.10 * strength, 0.1, 0.99));
@@ -347,6 +359,28 @@ public class SidebarWindow : Window
     }
 
     // ── 整体重建 ────────────────────────────────────────────────────────
+    private bool _rebuildQueued;
+    private bool _fullQueued;
+
+    /// <summary>
+    /// 合并同一轮 UI 消息里的多次重建请求：保存一次设置会同时触发 Changed 与 SettingsChanged，
+    /// 原来会把整条常驻条重建两遍（外加两次截屏模糊）。
+    /// </summary>
+    private void QueueRebuild(bool full)
+    {
+        _fullQueued |= full;
+        if (_rebuildQueued) return;
+        _rebuildQueued = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _rebuildQueued = false;
+            var withChrome = _fullQueued;
+            _fullQueued = false;
+            if (withChrome) { ApplyChrome(); ApplySize(); }
+            Rebuild();
+        });
+    }
+
     private void Rebuild()
     {
         var s = _vm.Settings;
@@ -629,7 +663,7 @@ public class SidebarWindow : Window
     private static string TipText(TaskItem t)
     {
         var lines = new List<string> { t.Title, "时间：" + t.RangeText, "状态：" + t.StatusText };
-        lines.Add($"优先级：{t.PriorityLabel}" + (string.IsNullOrWhiteSpace(t.Project) ? "" : $"　项目：{t.Project}"));
+        lines.Add($"优先级：{TaskLabels.PriorityLabel(t.Priority)}" + (string.IsNullOrWhiteSpace(t.Project) ? "" : $"　项目：{t.Project}"));
         if (t.Subtasks.Count > 0)
             lines.Add($"子任务：{t.Subtasks.Count(s => s.IsDone)}/{t.Subtasks.Count} 完成");
         if (!string.IsNullOrWhiteSpace(t.Notes))

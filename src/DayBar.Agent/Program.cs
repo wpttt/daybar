@@ -29,7 +29,6 @@ internal static class Program
     {
         var dataDir = ArgValue(args, "--data-dir");
         var widgetDir = ArgValue(args, "--widget-dir");
-        var foreground = args.Contains("--foreground");
 
         try
         {
@@ -142,10 +141,8 @@ internal static class Program
 
             Log.Info($"agent started, socket={AgentPaths.SocketPath}");
 
-            if (foreground)
-                WaitForExit(cts);
-            else
-                WaitForExit(cts);
+            // 无论前台还是 launchd 托管，都等到 SIGTERM/SIGINT/ProcessExit 再收尾。
+            WaitForExit(cts);
 
             cts.Cancel();
             sync.Dispose();
@@ -292,14 +289,19 @@ internal static class Program
         }
     }
 
-    /// <summary>组装小组件快照的四个分组（与 Windows 常驻条一致）。</summary>
+    /// <summary>
+    /// 组装小组件快照的六个分组，顺序与 Windows 常驻条一致（src/DayBar/Views/SidebarWindow.cs:577-582）。
+    /// 原来只有四组，逾期与「7 天后到期」的任务在小组件上一个都看不到。
+    /// </summary>
     private static List<TaskGroupDTO> BuildGroups(MainViewModel vm)
     {
         return new List<TaskGroupDTO>
         {
             Group("today", "今日到期", vm.Today),
             Group("week", "本周内", vm.ThisWeek),
+            Group("later", "以后到期", vm.Later),
             Group("recent", "待安排", vm.Recent),
+            Group("overdue", "逾期", vm.Overdue),
             Group("done", "已完成", vm.Done.Take(20)),
         };
     }
@@ -310,17 +312,8 @@ internal static class Program
         {
             Key = key,
             Title = title,
-            Tasks = tasks.Select(t => new WidgetTaskDTO
-            {
-                Id = t.Id,
-                Uid = t.Uid,
-                Title = t.Title,
-                Category = t.Category,
-                Priority = t.Priority,
-                HasDeadline = t.HasDeadline,
-                DueAt = IpcJson.Ms(t.DueAt),
-                IsDone = t.IsDone,
-            }).ToList(),
+            // 与 IPC 的 task.list 共用同一份 TaskDTO（Swift 侧 Codable 忽略多余字段）。
+            Tasks = tasks.Select(AgentCore.ToDto).ToList(),
         };
     }
 
