@@ -95,64 +95,95 @@ struct DayBarWidgetView: View {
         }
     }
 
-    // 小尺寸：只放「今日到期」，最多 3 条
+    // MARK: - 分组选取
+
+    /// 展示优先级：逾期最靠前，其余与 Windows 常驻条一致。
+    private static let order = ["overdue", "today", "week", "later", "recent", "done"]
+
+    /// 展示用的一条分组（标题取快照里的，key 当 id）。
+    private struct ShownGroup: Identifiable {
+        let id: String
+        let title: String
+        let tasks: [WidgetTask]
+    }
+
+    /// 某个分组里未完成的任务。
+    private func pendingTasks(_ key: String) -> [WidgetTask] {
+        groups.first { $0.key == key }?.tasks.filter { !$0.isDone } ?? []
+    }
+
+    private func groupTitle(_ key: String) -> String {
+        groups.first { $0.key == key }?.title ?? key
+    }
+
+    /// 按给定顺序取出有未完成任务的分组。
+    private func nonEmptyGroups(_ keys: [String]) -> [ShownGroup] {
+        keys.compactMap { key in
+            let tasks = pendingTasks(key)
+            guard !tasks.isEmpty else { return nil }
+            return ShownGroup(id: key, title: groupTitle(key), tasks: tasks)
+        }
+    }
+
+    // 小尺寸：逾期 / 今日到期 / 本周内里第一个有任务的分组，最多 3 条
     @ViewBuilder
     private var smallBody: some View {
-        let today = groups.first { $0.key == "today" }?.tasks.filter { !$0.isDone } ?? []
-        if today.isEmpty {
-            let next = groups.first { $0.key == "week" }?.tasks.filter { !$0.isDone } ?? []
-            if next.isEmpty {
-                emptyState
-            } else {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("本周内").font(.system(size: 10)).foregroundStyle(.secondary)
-                    ForEach(next.prefix(3)) { task in TaskRow(task: task, compact: true) }
-                }
+        if let first = nonEmptyGroups(["overdue", "today", "week"]).first {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(first.title).font(.system(size: 10)).foregroundStyle(.secondary)
+                ForEach(first.tasks.prefix(3)) { task in TaskRow(task: task, compact: true) }
             }
         } else {
-            VStack(alignment: .leading, spacing: 5) {
-                ForEach(today.prefix(3)) { task in TaskRow(task: task, compact: true) }
-            }
+            emptyState
         }
     }
 
-    // 中尺寸：今日到期 + 本周内。中尺寸只有 155pt 高，每组最多放 2 条，
-    // 再多就会被 WidgetKit 裁掉（底下的行会被切一半）。
+    // 中尺寸：逾期 / 今日到期 / 本周内里前两个有任务的分组，每组最多 2 条。
+    // 中尺寸只有 155pt 高，每组最多放 2 条，再多就会被 WidgetKit 裁掉（底下的行会被切一半）。
     @ViewBuilder
     private var mediumBody: some View {
+        let shown = Array(nonEmptyGroups(["overdue", "today", "week"]).prefix(2))
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(groups.prefix(2)) { group in
-                let tasks = group.tasks.filter { !$0.isDone }.prefix(2)
-                if !tasks.isEmpty {
-                    Text(group.title)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    ForEach(tasks) { task in TaskRow(task: task, compact: false) }
-                }
+            ForEach(shown) { group in
+                Text(group.title)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                ForEach(group.tasks.prefix(2)) { task in TaskRow(task: task, compact: false) }
             }
-            if groups.prefix(2).allSatisfy({ $0.tasks.filter { !$0.isDone }.isEmpty }) {
-                emptyState
-            }
+            if shown.isEmpty { emptyState }
         }
     }
 
-    // 大尺寸：四个分组全放。大尺寸 345pt 高，每组最多 3 条、「已完成」1 条，
-    // 否则最后一组会被裁掉。
+    // 大尺寸：六个分组按优先级全放，每组最多 3 条、「已完成」1 条；
+    // 总行数不超过 10、组数不超过 5，否则最后一组会被裁掉。
     @ViewBuilder
     private var largeBody: some View {
         VStack(alignment: .leading, spacing: 7) {
-            ForEach(groups) { group in
-                let tasks = group.key == "done"
-                    ? group.tasks.prefix(1)
-                    : group.tasks.filter { !$0.isDone }.prefix(3)
-                if !tasks.isEmpty {
-                    Text(group.title)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    ForEach(tasks) { task in TaskRow(task: task, compact: false) }
-                }
+            ForEach(largeGroups) { group in
+                Text(group.title)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                ForEach(group.tasks) { task in TaskRow(task: task, compact: false) }
             }
         }
+    }
+
+    private var largeGroups: [ShownGroup] {
+        var result: [ShownGroup] = []
+        var budget = 10
+        for key in Self.order {
+            guard result.count < 5, budget > 0 else { break }
+            let all = groups.first { $0.key == key }?.tasks ?? []
+            // 「已完成」组保留已完成的那条（可以取消勾选），其余组只列未完成
+            let picked = key == "done"
+                ? Array(all.prefix(1))
+                : Array(all.filter { !$0.isDone }.prefix(3))
+            guard !picked.isEmpty else { continue }
+            let take = Array(picked.prefix(budget))
+            result.append(ShownGroup(id: key, title: groupTitle(key), tasks: take))
+            budget -= take.count
+        }
+        return result
     }
 
     private var emptyState: some View {
