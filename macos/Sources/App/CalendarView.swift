@@ -337,7 +337,7 @@ struct CalendarMonthView: View {
     }
 
     private func section(_ title: String, _ items: [TaskDTO]) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        LazyVStack(alignment: .leading, spacing: 5) {
             Text("\(title) · \(items.count)")
                 .font(Palette.font(10, weight: .semibold))
                 .foregroundStyle(Palette.text3)

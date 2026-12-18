@@ -1,0 +1,229 @@
+# DayBar IPC 契约（daybar-agent ↔ 客户端）
+
+> agent 是 `src/DayBar.Agent` 编译出来的 `daybar-agent`（.NET 进程），
+> 客户端是 macOS 版的 SwiftUI 主程序（`macos/Sources/Shared/DayBarClient.swift`）。
+> 两端靠 Unix domain socket 通信，一行一条 JSON。
+
+## 1. 传输
+
+| 项 | 值 |
+|---|---|
+| 传输 | Unix domain **stream** socket |
+| 路径 | `~/Library/Application Support/DayBar/agent.sock`（权限 `0600`；agent 可用 `--data-dir` 覆盖） |
+| 编码 | UTF-8，一行一个 JSON 对象，`\n` 结尾 |
+
+请求：
+
+```json
+{"id": 1, "cmd": "tasks.list", "args": {}}
+```
+
+响应：
+
+```json
+{"id": 1, "ok": true, "data": ...}
+{"id": 1, "ok": false, "error": "任务不存在：42"}
+```
+
+事件（agent 主动推，**没有 `id`**）：
+
+| 事件 | payload | 客户端该做什么 |
+|---|---|---|
+| `tasks.changed` | 无 | 重新拉任务、分组、排序、统计、日历、甘特 |
+| `settings.changed` | 无 | 重新拉 `settings.get` |
+| `sync.status` | 无 | 重新拉 `sync.status` |
+| `widget.changed` | 无 | `WidgetCenter.reloadAllTimelines()` |
+| `conflict` | `ConflictDTO` | 重新拉 `conflicts.list` |
+| `reminder` | `ReminderEventDTO` | 弹系统通知 |
+
+时间字段一律是 **epoch 毫秒**（`long?`，`null` = 未填）。
+JSON 属性名是显式 camelCase（`IpcJson.Options` 的 `PropertyNamingPolicy = null`，靠 `[JsonPropertyName]`）。
+
+## 2. 改契约的规矩
+
+**只允许新增命令与新增字段**，不改既有命令名、参数名、返回字段名。
+客户端的 `Codable` 会忽略它不认识的字段，所以新增字段对老客户端是安全的。
+
+业务规则只在 `src/DayBar.Core` 一份，agent 只做 DTO 转换与 IPC；
+客户端拿到的是**算好的结果**，不再自己做第二遍过滤 / 排序 / 分组 / 日期语义。
+
+## 3. 命令总表
+
+### 3.1 任务
+
+| 命令 | args | 返回 |
+|---|---|---|
+| `tasks.list` | — | `TaskDTO[]` |
+| `tasks.grouped` | `{doneLimit?: int = 20, includeDone?: bool = true}` | `TaskGroupsDTO` |
+| `tasks.sorted` | `{category?: string = "全部", includeDone?: bool = true}` | `TaskListDTO` |
+| `tasks.stats` | — | `TaskStatsDTO` |
+| `tasks.calendar` | `{month: "yyyy-MM"}` | `CalendarDTO` |
+| `tasks.gantt` | `{from: long, to: long}` | `GanttDTO` |
+| `tasks.add` | `{task: TaskDTO}` | 新任务 `id` |
+| `tasks.update` | `{task: TaskDTO}` | — |
+| `tasks.toggleDone` | `{id: long}` | — |
+| `tasks.remove` | `{id: long}` | — |
+| `tasks.toggleSubtask` | `{taskId: long, subtaskId: long}` | — |
+
+### 3.2 设置与元数据
+
+| 命令 | args | 返回 |
+|---|---|---|
+| `settings.get` | — | `SettingsDTO` |
+| `settings.save` | `{settings: SettingsDTO}` | — |
+| `meta.get` | — | `MetaDTO` |
+| `quickParse` | `{text: string}` | `QuickParseDTO` |
+
+### 3.3 同步 / 冲突 / 杂项
+
+| 命令 | args | 返回 |
+|---|---|---|
+| `sync.status` | — | `SyncStatusDTO` |
+| `sync.login` | `{serverUrl, email, password, inviteCode?}` | — |
+| `sync.register` | `{serverUrl, email, password, displayName?, inviteCode?}` | — |
+| `sync.logout` | — | — |
+| `sync.now` | — | — |
+| `conflicts.list` | — | `ConflictDTO[]` |
+| `export.ics` | — | 文件路径 |
+| `backup` | — | 文件路径 |
+| `dataDir` | — | 数据目录路径 |
+| `ping` | — | `"pong"` |
+
+## 4. 本轮新增的命令（Swift 削薄，批 1~5）
+
+这 6 个命令是「把 Swift 侧的业务逻辑下沉到 Core」的产物。
+规则实现分别在 Core 的 `DayBarMeta` / `TaskQuery` / `TaskStats` / `CalendarQuery` / `GanttQuery`。
+
+### 4.1 `meta.get` → `MetaDTO`
+
+全局业务常量（分类表、优先级文案、本周边界）。
+
+```json
+{
+  "categories": ["工作", "学习", "生活", "个人"],
+  "priorityNames": ["高", "中", "低"],
+  "today": "2026-12-18",
+  "weekStart": "2026-12-15",
+  "weekEnd": "2026-12-21"
+}
+```
+
+日期格式 `yyyy-MM-dd`；`weekStart` 是周一。
+
+### 4.2 `tasks.grouped` → `TaskGroupsDTO`
+
+六个分组，顺序固定：今日到期 / 本周内 / 以后到期 / 待安排 / 逾期 / 已完成。
+
+```json
+{ "groups": [ { "key": "today", "title": "今日到期", "tasks": [TaskDTO] } ] }
+```
+
+- `doneLimit`：`「已完成」`组最多取几条，`0` = 不限（默认 20）。
+- `includeDone`：是否包含 `「已完成」`组。菜单栏待办列表传 `false`。
+- 规则与小组件快照、Windows 常驻条**同一份**（Core 的 `TaskQuery.Grouped`）。
+
+### 4.3 `tasks.sorted` → `TaskListDTO`
+
+「全部任务」页的扁平列表。
+
+```json
+{ "tasks": [TaskDTO] }
+```
+
+- `category`：`"全部"` 或某个分类名。
+- `includeDone`：是否包含已完成的任务。
+- 排序规则（Core 的 `TaskQuery.Sorted`）：未完成 → 优先级高 → 有截止时间 → 截止时间由近到远 → id。
+
+### 4.4 `tasks.stats` → `TaskStatsDTO`
+
+汇总统计：复盘页的 KPI / 近 7 天完成 / 分类占比 / 最近完成，
+以及「已完成」页的列表、菜单栏的待办计数。
+
+```json
+{
+  "doneCount": 10,
+  "overdueCount": 0,
+  "pendingCount": 7,
+  "week": [ { "dayKey": 1733875200000, "count": 0 } ],
+  "categories": [ { "name": "工作", "count": 5 } ],
+  "done": [TaskDTO],
+  "recentDone": [TaskDTO]
+}
+```
+
+- `week`：最近 7 天（含今天），**从最早的一天排起**，最后一项是今天。
+  `dayKey` 是该自然日零点的 epoch 毫秒（客户端按它还原成 Date 来显示星期几）。
+- `categories`：固定分类在前（只列有数的），其余按名字（Ordinal）排在后面。
+- `done`：全部已完成的任务，按完成时刻倒序（没有完成时刻的老数据排最后）。
+- `recentDone`：最近完成的 8 条（只含有完成时刻的）。
+- 规则在 Core 的 `TaskStats`。
+
+### 4.5 `tasks.calendar` → `CalendarDTO`
+
+按天聚合好的日历数据。
+
+```json
+{
+  "month": "2026-12",
+  "summary": { "pending": 7, "overdue": 0 },
+  "days": [ {
+    "dayKey": 1733875200000,
+    "items": [ { "task": TaskDTO, "from": 1733875200000, "to": 1733875200000, "isMultiDay": false } ],
+    "bars":  [ { "task": TaskDTO, "from": 1733875200000, "to": 1733904000000 } ]
+  } ]
+}
+```
+
+- 窗口 = 月初前 6 天 ~ 月初后 41 天（盖得住 6 周 × 7 天的网格）。
+- `dayKey` / `from` / `to` 都是**本地自然日零点**的 epoch 毫秒，客户端按它当键查表。
+
+### 4.6 `tasks.gantt` → `GanttDTO`
+
+时间窗里可见的任务条，按分类分组。
+
+```json
+{
+  "groups": [ {
+    "category": "工作",
+    "rows": [ { "task": TaskDTO, "from": 3, "to": 5, "isPoint": false } ]
+  } ]
+}
+```
+
+- `from` / `to` 是**相对时间窗左端的天偏移**，不是毫秒。
+- `isPoint`：只是一个小方点（没有截止时间的任务）。
+
+## 5. 既有 DTO
+
+### `TaskDTO`
+
+```
+id, uid, title, notes, category, priority, project?,
+hasDeadline, startAt?, dueAt?, softDue?, isDone, doneAt?, createdAt?, subtasks[]
+```
+
+- `uid` 是跨设备稳定的身份（同步用），`id` 只在本机有效。
+- `hasDeadline = false` 表示「最近完成即可」，不设截止。
+- `startAt` / `dueAt` / `softDue` / `doneAt` / `createdAt` 都是 epoch 毫秒或 `null`。
+
+### `SubtaskDTO`
+
+```
+id, uid, title, isDone, doneAt?
+```
+
+其余 DTO（`SettingsDTO` / `SyncStatusDTO` / `ConflictDTO` / `QuickParseDTO` /
+`ReminderEventDTO` / `MetaDTO`）见 `src/DayBar.Agent/Ipc.cs`，
+对应 Swift 侧同名结构在 `macos/Sources/Shared/Models.swift`。
+
+## 6. 小组件文件契约（不随 IPC 变）
+
+WidgetKit 扩展读的是 agent 写下的两个文件，路径与字段**不因上面的改动而变化**：
+
+- `~/Library/Containers/top.daybar.app.widget/Data/Library/Application Support/DayBar/widget-snapshot.json`
+  → `{updatedAt, groups: [{key, title, tasks}]}`
+- `~/Library/Containers/top.daybar.app.widget/Data/Library/Application Support/DayBar/widget-commands.json`
+  → `{op: "toggleDone" | "openTask", id, uid}`
+
+分组 key/title 固定为
+`today 今日到期 / week 本周内 / later 以后到期 / recent 待安排 / overdue 逾期 / done 已完成`。

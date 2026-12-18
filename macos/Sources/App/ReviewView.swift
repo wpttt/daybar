@@ -2,16 +2,17 @@ import SwiftUI
 
 // 「回顾与总结」（对齐 Windows 端 ReviewPage）。
 //
-// 所有统计都从 `client.tasks` 现算，不额外建表：
+// 所有统计都由 agent 算好（tasks.stats，规则在 Core 的 TaskStats 里）：
 //   · KPI：完成数 / 逾期数 / 待办数
 //   · 近 7 天完成柱状图（矩形自绘，Y 轴按峰值等比缩放）
 //   · 时间分布环形图（Path.addArc 画弧段 + 图例）
 //   · 最近完成的任务明细
+//
+// 以前这些全是**写在 body 里现算**的：光柱状图就是 7 遍全量遍历，
+// 分类占比、待办数、逾期数各再来一遍——每重绘一次就全表扫一次。
 
 struct ReviewView: View {
     @ObservedObject var client: DayBarClient
-    /// 全局业务常量（分类表、优先级文案）：agent 连上后才有值，变了要重画。
-    @ObservedObject private var meta = DayBarMeta.shared
 
     var body: some View {
         ScrollView {
@@ -56,28 +57,22 @@ struct ReviewView: View {
     }
 
     // MARK: 统计
+    //
+    // 下面每一个都是从 client.stats 里直接读现成的值——body 里不再有任何
+    // O(任务数) 的计算。
 
-    private var doneTasks: [TaskDTO] { client.tasks.filter(\.isDone) }
-    private var doneCount: Int { doneTasks.count }
-    private var overdueCount: Int { client.tasks.filter(\.isOverdue).count }
-    private var pendingCount: Int { client.tasks.filter { !$0.isDone }.count }
+    private var doneCount: Int { client.stats.doneCount }
+    private var overdueCount: Int { client.stats.overdueCount }
+    private var pendingCount: Int { client.stats.pendingCount }
 
     /// 最近 7 天（含今天）每天完成的数量。
+    ///
+    /// 按天分桶是 agent 做的（Core 的 TaskStats），这里只把「自然日零点」
+    /// 还原成 Date 拿来显示星期几。
     private var weekDays: [DayCount] {
-        let cal = Calendar.current
-        let startOfToday = cal.startOfDay(for: Date())
-        var result: [DayCount] = []
-        for offset in stride(from: 6, through: 0, by: -1) {
-            guard let day = cal.date(byAdding: .day, value: -offset, to: startOfToday),
-                  let next = cal.date(byAdding: .day, value: 1, to: day)
-            else { continue }
-            let count = doneTasks.reduce(0) { partial, task in
-                guard let at = Epoch.date(task.doneAt) else { return partial }
-                return (at >= day && at < next) ? partial + 1 : partial
-            }
-            result.append(DayCount(day: day, count: count))
+        client.stats.week.map {
+            DayCount(day: DayBarFormat.date(ms: $0.dayKey), count: $0.count)
         }
-        return result
     }
 
     private var weekTotal: Int { weekDays.reduce(0) { $0 + $1.count } }
@@ -85,31 +80,11 @@ struct ReviewView: View {
 
     /// 按分类统计已完成任务；固定顺序 工作/学习/生活/个人，其余按名字排在后面。
     private var categorySlices: [CategorySlice] {
-        var counts: [String: Int] = [:]
-        for task in doneTasks { counts[task.category, default: 0] += 1 }
-
-        let known = DayBarMeta.shared.categories
-        var result: [CategorySlice] = []
-        for name in known {
-            if let count = counts[name], count > 0 {
-                result.append(CategorySlice(name: name, count: count))
-            }
-        }
-        let extras = counts.keys.filter { !known.contains($0) }.sorted()
-        for name in extras {
-            if let count = counts[name], count > 0 {
-                result.append(CategorySlice(name: name, count: count))
-            }
-        }
-        return result
+        client.stats.categories.map { CategorySlice(name: $0.name, count: $0.count) }
     }
 
-    private var recentDone: [TaskDTO] {
-        let sorted = doneTasks
-            .filter { $0.doneAt != nil }
-            .sorted { ($0.doneAt ?? 0) > ($1.doneAt ?? 0) }
-        return Array(sorted.prefix(8))
-    }
+    /// 最近完成的 8 条（agent 已经排好序）。
+    private var recentDone: [TaskDTO] { client.stats.recentDone }
 
     // MARK: 明细表
 

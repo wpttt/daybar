@@ -146,6 +146,43 @@ internal sealed class TaskListDTO
     [JsonPropertyName("tasks")] public List<TaskDTO> Tasks { get; set; } = new();
 }
 
+/// <summary>tasks.stats 的返回：汇总统计（复盘页 / 已完成页 / 菜单栏计数）。</summary>
+internal sealed class TaskStatsDTO
+{
+    /// <summary>已完成任务总数。</summary>
+    [JsonPropertyName("doneCount")] public int DoneCount { get; set; }
+    /// <summary>已逾期的任务数。</summary>
+    [JsonPropertyName("overdueCount")] public int OverdueCount { get; set; }
+    /// <summary>未完成任务总数。</summary>
+    [JsonPropertyName("pendingCount")] public int PendingCount { get; set; }
+    /// <summary>最近 7 天（含今天）的完成数，从最早的一天排起。</summary>
+    [JsonPropertyName("week")] public List<StatsDayDTO> Week { get; set; } = new();
+    /// <summary>已完成的分类分布（固定分类在前，其余按名字排序）。</summary>
+    [JsonPropertyName("categories")] public List<StatsCategoryDTO> Categories { get; set; } = new();
+    /// <summary>全部已完成的任务（按完成时刻倒序）。</summary>
+    [JsonPropertyName("done")] public List<TaskDTO> Done { get; set; } = new();
+    /// <summary>最近完成的若干条（只含有完成时刻的，按完成时刻倒序）。</summary>
+    [JsonPropertyName("recentDone")] public List<TaskDTO> RecentDone { get; set; } = new();
+}
+
+/// <summary>某一天的完成数。</summary>
+internal sealed class StatsDayDTO
+{
+    /// <summary>这一天的自然日零点（epoch 毫秒）。</summary>
+    [JsonPropertyName("dayKey")] public long DayKey { get; set; }
+    /// <summary>这一天完成的任务数。</summary>
+    [JsonPropertyName("count")] public int Count { get; set; }
+}
+
+/// <summary>某个分类的已完成数。</summary>
+internal sealed class StatsCategoryDTO
+{
+    /// <summary>分类名。</summary>
+    [JsonPropertyName("name")] public string Name { get; set; } = "";
+    /// <summary>该分类已完成的任务数。</summary>
+    [JsonPropertyName("count")] public int Count { get; set; }
+}
+
 /// <summary>tasks.calendar 的返回：按天聚合好的日历数据。</summary>
 internal sealed class CalendarDTO
 {

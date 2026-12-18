@@ -127,6 +127,47 @@ struct TaskListDTO: Codable {
     var tasks: [TaskDTO] = []
 }
 
+// MARK: - 汇总统计（由 agent 计算，Swift 只渲染）
+
+/// tasks.stats 的返回：复盘页的 KPI / 近 7 天完成 / 分类占比、
+/// 「已完成」页的列表、菜单栏的待办计数。
+struct TaskStatsDTO: Codable {
+    /// 已完成任务总数。
+    var doneCount: Int = 0
+    /// 已逾期的任务数。
+    var overdueCount: Int = 0
+    /// 未完成任务总数。
+    var pendingCount: Int = 0
+    /// 最近 7 天（含今天）的完成数，从最早的一天排起。
+    var week: [StatsDayDTO] = []
+    /// 已完成的分类分布。
+    var categories: [StatsCategoryDTO] = []
+    /// 全部已完成的任务（按完成时刻倒序）。
+    var done: [TaskDTO] = []
+    /// 最近完成的若干条（复盘页「任务明细」）。
+    var recentDone: [TaskDTO] = []
+}
+
+/// 某一天的完成数。
+struct StatsDayDTO: Codable, Identifiable {
+    /// 这一天的自然日零点（epoch 毫秒）。
+    var dayKey: Int64 = 0
+    /// 这一天完成的任务数。
+    var count: Int = 0
+
+    var id: Int64 { dayKey }
+}
+
+/// 某个分类的已完成数。
+struct StatsCategoryDTO: Codable, Identifiable {
+    /// 分类名。
+    var name: String = ""
+    /// 该分类已完成的任务数。
+    var count: Int = 0
+
+    var id: String { name }
+}
+
 // MARK: - 日历与甘特（由 agent 计算，Swift 只渲染）
 
 /// tasks.calendar 的返回：按天聚合好的日历数据。

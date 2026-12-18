@@ -83,7 +83,7 @@ struct MenuTaskList: View {
                     .font(Palette.font(10))
                     .foregroundStyle(Palette.orange)
             } else {
-                Text("\(pending.count)")
+                Text("\(pendingCount)")
                     .font(Palette.font(10, weight: .semibold))
                     .foregroundStyle(Palette.text3)
             }
@@ -150,7 +150,7 @@ struct MenuTaskList: View {
             Image(systemName: "checkmark.circle")
                 .font(Palette.font(18))
                 .foregroundStyle(Palette.green)
-            Text(pending.isEmpty ? "没有待办任务" : "没有到期的任务")
+            Text(pendingCount == 0 ? "没有待办任务" : "没有到期的任务")
                 .font(Palette.font(11))
                 .foregroundStyle(Palette.text3)
         }
@@ -195,9 +195,11 @@ struct MenuTaskList: View {
 
     // MARK: - 数据
 
-    private var pending: [TaskDTO] {
-        client.tasks.filter { !$0.isDone }
-    }
+    /// 未完成任务数：由 agent 算好（tasks.stats）。
+    ///
+    /// 以前这里是 `client.tasks.filter { !$0.isDone }` —— 为了在标题栏显示一个
+    /// 数字，把全部任务过滤出一份数组，每重绘一次就白扫一遍。
+    private var pendingCount: Int { client.stats.pendingCount }
 
     /// 分组：agent 算好的（tasks.grouped），空组直接不显示。
     private var groups: [TaskGroupDTO] {

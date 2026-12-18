@@ -151,6 +151,12 @@ final class DayBarClient: ObservableObject {
     @Published private(set) var sortedTasks: [TaskDTO] = []
     /// 「全部任务」页当前的筛选条件：任务变化时要按同样的条件重新拉排序结果。
     private(set) var sortedFilter = (category: "全部", includeDone: true)
+    /// 汇总统计（由 agent 计算，见 tasks.stats）：复盘页的 KPI / 近 7 天完成 /
+    /// 分类占比、「已完成」页的列表、菜单栏的待办计数。
+    ///
+    /// 以前这些统计是几个视图在 **body 里现算**的——每重绘一次就把全部任务
+    /// 重扫一遍（复盘页光柱状图就是 7 遍全量遍历）。现在算一次、读现成的。
+    @Published private(set) var stats = TaskStatsDTO()
     /// 日历数据（由 agent 按天算好，见 tasks.calendar）。键是「本地自然日零点」的 epoch 毫秒。
     @Published private(set) var calendarDays: [Int64: CalendarDayDTO] = [:]
     /// 日历顶部的统计（待办数、逾期数）。
@@ -392,6 +398,7 @@ final class DayBarClient: ObservableObject {
             // 否则菜单栏/全部任务页会显示旧的分界与顺序。
             await reloadGroups()
             await reloadSorted(category: sortedFilter.category, includeDone: sortedFilter.includeDone)
+            await reloadStats()
             // 日历与甘特同理：任务变了，跨天的区间和甘特条都要重算。
             if !calendarMonth.isEmpty {
                 await reloadCalendar(month: calendarMonth, force: true)
@@ -487,6 +494,7 @@ final class DayBarClient: ObservableObject {
         await reloadTasks()
         await reloadGroups()
         await reloadSorted(category: sortedFilter.category, includeDone: sortedFilter.includeDone)
+        await reloadStats()
         // 日历预热本月：日历视图自己也会按它要显示的月份再拉一次，
         // 这里只是让首屏打开就有数据，不至于白闪一帧空月历。
         await reloadCalendar(month: DayBarFormat.currentMonthKey())
@@ -544,6 +552,19 @@ final class DayBarClient: ObservableObject {
             ])
             if let l = v.decode(TaskListDTO.self) {
                 sortedTasks = l.tasks
+            }
+        } catch { lastError = error.localizedDescription }
+    }
+
+    /// 拉取汇总统计（复盘页 / 已完成页 / 菜单栏计数）。
+    ///
+    /// 规则在 Core 的 TaskStats 里。以前这段散在 Swift 的 ReviewView /
+    /// WorkbenchView / MenuTaskList 里，而且都写在 body 里，每次重绘都重算一遍。
+    func reloadStats() async {
+        do {
+            let v = try await call("tasks.stats")
+            if let s = v.decode(TaskStatsDTO.self) {
+                stats = s
             }
         } catch { lastError = error.localizedDescription }
     }

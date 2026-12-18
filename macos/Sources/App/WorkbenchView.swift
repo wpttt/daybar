@@ -197,11 +197,10 @@ struct DoneListView: View {
     @ObservedObject var client: DayBarClient
     var onEditTask: (TaskDTO) -> Void
 
-    private var done: [TaskDTO] {
-        client.tasks
-            .filter { $0.isDone }
-            .sorted { ($0.doneAt ?? 0) > ($1.doneAt ?? 0) }
-    }
+    /// 已完成列表：由 agent 算好并排好序（tasks.stats，规则在 Core 的 TaskStats 里）。
+    ///
+    /// 以前这里在 body 里现算：过滤一遍 + 排序一遍，每重绘一次就重算一次。
+    private var done: [TaskDTO] { client.stats.done }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

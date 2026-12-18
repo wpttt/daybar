@@ -167,7 +167,8 @@ struct AllTasksView: View {
 
     private var emptyMessage: String {
         if client.tasks.isEmpty { return "还没有任务，先添加一条吧" }
-        let hasDone = client.tasks.contains { $0.isDone }
+        // 有没有已完成的任务：由 agent 算好的计数直接看，不用再扫一遍全部任务。
+        let hasDone = client.stats.doneCount > 0
         if !showDone && hasDone { return "没有待办任务，休息一下" }
         if filterCategory != "全部" { return "「\(filterCategory)」分类下没有任务" }
         return "没有符合条件的任务"

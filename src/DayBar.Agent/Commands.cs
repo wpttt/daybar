@@ -44,6 +44,7 @@ internal sealed class AgentCore
                 "tasks.list" => Ok(TaskList()),
                 "tasks.grouped" => Ok(TasksGrouped(req)),
                 "tasks.sorted" => Ok(TasksSorted(req)),
+                "tasks.stats" => Ok(TasksStats()),
                 "tasks.calendar" => Ok(TasksCalendar(req)),
                 "tasks.gantt" => Ok(TasksGantt(req)),
                 "tasks.add" => TasksAdd(req),
@@ -133,6 +134,32 @@ internal sealed class AgentCore
         var includeDone = ReadBool(req, "includeDone", true);
         var tasks = TaskQuery.Sorted(_vm.Tasks, category, includeDone);
         return new TaskListDTO { Tasks = tasks.Select(ToDto).ToList() };
+    }
+
+    /// <summary>
+    /// 汇总统计：复盘页的 KPI / 近 7 天完成 / 分类占比 / 最近完成，
+    /// 以及「已完成」页的列表与菜单栏的待办计数。
+    ///
+    /// 规则在 Core 的 TaskStats 里。以前这些统计散在 Swift 的几个视图里，
+    /// 而且**全都写在 body 里**——每重绘一次就把全部任务重扫一遍，
+    /// 复盘页光柱状图就是 7 次全量遍历。现在客户端只读现成的结果。
+    /// </summary>
+    private TaskStatsDTO TasksStats()
+    {
+        var s = TaskStats.Build(_vm.Tasks, DateTime.Today);
+        var dto = new TaskStatsDTO
+        {
+            DoneCount = s.DoneCount,
+            OverdueCount = s.OverdueCount,
+            PendingCount = s.PendingCount,
+        };
+        foreach (var d in s.Week)
+            dto.Week.Add(new StatsDayDTO { DayKey = d.DayKey, Count = d.Count });
+        foreach (var c in s.Categories)
+            dto.Categories.Add(new StatsCategoryDTO { Name = c.Name, Count = c.Count });
+        dto.Done = s.Done.Select(ToDto).ToList();
+        dto.RecentDone = s.RecentDone.Select(ToDto).ToList();
+        return dto;
     }
 
     /// <summary>
