@@ -68,7 +68,11 @@ enum NotificationPresenter {
             if let error {
                 AppLog.reminder.error("通知投递失败 stage=\(event.stage, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
             } else {
-                AppLog.reminder.info("通知已投递 stage=\(event.stage, privacy: .public) 标题=\(content.title, privacy: .public) 副标题=\(content.subtitle, privacy: .public)")
+                // ⚠️ **不要把任务标题写进日志**。
+                // 统一日志（os_log）是明文落盘的，任何能读这台机器日志的人
+                // 都能看到用户的任务内容——那等于把「本机可见的数据」变成
+                // 「谁都能翻的流水」。只记档位与任务 id，够定位问题就行。
+                AppLog.reminder.info("通知已投递 stage=\(event.stage, privacy: .public) uid=\(key, privacy: .private)")
             }
         }
     }

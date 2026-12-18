@@ -136,6 +136,12 @@ struct LoginView: View {
         guard !busy else { return }
         let server = serverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         let account = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 地址先验：明文 http 直接拒（见 ServerAddress）。
+        let address = ServerAddress.validate(server)
+        if let error = address.error {
+            errorText = error
+            return
+        }
         guard !server.isEmpty, account.contains("@") else {
             errorText = "请填写服务器地址和邮箱。"
             emailFocused = true
@@ -152,7 +158,7 @@ struct LoginView: View {
         Task {
             do {
                 try await client.login(
-                    serverUrl: server,
+                    serverUrl: address.url,
                     email: account,
                     password: password,
                     inviteCode: invite.isEmpty ? nil : invite

@@ -53,10 +53,36 @@ else
   export DOTNET_ROOT="${DOTNET_ROOT:-${HOME}/.dotnet}"
   command -v dotnet > /dev/null || die "找不到 dotnet，请先安装 .NET 10 SDK"
   rm -rf "${AGENT_DIR}"
-  dotnet publish "${ROOT}/src/DayBar.Agent/DayBar.Agent.csproj" \
+  # 单文件 + 压缩 + 裁剪发布。
+  #
+  # 三件事一起做，每件省一块：
+  #   目录形式（PublishSingleFile=false）会把整个 .NET 运行时摊成 196 个文件、85MB，
+  #   绝大部分是根本用不到的框架程序集；
+  #   裁剪（PublishTrimmed）把用不到的框架代码去掉；
+  #   单文件 + 压缩把剩下的打成一个文件。
+  # 结果：85MB → 14MB（.app 整体 88MB → 18MB）。
+  #
+  # ⚠️ 裁剪有两个坑，都已经踩过并修掉（见 src/DayBar.Agent/linker.xml）：
+  #   1. 一开 PublishTrimmed，SDK 会把 System.Text.Json 的**反射解析器整个删掉**，
+  #      运行时报 "Reflection-based serialization has been disabled"——
+  #      而 IPC 与同步协议全是反射序列化 DTO 的，一开就全线崩。
+  #      解法：linker.xml 里保留 STJ 整个程序集（TrimmerRootDescriptor）。
+  #   2. 保留程序集还不够：**DTO 的无参构造**也会被裁掉（ILLink 看不见反射调用），
+  #      运行时报 "Deserialization of types without a parameterless constructor"。
+  #      同一个 linker.xml 解决：把我们两个程序集的全部类型也保留。
+  #      ⚠️ 程序集名要写**发布时的真名**：DayBar.Agent 的 csproj 里
+  #      <AssemblyName>daybar-agent</AssemblyName>，所以是 `daybar-agent`。
+  #   3. 描述文件的 item 名是 `TrimmerRootDescriptor`——写成 `TrimmerDescriptor`
+  #      不会报错，只是静默不生效（我在这上面绕了一圈）。
+  if ! dotnet publish "${ROOT}/src/DayBar.Agent/DayBar.Agent.csproj" \
     -c Release -r "${RID}" --self-contained true \
-    -p:PublishSingleFile=false -p:DebugType=none \
-    -o "${AGENT_DIR}" 2>&1 | tail -5 | sed 's/^/  /'
+    -p:PublishSingleFile=true \
+    -p:EnableCompressionInSingleFile=true \
+    -p:PublishTrimmed=true \
+    -p:DebugType=none \
+    -o "${AGENT_DIR}" 2>&1 | tail -5 | sed 's/^/  /'; then
+    die "agent 发布失败"
+  fi
 fi
 
 # ── 3. 编译主程序 ────────────────────────────────────────────────
@@ -176,35 +202,56 @@ fi
 # 结果 PlugInKit 以 "plug-ins must be sandboxed" 拒绝加载小组件。
 say "ad-hoc 签名"
 
-# 1) 自带的 .NET agent（含 libcoreclr 等 dylib）——Contents/MacOS 是代码位置，
+# ⚠️ 签名失败必须让构建失败。
+# 以前这里把 codesign 的错误吞掉（`2>/dev/null || true`）：
+# 签不上的包照样出包、照样装到 /Applications，用户第一次启动才报
+# "damaged"——排查成本远高于构建时红一次。
+# 现在任何一个文件签不上都直接 die。
+
+# 1) 自带的 .NET agent —— Contents/MacOS 是代码位置，
 #    里面的每个文件都算「嵌套代码」，必须逐个签名，否则 verify --strict 报
 #    "code object is not signed at all"。托管程序集也能签（Format=generic）。
+#    单文件发布后这里只剩可执行文件 + sqlite 的原生库两个。
 if [ -d "${AGENT_DIR}" ]; then
-  find "${AGENT_DIR}" -type f -exec codesign --force --sign - --timestamp=none {} \; 2>/dev/null || true
+  while IFS= read -r -d '' f; do
+    codesign --force --sign - --timestamp=none "$f" 2>&1 | sed 's/^/  /' \
+      || die "签名失败：${f}"
+  done < <(find "${AGENT_DIR}" -type f -print0)
 fi
 
 # 2) 小组件扩展必须带 App Sandbox entitlement，否则 PlugInKit 会直接拒绝：
 #    "rejecting; Ignoring mis-configured plugin at [...appex]: plug-ins must be sandboxed"
 #    ExtensionKit 还会再查一次 "Extension is not entitled to run in the App Sandbox"。
 codesign --force --sign - --timestamp=none \
-  --entitlements "${MACOS_DIR}/Resources/DayBarWidget.entitlements" "${WIDGET}" 2>&1 | sed 's/^/  /'
+  --entitlements "${MACOS_DIR}/Resources/DayBarWidget.entitlements" "${WIDGET}" 2>&1 | sed 's/^/  /' \
+  || die "小组件扩展签名失败"
 
 # 3) 最后签外层 app（不带 --deep，嵌套代码的签名保持上面签好的状态）
-codesign --force --sign - --timestamp=none "${APP}" 2>&1 | sed 's/^/  /'
+#    --options runtime = hardened runtime：禁掉 DYLD 注入、开启库校验，
+#    是 App Store 分发的最低要求。配合 DayBar.entitlements 里的
+#    disable-library-validation，ad-hoc 签名的小组件才能正常加载。
+codesign --force --sign - --timestamp=none \
+  --entitlements "${MACOS_DIR}/Resources/DayBar.entitlements" \
+  --options runtime "${APP}" 2>&1 | sed 's/^/  /' \
+  || die "主程序签名失败"
 
 say "注册到 LaunchServices"
 LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 [ -x "${LSREG}" ] && "${LSREG}" -f "${APP}" 2>/dev/null || true
 
-# 清掉 macOS 的窗口恢复状态：它记着旧版本的场景标识（比如 spike 阶段的
-# SwiftUI.WindowGroup<SpikeView>），系统会尝试恢复一个不存在的窗口，
-# 结果新应用一个窗口都开不出来。
-rm -rf "${HOME}/Library/Saved Application State/${APP_ID}.savedState" 2>/dev/null || true
+# ⚠️ 这里**不再**删除 Saved Application State。
+# 以前每次构建都 `rm -rf ~/Library/Saved Application State/top.daybar.app.savedState`，
+# 为的是绕开「系统尝试恢复一个已经不存在的场景 → 新版一个窗口都开不出来」。
+# 那是在拿用户的数据当临时文件使——构建脚本没这个权力。
+# 现在改成根上不写窗口状态（见 AppMain 的 NSQuitAlwaysKeepsWindows），
+# 没有陈旧状态可恢复，也就不需要删。
 
 # ── 9. 校验 ──────────────────────────────────────────────────────
 say "校验"
-codesign --verify --deep --strict --verbose=2 "${APP}" 2>&1 | sed 's/^/  /' || true
-plutil -lint "${APP}/Contents/Info.plist" "${WIDGET}/Contents/Info.plist" | sed 's/^/  /'
+codesign --verify --deep --strict --verbose=2 "${APP}" 2>&1 | sed 's/^/  /' \
+  || die "签名校验没过"
+plutil -lint "${APP}/Contents/Info.plist" "${WIDGET}/Contents/Info.plist" | sed 's/^/  /' \
+  || die "Info.plist 不合法"
 
 say "完成：${APP}"
 du -sh "${APP}" | sed 's/^/  体积 /'

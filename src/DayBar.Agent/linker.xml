@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  裁剪（PublishTrimmed）时的保留清单。
+
+  ⚠️ 为什么需要这个文件：
+  .NET SDK 一开 PublishTrimmed 就会把 System.Text.Json 的**反射解析器**
+  （DefaultJsonTypeInfoResolver）整个裁掉，于是运行时报
+  "Reflection-based serialization has been disabled for this application"——
+  而 IPC 与同步协议全是靠反射序列化 DTO 的，一开就全线崩。
+
+  这里把 STJ 整个程序集、以及我们自己两个程序集里全部类型保留下来：
+  STJ 需要它们做反射（属性 getter 只被序列化器读，静态分析看不见，
+  不显式保留就会被裁掉）。
+
+  光保留程序集还不够：**DTO 的无参构造**也会被裁掉——
+  ILLink 看不见反射调用，没人显式 new 过的构造会被当成死代码删掉，
+  于是运行时报
+  "Deserialization of types without a parameterless constructor"。
+  （`IpcRequest` 就是这种：整个 app 里没有任何地方 new 过它，只有 STJ 在反射构造。）
+
+  ⚠️ 三个踩过的坑（都不会报错，只是静默不生效）：
+    1. 程序集名要写**发布时的真名**：DayBar.Agent 的 csproj 里
+       `<AssemblyName>daybar-agent</AssemblyName>`，所以它的程序集名是
+       `daybar-agent` 不是 `DayBar.Agent`。
+    2. 描述文件的 item 名是 `TrimmerRootDescriptor`（不是 `TrimmerDescriptor`）。
+    3. 保留规则要写在 `<type fullname="*" preserve="all" />` 上，
+       光写 `<assembly ... preserve="all" />` 不保留构造函数。
+
+  见 docs/macOS开发计划.md 5.2 第 19 条。
+-->
+<linker>
+  <assembly fullname="System.Text.Json">
+    <type fullname="*" preserve="all" />
+  </assembly>
+  <assembly fullname="daybar-agent">
+    <type fullname="*" preserve="all" />
+  </assembly>
+  <assembly fullname="DayBar.Core">
+    <type fullname="*" preserve="all" />
+  </assembly>
+</linker>

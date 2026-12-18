@@ -720,8 +720,15 @@ final class DayBarClient: ObservableObject {
     }
 
     func login(serverUrl: String, email: String, password: String, inviteCode: String?) async throws {
+        // 同步地址只允许 https（见 ServerAddress）。
+        // 界面层已经拦过一次，这里再挡一道：以后要是多一条调用路径，
+        // 也不至于把明文地址递到 agent 手上。
+        let address = ServerAddress.validate(serverUrl)
+        if let error = address.error {
+            throw DayBarError.invalidServerAddress(error)
+        }
         var args: [String: JSONValue] = [
-            "serverUrl": .string(serverUrl),
+            "serverUrl": .string(address.url),
             "email": .string(email),
             "password": .string(password),
         ]

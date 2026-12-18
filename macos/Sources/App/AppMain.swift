@@ -124,6 +124,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var hotKeyRef: EventHotKeyRef?
     private var hotKeyHandler: EventHandlerRef?
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // 不让系统保存/恢复窗口状态。
+        //
+        // 以前 build.sh 每次构建都删 Saved Application State，来绕开
+        // 「系统尝试恢复一个已经不存在的场景 → 新版一个窗口都开不出来」——
+        // 那是把用户的数据当临时文件使（构建脚本有权改用户的桌面状态？）。
+        //
+        // 现在从根上不写：NSQuitAlwaysKeepsWindows = false 之后系统不再保存窗口状态，
+        // 也就不会有陈旧状态可恢复。工作台是单窗口应用，位置由 .defaultSize 兜底。
+        UserDefaults.standard.set(false, forKey: "NSQuitAlwaysKeepsWindows")
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // 深链：daybar://task/<uid>
         if let url = NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: keyDirectObject) as? URL {

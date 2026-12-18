@@ -224,16 +224,18 @@ DayBar.app/Contents/
 - 手工组装 `.app` / `.appex` 完全可行：`swiftc` 编译 + `iconutil`/`sips` 生成资源 +
   `codesign` 签名，四个工具 `/usr/bin` 下都有。
 
-### 5.2 十六个「不报错但功能是坏的」坑
+### 5.2 十九个「不报错但功能是坏的」坑
 
 macOS 上这类问题特别费时间，因为**所有步骤都显示成功**：
 
 1. **窗口恢复状态**：macOS 会记住窗口标识并尝试恢复。若残留的记录指向一个已不存在的场景
    （比如 spike 阶段的 `SwiftUI.WindowGroup<SpikeView>`），系统会尝试恢复那个窗口，
    结果新应用**一个窗口都开不出来**，而进程活着、`applicationDidFinishLaunching` 也跑了。
-   `build.sh` 里现在会清掉 `~/Library/Saved Application State/top.daybar.app.savedState`。
    排查线索：`log show --predicate 'process == "DayBar"'` 里能看到
    `savedIdentifier=SwiftUI.WindowGroup<...>`。
+   ⚠️ 别用「构建时删掉 Saved Application State」来绕：那是在拿用户的数据当临时文件使。
+   现在改成根上不写——`AppMain` 里设 `NSQuitAlwaysKeepsWindows = false`，
+   系统不再保存窗口状态，也就没有陈旧状态可恢复。
 2. **`--deep` 抹掉嵌套代码的 entitlements**：见 4.1。
 3. **`ImageRenderer` 渲染不出 `Link`**：`Link` 在 ImageRenderer 里会被画成「不支持」的黄色占位块，
    看起来像布局坏了。离线预览小组件要用 `NSHostingView` + `cacheDisplay`。
@@ -365,6 +367,42 @@ macOS 上这类问题特别费时间，因为**所有步骤都显示成功**：
     打包脚本把版本号写进 `CFBundleShortVersionString`，但这行字跟它没有任何关系——
     已经发到 4.1.2 了，设置页还写着 4.1.0，**不报错，只是信息是错的**。
     修法：改成从 `Bundle.main` 读 `CFBundleShortVersionString`，以后发版自动跟上。
+17. **自动重连从来没生效过**（2026-12-18 实测）：
+    `DayBarClient.reconnect()` 用 `socket.isConnected` 判断「还连着」，
+    而 `isConnected` 只看 fd 开没开。agent 死了以后客户端这头的 fd **仍然是打开的**
+    （内核只关对端那侧）——于是每次重连都误判「还连着」直接 return，
+    退避计时器白转，agent 挂了之后界面永远挂「未连接到后台服务」。
+    症状极有迷惑性：重连逻辑**看起来在跑**（定时器在、次数在涨），就是永远连不上。
+    修法两处：读线程发现断线就 `socket.close()`（关掉之后 `isConnected` 才真的
+    表示「还连着」）；`reconnect()` 改看 `connected` 状态位。
+    排查线索：杀掉 agent 后看界面是否在几秒内自己恢复（批 4 实测 6 秒内恢复）。
+18. **深链打开的任务被丢弃**（2026-12-18 实测）：
+    `openTask()` 是「立刻发通知 + 清空 uid」，而通知发出去的时候
+    工作台窗口可能还没挂上（深链、通知点击、菜单栏点任务都走这条路）——
+    没人收，任务就无声无息地丢了。表现：点深链 `daybar://task/<uid>` 什么也不发生，
+    没有任何报错。
+    修法：新增 `TaskOpener`（请求先记下，工作台 `.onAppear` 时来取；
+    视图已经活着则当场送到），三条路共用一套事件驱动机制。
+    别再用「每 200ms 重发一次通知、最多 6 次」——又慢又吵，窗口开得更慢时照丢。
+19. **裁剪（PublishTrimmed）会把反射序列化整个搞坏**（2026-12-18 实测）：
+    开 `PublishTrimmed=true` 能把 agent 从 85MB 裁到 25MB，但 .NET SDK 会连带
+    把 `System.Text.Json` 的**反射解析器整个删掉**，运行时报
+    `Reflection-based serialization has been disabled for this application`——
+    而 IPC 与同步协议全是靠反射序列化 DTO 的，一开就全线崩（socket 连上但不回话）。
+    把 `JsonSerializerIsReflectionEnabledByDefault` 打开也救不回来：解析器本身已被裁掉。
+    **两个坑叠在一起**，且都不会报错、只是静默不生效：
+    a. 保留清单的 item 名是 `TrimmerRootDescriptor`（不是 `TrimmerDescriptor`）；
+    b. 程序集名要写**发布时的真名**——`DayBar.Agent` 的 csproj 里
+       `<AssemblyName>daybar-agent</AssemblyName>`，所以是 `daybar-agent`；
+    c. 光保留程序集还不够：**DTO 的无参构造**也会被裁掉（ILLink 看不见反射调用，
+       `IpcRequest` 整个 app 里没有任何地方 new 过），运行时报
+       `Deserialization of types without a parameterless constructor`。
+    修法：`src/DayBar.Agent/linker.xml` 里把 STJ 整个程序集、加上我们两个程序集
+    的全部类型（`<type fullname="*" preserve="all" />`，写在 type 上才保留构造函数）
+    都保留下来。
+    验证方式：拿裁剪版与未裁剪版**同时**跑一遍 agent，逐条比对 15 个命令的
+    JSON 输出（逐字节一致才算过），别只看「能启动」。
+    效果：agent 85MB → 14MB，.app 88MB → 18MB，DMG 38MB → 10MB。
 
 ### 5.3 离线渲染小组件（开发用）
 

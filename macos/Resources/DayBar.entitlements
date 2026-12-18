@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	  主程序（宿主 app）的 entitlement。
+
+	  hardened runtime（codesign 的 runtime 选项）默认会做「库校验」：
+	  只允许加载与主程序**同一签名方**（team id）的动态库与插件。
+	  我们是 ad-hoc 签名（没有 team id），小组件 appex 也是 ad-hoc 签的，
+	  不关掉的话 PlugInKit 会拒绝加载小组件——症状是小组件一片空白，
+	  而主程序照常跑，排查起来很费劲。
+
+	  这一项只放宽「加载别的签名方的代码」，其他加固项（禁 DYLD 注入等）保持不变。
+	-->
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>
