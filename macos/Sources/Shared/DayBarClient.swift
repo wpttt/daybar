@@ -100,6 +100,7 @@ enum UnixSocketError: LocalizedError {
     case errno(String, Int32 = 0)
     case tooLong(String)
     case notConnected
+    case timeout(String)
 
     var errorDescription: String? {
         switch self {
@@ -109,6 +110,8 @@ enum UnixSocketError: LocalizedError {
             return "socket 路径过长：\(p)"
         case .notConnected:
             return "未连接到 agent"
+        case .timeout(let cmd):
+            return "命令 \(cmd) 超时未响应"
         }
     }
 }
@@ -171,10 +174,16 @@ final class DayBarClient: ObservableObject {
     private var socket = UnixSocket()
     private var nextId = 1
     private var pending: [Int: CheckedContinuation<JSONValue, Error>] = [:]
+    /// 每个在途请求的超时兜底（见 call()）。
+    private var pendingTimeouts: [Int: DispatchWorkItem] = [:]
     private var readerThread: Thread?
     private var reconnectTimer: Timer?
     /// 正在重连中：防止定时器触发与上一次重连叠加（见 reconnect()）
     private var reconnecting = false
+    /// 已经启动过（工作台窗口可能被 openWindow 再次触发 onAppear）。
+    private var started = false
+    /// 连不上时的第几次重试——决定这次要等多久（指数退避）。
+    private var reconnectAttempt = 0
     /// 刚推给服务端、还没被服务端确认的设置（用于挡住服务端的旧值回灌）。
     private var pendingSettings: SettingsDTO?
     private var pendingSettingsAt: Date?
@@ -190,16 +199,30 @@ final class DayBarClient: ObservableObject {
 
     // MARK: 生命周期
 
+    /// 重连退避阶梯：1s → 2s → 4s → 8s → 16s → 30s（封顶）。
+    ///
+    /// 以前是**固定 5 秒**一次重连：agent 要是起不来（比如 launchd 出问题、
+    /// 或者用户把它手动杀了），就会 5 秒一次地反复 kickstart —— 既吵又费电，
+    /// 还会把 launchd 的 runs 刷爆。指数退避让它越失败越等得久，
+    /// 连上就重置回 1 秒。
+    static let reconnectBackoff: [TimeInterval] = [1, 2, 4, 8, 16, 30]
+
+    /// 第 attempt 次重连要等多久（秒）。
+    ///
+    /// 带 ±20% 的随机抖动：同时开了几个 DayBar 时不会一起醒来撞上 agent。
+    static func reconnectDelay(attempt: Int,
+                               jitter: Double = Double.random(in: -0.2...0.2)) -> TimeInterval {
+        let base = attempt < reconnectBackoff.count
+            ? reconnectBackoff[attempt]
+            : reconnectBackoff[reconnectBackoff.count - 1]
+        return max(0.5, base * (1 + jitter))
+    }
+
     func start() {
         // 幂等：工作台窗口可能被 openWindow 再次触发 onAppear，
         // 重复 start 会多挂一个重连定时器。
-        guard reconnectTimer == nil else { return }
-        reconnectTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, !self.connected else { return }
-                await self.reconnect()
-            }
-        }
+        guard !started else { return }
+        started = true
         Task { await bootstrapAndConnect() }
     }
 
@@ -220,11 +243,37 @@ final class DayBarClient: ObservableObject {
         await AgentLauncher.bootstrap()
         _ = await AgentLauncher.ensureRunning()
         connectOnce()
+        // 没连上就按退避排下一次重连。
+        if !connected { scheduleReconnect() }
+    }
+
+    /// 排下一次重连（指数退避 + 抖动）。
+    private func scheduleReconnect() {
+        reconnectTimer?.invalidate()
+        let delay = Self.reconnectDelay(attempt: reconnectAttempt)
+        reconnectAttempt += 1
+        let t = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            Task { @MainActor in await self?.reconnectTick() }
+        }
+        // 用 .common：拖动菜单栏弹层时 RunLoop 进的是 tracking 模式，
+        // 普通模式下的定时器那段时间不跑 —— 重连就卡住了。
+        RunLoop.main.add(t, forMode: .common)
+        reconnectTimer = t
+    }
+
+    /// 一次重连尝试。成功就重置退避，失败就按新的退避再排一次。
+    private func reconnectTick() async {
+        guard !connected else {
+            reconnectAttempt = 0
+            return
+        }
+        await reconnect()
+        if !connected { scheduleReconnect() }
     }
 
     /// 掉线后的重连：agent 没了就把它拉起来（launchd 的 KeepAlive 也会兜底）。
     ///
-    /// ⚠️ 必须防重入：定时器每 5 秒触发一次，而一次重连要 `waitUntilReady` 等最多 10 秒。
+    /// ⚠️ 必须防重入：一次重连要 `waitUntilReady` 等最多 10 秒，
     /// 不加锁的话两次重连会叠在一起，各自去 kickstart，把刚启动的 agent 反复杀掉，
     /// 结果 agent 永远起不来（launchd 的 runs 一直涨、socket 一直连不上）。
     private func reconnect() async {
@@ -232,15 +281,16 @@ final class DayBarClient: ObservableObject {
         reconnecting = true
         defer { reconnecting = false }
 
-        // socket 还连着就别重连：重连会把 socket 换掉，
+        // 连接还在就别重连：重连会把 socket 换掉，
         // 旧读线程收尾时又会把状态搅乱（见 connectionGeneration）。
-        guard !socket.isConnected else {
-            connected = true
-            return
-        }
+        //
+        // ⚠️ 这里看的是 `connected` 而不是「socket 的 fd 开没开」：
+        // agent 死了以后客户端这头的 fd 还是打开的（内核只关对端），
+        // 按 fd 判断会以为「还连着」直接返回 —— 自动重连就永远不发生。
+        guard !connected else { return }
 
         if !AgentLauncher.isRunning() {
-            if AgentLauncher.relaunch() {
+            if await AgentLauncher.relaunch() {
                 _ = await AgentLauncher.waitUntilReady()
             } else {
                 _ = await AgentLauncher.ensureRunning()
@@ -261,6 +311,8 @@ final class DayBarClient: ObservableObject {
         do {
             try socket.connect(path: DayBarClient.socketPath)
             connected = true
+            // 连上了就重置退避：下次掉线从 1 秒重新开始。
+            reconnectAttempt = 0
             startReader()
             Task { await reloadAll() }
         } catch {
@@ -296,6 +348,15 @@ final class DayBarClient: ObservableObject {
                 // 只有「我还是当前这一代连接」时才能把状态改成断开。
                 guard let self, self.connectionGeneration == generation else { return }
                 self.connected = false
+                // 连接断了：在途请求全部判失败，别让调用方干等到超时。
+                self.failPendingCalls()
+                // ⚠️ 必须把 socket 关掉：isConnected 只看 fd 开没开，
+                // agent 死了以后客户端这头的 fd 还是打开的（内核只是把对端关了），
+                // 于是重连逻辑会以为「socket 还连着」直接返回 —— 自动重连从来没生效过。
+                // 关掉之后 isConnected 才真的表示「还连着」。
+                self.socket.close()
+                // 重连定时器不是周期的（改成指数退避了），所以这里要显式排一次。
+                self.scheduleReconnect()
             }
         }
         t.name = "daybar.agent.reader"
@@ -312,6 +373,8 @@ final class DayBarClient: ObservableObject {
         }
         guard let id = resp.id else { return }
         guard let cont = pending.removeValue(forKey: id) else { return }
+        // 响应到了，取消超时兜底。
+        pendingTimeouts.removeValue(forKey: id)?.cancel()
         if resp.ok {
             cont.resume(returning: resp.data ?? .null)
         } else {
@@ -361,7 +424,17 @@ final class DayBarClient: ObservableObject {
 
     // MARK: 调用
 
-    func call(_ cmd: String, _ args: [String: JSONValue]? = nil) async throws -> JSONValue {
+    /// 调 agent 的命令。
+    ///
+    /// - Parameters:
+    ///   - cmd: 命令名。
+    ///   - args: 参数。
+    ///   - timeout: 多久没回就判失败（默认 10 秒）。
+    ///     agent 卡死、socket 半死时，不加这个兜底这个 continuation 会永远挂着，
+    ///     调用方（比如界面上「正在加载」）就一直转下去。
+    func call(_ cmd: String,
+              _ args: [String: JSONValue]? = nil,
+              timeout: TimeInterval = 10) async throws -> JSONValue {
         guard connected else { throw UnixSocketError.notConnected }
         let id = nextId
         nextId += 1
@@ -372,12 +445,34 @@ final class DayBarClient: ObservableObject {
 
         return try await withCheckedThrowingContinuation { cont in
             pending[id] = cont
+            // 超时兜底：到点还没回，就自己把这次调用判失败。
+            let item = DispatchWorkItem { [weak self] in
+                guard let self, let cont = self.pending.removeValue(forKey: id) else { return }
+                self.pendingTimeouts.removeValue(forKey: id)
+                cont.resume(throwing: UnixSocketError.timeout(cmd))
+            }
+            pendingTimeouts[id] = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: item)
             do {
                 try socket.send(line)
             } catch {
+                pendingTimeouts.removeValue(forKey: id)?.cancel()
                 pending.removeValue(forKey: id)
                 cont.resume(throwing: error)
             }
+        }
+    }
+
+    /// 连接断了：所有在途请求都要立刻判失败。
+    ///
+    /// 不处理的话它们会一直挂到超时（10 秒），界面上表现为「点了没反应」。
+    private func failPendingCalls() {
+        let calls = pending
+        pending.removeAll()
+        for (_, item) in pendingTimeouts { item.cancel() }
+        pendingTimeouts.removeAll()
+        for (_, cont) in calls {
+            cont.resume(throwing: UnixSocketError.notConnected)
         }
     }
 

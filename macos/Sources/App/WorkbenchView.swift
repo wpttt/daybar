@@ -93,15 +93,36 @@ struct WorkbenchView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .dayBarOpenTask)) { note in
             guard let uid = note.object as? String, !uid.isEmpty else { return }
-            if let t = client.tasks.first(where: { $0.uid == uid }) {
-                editorTarget = .edit(t)
-            } else {
-                Task { await client.reloadTasks() }
+            TaskOpener.shared.consume(uid)
+            openTask(uid: uid)
+        }
+        .onAppear {
+            // 视图挂上来之前来的请求（深链 / 菜单栏点任务）：
+            // 那会儿没人收通知，现在补开。
+            if let uid = TaskOpener.shared.takePending() {
+                openTask(uid: uid)
             }
         }
         .overlay(alignment: .bottom) {
             if !client.connected {
                 ConnectionBanner()
+            }
+        }
+    }
+
+    /// 打开某个任务。
+    ///
+    /// 任务可能还不在 client.tasks 里（刚连上、或刚同步过来）：
+    /// 先在列表里找，找不到就重新拉一遍再找。
+    private func openTask(uid: String) {
+        if let t = client.tasks.first(where: { $0.uid == uid }) {
+            editorTarget = .edit(t)
+            return
+        }
+        Task {
+            await client.reloadTasks()
+            if let t = client.tasks.first(where: { $0.uid == uid }) {
+                editorTarget = .edit(t)
             }
         }
     }

@@ -11,6 +11,10 @@ import Foundation
 // 注意：agent 自己有单实例锁（DataDir/agent.lock），
 // 所以「LaunchAgent 已经在跑」和「主程序再 spawn 一个」不会撞车——
 // 后者会看到锁被占用，直接安静退出。
+//
+// ⚠️ 所有 launchctl 调用都在**后台队列**上跑，绝不在 MainActor 上跑：
+// launchctl 偶尔要几百毫秒（要走 launchd 的 IPC），在主线程上跑等于把整个
+// 界面冻住——启动时最明显，表现为「点哪儿都没反应，窗口一片白」。
 
 enum AgentLauncher {
 
@@ -33,6 +37,9 @@ enum AgentLauncher {
         home.appendingPathComponent("Library/LaunchAgents/\(label).plist").path
     }
 
+    /// 后台串行队列：launchctl 与文件写入都在这里做。
+    private static let ioQueue = DispatchQueue(label: "daybar.agent.launcher", qos: .userInitiated)
+
     // MARK: - 状态
 
     /// agent 是否已经在跑：连一下 socket 最直接。
@@ -50,13 +57,13 @@ enum AgentLauncher {
     static func ensureRunning(timeout: TimeInterval = 10) async -> Bool {
         if isRunning() { return true }
 
-        let install = installLaunchAgent()
+        let install = await installLaunchAgent()
         if install.installed {
-            _ = startViaLaunchctl(reload: install.changed)
+            _ = await startViaLaunchctl(reload: install.changed)
             if await waitUntilReady(timeout: timeout) { return true }
         }
         // 兜底：直接 spawn bundle 内的 agent
-        spawnDirect()
+        await spawnDirect()
         return await waitUntilReady(timeout: timeout)
     }
 
@@ -66,9 +73,9 @@ enum AgentLauncher {
     /// （主程序上次直接 spawn 的），它占着单实例锁。这时候如果因为「agent 在跑」就
     /// 跳过安装，登录自启的注册就丢了——重启电脑后 agent 不会自己起来。
     static func bootstrap() async {
-        let install = installLaunchAgent()
+        let install = await installLaunchAgent()
         guard install.installed else { return }
-        _ = startViaLaunchctl(reload: install.changed)
+        _ = await startViaLaunchctl(reload: install.changed)
     }
 
     /// agent 掉了时调用：服务还加载着就 kickstart，否则重新 bootstrap。
@@ -81,15 +88,15 @@ enum AgentLauncher {
     /// job 已经加载着 → launchd 的 KeepAlive 本来就会负责重启它，这里只需要 nudge 一下；
     /// 没加载 → 装 plist 再 bootstrap。
     @discardableResult
-    static func relaunch() -> Bool {
+    static func relaunch() async -> Bool {
         let service = "gui/\(getuid())/\(label)"
-        if runLaunchctl(["print", service]).status == 0 {
-            _ = runLaunchctl(["kickstart", service])
+        if await runLaunchctl(["print", service]).status == 0 {
+            _ = await runLaunchctl(["kickstart", service])
             return true
         }
-        let install = installLaunchAgent()
+        let install = await installLaunchAgent()
         guard install.installed else { return false }
-        return startViaLaunchctl(reload: install.changed)
+        return await startViaLaunchctl(reload: install.changed)
     }
 
     /// 等 socket 出现（agent 起来需要一点时间）。
@@ -111,7 +118,15 @@ enum AgentLauncher {
     ///   · changed   —— 内容是否变了。变了就必须让 launchd 重新加载这个 job，
     ///                  否则 launchd 还在用旧的 ProgramArguments（.app 挪过位置时最典型）。
     @discardableResult
-    static func installLaunchAgent() -> (installed: Bool, changed: Bool) {
+    static func installLaunchAgent() async -> (installed: Bool, changed: Bool) {
+        await withCheckedContinuation { cont in
+            ioQueue.async {
+                cont.resume(returning: installLaunchAgentBlocking())
+            }
+        }
+    }
+
+    private static func installLaunchAgentBlocking() -> (installed: Bool, changed: Bool) {
         let exe = bundledAgentPath
         guard FileManager.default.isExecutableFile(atPath: exe) else { return (false, false) }
 
@@ -143,36 +158,36 @@ enum AgentLauncher {
     /// agent 被自己人杀掉 → ensureRunning 等不到 socket → 回退到 spawnDirect() →
     /// agent 变成主程序的子进程，launchd 不再监管它（崩了也不会自动重启）。
     @discardableResult
-    static func startViaLaunchctl(reload: Bool) -> Bool {
+    static func startViaLaunchctl(reload: Bool) async -> Bool {
         let uid = getuid()
         let domain = "gui/\(uid)"
         let service = "\(domain)/\(label)"
 
         if reload {
             // 先卸载旧的（没加载过会报错，忽略）
-            _ = runLaunchctl(["bootout", service])
-            let boot = runLaunchctl(["bootstrap", domain, launchAgentPath])
+            _ = await runLaunchctl(["bootout", service])
+            let boot = await runLaunchctl(["bootstrap", domain, launchAgentPath])
             if boot.status != 0 {
                 // bootstrap 失败时再试一次 kickstart（plist 之前就加载过的情况）
-                let kick = runLaunchctl(["kickstart", "-k", service])
+                let kick = await runLaunchctl(["kickstart", "-k", service])
                 return kick.status == 0
             }
-            _ = runLaunchctl(["enable", service])
+            _ = await runLaunchctl(["enable", service])
             return true
         }
 
         // plist 没变：job 已经加载着就别动它（agent 可能正跑着），
         // 没加载才 bootstrap。
-        if runLaunchctl(["print", service]).status == 0 {
-            _ = runLaunchctl(["enable", service])
+        if await runLaunchctl(["print", service]).status == 0 {
+            _ = await runLaunchctl(["enable", service])
             return true
         }
-        let boot = runLaunchctl(["bootstrap", domain, launchAgentPath])
+        let boot = await runLaunchctl(["bootstrap", domain, launchAgentPath])
         if boot.status != 0 {
-            let kick = runLaunchctl(["kickstart", "-k", service])
+            let kick = await runLaunchctl(["kickstart", "-k", service])
             return kick.status == 0
         }
-        _ = runLaunchctl(["enable", service])
+        _ = await runLaunchctl(["enable", service])
         return true
     }
 
@@ -200,15 +215,24 @@ enum AgentLauncher {
         \t<dict>
         \t\t<key>HOME</key><string>\(home.path)</string>
         \t</dict>
-        </dict>
-        </plist>
+        \t</dict>
+        \t</plist>
         """
     }
 
     // MARK: - 直接 spawn（兜底）
 
     /// 直接启动 bundle 内的 agent。进程会被 launchd 收养，主程序退出后继续跑。
-    static func spawnDirect() {
+    static func spawnDirect() async {
+        await withCheckedContinuation { cont in
+            ioQueue.async {
+                spawnDirectBlocking()
+                cont.resume(returning: ())
+            }
+        }
+    }
+
+    private static func spawnDirectBlocking() {
         let exe = bundledAgentPath
         guard FileManager.default.isExecutableFile(atPath: exe) else { return }
 
@@ -226,11 +250,21 @@ enum AgentLauncher {
     }
 
     /// 持有 spawn 出来的进程句柄，避免被过早回收。
+    /// 只在 ioQueue 上访问。
     private static var spawned: [Process] = []
 
     // MARK: - launchctl 调用
 
-    private static func runLaunchctl(_ args: [String]) -> (status: Int32, output: String) {
+    /// 跑 launchctl，**在后台队列上**（不在 MainActor）。
+    private static func runLaunchctl(_ args: [String]) async -> (status: Int32, output: String) {
+        await withCheckedContinuation { cont in
+            ioQueue.async {
+                cont.resume(returning: runLaunchctlBlocking(args))
+            }
+        }
+    }
+
+    private static func runLaunchctlBlocking(_ args: [String]) -> (status: Int32, output: String) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
         p.arguments = args

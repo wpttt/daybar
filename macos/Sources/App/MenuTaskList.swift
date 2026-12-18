@@ -18,6 +18,10 @@ struct MenuTaskList: View {
     /// 弹层是独立的 SwiftUI 层级，拿不到 App 的 openWindow 环境，只能显式传。
     var onRevealMain: () -> Void = { }
 
+    /// 打开某个任务（由 StatusItemController 注入）。
+    /// 工作台窗口可能还没挂上，交给 App 代管——它会等窗口就绪再投递。
+    var onOpenTask: (String) -> Void = { _ in }
+
     // MARK: - 尺寸
 
     /// 弹窗宽度。原 300 太宽，收到 3/4。
@@ -204,16 +208,12 @@ struct MenuTaskList: View {
 
     private func openTask(_ task: TaskDTO) {
         onRevealMain()
-        // 窗口刚叫出来，编辑器还没挂上，通知要稍后再发；重试几次以防窗口开得慢。
-        var attempts = 0
-        func post() {
-            NotificationCenter.default.post(name: .dayBarOpenTask, object: task.uid)
-            attempts += 1
-            if attempts < 6 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { post() }
-            }
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { post() }
+        // 事件驱动：窗口刚叫出来时视图还没挂上，直接发通知没人收，任务就丢了。
+        // 所以交给 App 代管——它会等窗口就绪再投递。
+        //
+        // ⚠️ 以前这里是「每 200ms 重发一次通知、最多 6 次」：
+        // 又慢又吵，窗口开得更慢时照丢（而且深链走的是另一条路，压根没这个兜底）。
+        onOpenTask(task.uid)
     }
 
     private func dueText(_ due: Date, _ overdue: Bool) -> String {

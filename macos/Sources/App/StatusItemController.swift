@@ -22,6 +22,9 @@ final class StatusItemController: NSObject {
     /// 由主程序注入：把工作台窗口叫到前面。
     var onRevealMain: (() -> Void)?
 
+    /// 由主程序注入：打开某个任务（工作台窗口由列表那边叫出来，这里只交任务）。
+    var onOpenTask: ((String) -> Void)?
+
     func install(client: DayBarClient) {
         // onAppear 可能被 openWindow 再次触发，装过就别再装（否则菜单栏多出图标）
         guard statusItem == nil else { return }
@@ -94,9 +97,13 @@ final class StatusItemController: NSObject {
         if let client {
             // 弹层是独立的 SwiftUI 层级，onRevealMain 得显式传进去
             let host = NSHostingController(
-                rootView: MenuTaskList(client: client, onRevealMain: { [weak self] in
-                    self?.onRevealMain?()
-                }))
+                rootView: MenuTaskList(client: client,
+                                       onRevealMain: { [weak self] in
+                                           self?.onRevealMain?()
+                                       },
+                                       onOpenTask: { [weak self] uid in
+                                           self?.onOpenTask?(uid)
+                                       }))
             // 背景透明，让 SwiftUI 里的材质透出来（macOS 菜单那种毛玻璃）。
             // 不清掉的话 hosting view 自带的白底会把弹层的半透明盖死。
             host.view.wantsLayer = true

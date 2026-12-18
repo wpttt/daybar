@@ -34,12 +34,11 @@ struct DayBarApp: App {
                     statusItem.install(client: client)
                     // 工作台窗口可能被用户关掉，菜单栏各项要能把它叫回来
                     statusItem.onRevealMain = { revealWorkbench() }
+                    // 菜单栏列表点任务：窗口由那边叫出来，这里只负责把任务交过去。
+                    statusItem.onOpenTask = { uid in delegate.deliverOpenTask(uid: uid) }
                     // 窗口刚创建时可能还带着系统外观，重新贴一次当前主题
                     // （否则切到深色后工作台还是浅色）。
                     ThemeRuntime.reapplyAppearance()
-                    // 告诉代理「工作台已就绪」：之前挂起（比如深链先到、窗口后开）
-                    // 的打开任务请求现在可以交付了。
-                    NotificationCenter.default.post(name: .dayBarWorkbenchReady, object: nil)
                 }
         }
         .windowToolbarStyle(.unified)
@@ -124,11 +123,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var revealWorkbench: (() -> Void)?
     private var hotKeyRef: EventHotKeyRef?
     private var hotKeyHandler: EventHandlerRef?
-    /// 还没交给工作台视图的任务 uid。
-    ///
-    /// 窗口可能已经被用户关掉了，深链到达时没有视图可接收；
-    /// 先挂在这里，等工作台窗口重新出来（.dayBarWorkbenchReady）再交出去。
-    private var pendingTaskUid: String?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // 深链：daybar://task/<uid>
@@ -149,14 +143,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             guard let event = note.object as? ReminderEvent else { return }
             NotificationPresenter.postReminder(event)
         }
-        // 工作台窗口出来了：把之前挂起的任务交出去
-        NotificationCenter.default.addObserver(
-            forName: .dayBarWorkbenchReady,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            self?.deliverPendingTask()
-        }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -172,19 +158,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     /// 打开某个任务：先把工作台叫出来（窗口可能已经关了），再把任务交给它。
     private func openTask(uid: String) {
-        pendingTaskUid = uid
         DispatchQueue.main.async {
             NSApp.activate(ignoringOtherApps: true)
             self.revealWorkbench?()
-            self.deliverPendingTask()
+            TaskOpener.shared.request(uid)
         }
     }
 
-    /// 把挂起的任务交给当前活着的工作台视图；没有活着的就继续挂着。
-    private func deliverPendingTask() {
-        guard let uid = pendingTaskUid else { return }
-        pendingTaskUid = nil
-        NotificationCenter.default.post(name: .dayBarOpenTask, object: uid)
+    /// 菜单栏列表点任务：工作台那边已经把窗口叫出来了，这里只负责把任务交过去。
+    func deliverOpenTask(uid: String) {
+        TaskOpener.shared.request(uid)
     }
 
     // MARK: 通知回调

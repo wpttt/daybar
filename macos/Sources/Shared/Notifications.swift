@@ -12,9 +12,4 @@ extension Notification.Name {
     /// ⚠️ 不能挂在工作台窗口的 `.onChange` 上：窗口一关，视图就没了，
     /// 提醒也跟着丢——用户看到的就是「任务到期了 mac 端毫无反应」。
     static let dayBarReminder = Notification.Name("DayBar.reminder")
-    /// 工作台窗口就绪了（AppDelegate 在窗口出现时发）。
-    ///
-    /// 深链可能比窗口先到（用户早就关掉了工作台），这时先把要打开的任务挂起，
-    /// 等窗口出来再通过它交付——否则深链会石沉大海。
-    static let dayBarWorkbenchReady = Notification.Name("DayBar.workbenchReady")
 }
