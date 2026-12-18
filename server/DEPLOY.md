@@ -48,6 +48,7 @@ Worker → **Settings → Variables and Secrets**：
 |---|---|---|
 | `JWT_SECRET` | Secret | 任意 ≥32 字符随机串（不要用示例值！） |
 | `INVITE_CODE` | Secret（可选） | 注册邀请码；不设=注册开放；设了=注册必须携带 |
+| `ALLOW_HTTP` | 变量（可选，默认不要设） | 设为 `1` 时放行明文 http；默认所有明文 http 请求 308 跳 https（保留方法与请求体），https 响应带 HSTS |
 
 生成随机密钥示例（本机 PowerShell）：
 
@@ -68,7 +69,7 @@ Worker → **Settings → Domains & Routes → Add → Custom domain**：
 部署后可先本地自测再线上验收：
 
 ```text
-本地（改完代码后回归）：node server/test.mjs   → 46/46 通过（真实 Worker 代码 + node:sqlite，需 Node ≥ 22.5）
+本地（改完代码后回归）：node server/test.mjs   → 76/76 通过（真实 Worker 代码 + node:sqlite，需 Node ≥ 22.5）
 线上（部署完成后告诉我，我用本机直连跑）：
 GET  https://api.wpthere.top/health        → 200 {"ok":true,"db":true}
 POST /auth/register（带邀请码）              → 200 + token
@@ -84,6 +85,8 @@ POST /sync/push 1 条任务 → /sync/pull 校验往返 → 数据一致
 - **备份**：D1 控制台 → 库 → **Export**，或依赖 Time Travel（免费层 7 天点恢复）
 - **日志**：Worker → **Logs → Real-time / Past logs**
 - **免费额度**：10 万请求/天、D1 5M 行读/天，个人任务应用远用不完
+  - `/sync/push` 已按组批写入：50 个 op ≈ 13 次查询（旧实现 3N+1 = 151 次），单次同步不会打爆 D1 的每日查询/行读额度
+  - 幂等重放按 `user_id` 限定（`change_log.origin` 的全局 UNIQUE 只是兜底）：别人的 `op_id` 不会被当成你的重放，撞车时返回 `conflict / op_id_collision`
 - **忘记密码**：D1 Console 执行
   ```sql
   SELECT id, email FROM users WHERE email = '你的邮箱';
@@ -91,3 +94,5 @@ POST /sync/push 1 条任务 → /sync/pull 校验往返 → 数据一致
   -- DELETE FROM users WHERE email = '你的邮箱';
   ```
 - **注册风控**：`INVITE_CODE` 强烈建议设置（免费层额度是全账户共享的，别让陌生人注册）
+  - 注册接口另有按来源 IP 的限流：10 分钟内超过 20 次返回 `429 too_many_attempts`（防邀请码爆破、批量枚举注册邮箱）；登录按邮箱连续失败 10 次锁 60 秒。两者都是单 isolate 内存计数（尽力而为，跨 isolate 不共享），内存占用有上限，超限后限流器整体放行
+- **错误信息**：500 响应只返回 `{"error":"internal"}`，SQL / 表结构 / 路径等细节只写进 Worker 日志（Logs → Real-time logs，搜 `[daybar] unhandled`），排查线上问题时看日志

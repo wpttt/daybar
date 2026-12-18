@@ -39,15 +39,37 @@ class HttpError extends Error {
 
 export default {
   async fetch(request, env) {
+    const url = new URL(request.url);
+    const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '::1';
+
+    // 明文 http 一律 308 跳 https（保留方法与请求体，客户端自动跟随）。
+    // 本机调试（localhost）与显式 ALLOW_HTTP=1 时放行。
+    if (url.protocol === 'http:' && !local && String(env.ALLOW_HTTP || '') !== '1') {
+      const target = new URL(url);
+      target.protocol = 'https:';
+      return Response.redirect(target.toString(), 308);
+    }
+
+    let res;
     try {
       if (!env.DB) return json({ error: 'missing_binding', detail: 'D1 binding "DB" is not configured' }, 500);
       if (!env.JWT_SECRET || String(env.JWT_SECRET).length < 32)
         return json({ error: 'missing_secret', detail: 'JWT_SECRET (>= 32 chars) is not configured' }, 500);
-      return await route(request, env);
+      res = await route(request, env);
     } catch (e) {
-      if (e instanceof HttpError) return json({ error: e.code, detail: e.detail }, e.status);
-      return json({ error: 'internal', detail: String(e && e.message || e) }, 500);
+      if (e instanceof HttpError) {
+        res = json({ error: e.code, detail: e.detail }, e.status);
+      } else {
+        // 内部错误：细节只进服务端日志（Dashboard / wrangler tail），不回给客户端，
+        // 避免把 SQL、表结构、路径泄露给调用方。
+        console.error('[daybar] unhandled', e && e.stack ? e.stack : String(e));
+        res = json({ error: 'internal' }, 500);
+      }
     }
+    if (url.protocol === 'https:') {
+      try { res.headers.set('strict-transport-security', 'max-age=31536000; includeSubDomains'); } catch { /* 不可变头，忽略 */ }
+    }
+    return res;
   },
 };
 
@@ -173,6 +195,14 @@ function verifyStoredPassword(password, stored) {
 /* ---------------- 登录限流（isolate 内存，尽力而为） ---------------- */
 
 const loginFails = new Map(); // email -> { count, lockUntil }
+const LOGIN_FAILS_MAX_KEYS = 10000; // 防止攻击者用随机邮箱把内存撑爆
+
+function pruneLoginFails() {
+  if (loginFails.size <= LOGIN_FAILS_MAX_KEYS) return;
+  const now = Date.now();
+  for (const [k, v] of loginFails) if (v.lockUntil <= now) loginFails.delete(k);
+  if (loginFails.size > LOGIN_FAILS_MAX_KEYS) loginFails.clear(); // 仍超限：限流器整体放行（尽力而为）
+}
 
 function loginThrottled(email) {
   const rec = loginFails.get(email);
@@ -184,6 +214,34 @@ function recordLoginFail(email) {
   rec.count += 1;
   if (rec.count >= 10) { rec.lockUntil = Date.now() + 60_000; rec.count = 0; }
   loginFails.set(email, rec);
+  pruneLoginFails();
+}
+
+/* ---------------- 注册限流（按来源 IP，isolate 内存，尽力而为） ---------------- */
+// 目的：邀请码爆破、批量枚举注册邮箱。阈值放得宽，正常用户不会被误伤。
+
+const registerHits = new Map(); // ip -> { count, windowStart }
+const REGISTER_WINDOW_MS = 10 * 60_000;
+const REGISTER_MAX = 20;
+const REGISTER_MAX_KEYS = 5000;
+
+function clientIp(request) {
+  return request.headers.get('CF-Connecting-IP') || 'unknown';
+}
+
+function registerThrottled(request) {
+  const ip = clientIp(request);
+  const now = Date.now();
+  const rec = registerHits.get(ip);
+  if (!rec || now - rec.windowStart > REGISTER_WINDOW_MS) {
+    registerHits.set(ip, { count: 1, windowStart: now });
+  } else if (++rec.count > REGISTER_MAX) {
+    return true;
+  }
+  if (registerHits.size > REGISTER_MAX_KEYS) {
+    for (const [k, v] of registerHits) if (now - v.windowStart > REGISTER_WINDOW_MS) registerHits.delete(k);
+  }
+  return false;
 }
 
 /* ---------------- DTO 规范化（剥掉未知字段，钳住长度） ---------------- */
@@ -280,6 +338,7 @@ async function authResponse(userId, email, displayName, env) {
 }
 
 async function register(request, env) {
+  if (registerThrottled(request)) return json({ error: 'too_many_attempts' }, 429);
   const body = await readBody(request);
   const email = String(body?.email ?? '').trim().toLowerCase();
   const password = typeof body?.password === 'string' ? body.password : '';
@@ -384,30 +443,50 @@ async function push(request, env) {
   if (!Array.isArray(ops) || ops.length === 0) return json({ error: 'bad_request', detail: 'ops must be a non-empty array' }, 400);
   if (ops.length > MAX_OPS) return json({ error: 'too_many_ops', max: MAX_OPS }, 400);
 
-  // Phase 0：幂等重放（op_id 命中 change_log.origin 直接返回首次结果）
-  const replay = new Map();
-  const opIds = [];
-  for (const op of ops) {
-    if (typeof op?.op_id === 'string' && op.op_id.length <= 64 && opIds.length < MAX_OPS) opIds.push(op.op_id);
-  }
-  if (opIds.length) {
-    const placeholders = opIds.map((_, i) => `?${i + 1}`).join(',');
-    const rows = await env.DB.prepare(`SELECT origin, result FROM change_log WHERE origin IN (${placeholders})`)
-      .bind(...opIds).all();
-    for (const r of rows.results || []) replay.set(r.origin, r.result);
-  }
+  // 查询预算：重放 1~2 次 + 版本快照 1~2 次 + 每组 1 次取号 + 每组 1 次 batch。
+  // 50 个 op 约 13 次查询（旧实现 3N+1 = 151 次），能落进 Cloudflare D1 免费额度。
+  const validated = ops.map(validateOp);
+  const replay = await loadReplay(env, user.sub, validated);
 
-  const results = [];
-  for (const op of ops) {
-    const opId = typeof op?.op_id === 'string' ? op.op_id : '';
-    if (opId && replay.has(opId)) {
-      let r;
-      try { r = JSON.parse(replay.get(opId)); } catch { r = { op_id: opId, status: 'ok', replay: true }; }
-      results.push(r);
-      continue;
-    }
-    results.push(await applyOp(env, user.sub, op));
+  const results = new Array(ops.length);
+  const todo = [];
+  for (let i = 0; i < validated.length; i++) {
+    const v = validated[i];
+    if (v.error) { results[i] = v.error; continue; }
+    const hit = replay.get(v.opId);
+    if (hit) { results[i] = hit; continue; }
+    todo.push({ i, v });
   }
+  if (!todo.length) return json({ results });
+
+  const versions = await loadVersions(env, user.sub, todo);
+
+  // 同一实体出现多次的 op 必须按原顺序逐个应用（后一个的 base 依赖前一个的结果）；
+  // 其余 op 实体互不相同，可合并成一次 batch 原子写入。
+  const counts = new Map();
+  for (const it of todo) counts.set(opKey(it.v), (counts.get(opKey(it.v)) ?? 0) + 1);
+  const solo = [];
+  const groups = [];
+  let bucket = [];
+  for (const it of todo) {
+    if (counts.get(opKey(it.v)) > 1) { solo.push(it); continue; }
+    bucket.push(it);
+    if (bucket.length >= GROUP_OPS) { groups.push(bucket); bucket = []; }
+  }
+  if (bucket.length) groups.push(bucket);
+
+  for (const group of groups) {
+    const items = group.map(it => ({ i: it.i, v: it.v, current: versions.get(opKey(it.v)) ?? { exists: false } }));
+    let out = null;
+    try {
+      out = await applyGroup(env, user.sub, items, (await maxSeq(env)).n);
+    } catch {
+      out = null; // 整批回滚（取号撞车 / UNIQUE 等）→ 退回逐 op 路径，语义不变
+    }
+    if (out) { for (const [i, r] of out) results[i] = r; continue; }
+    for (const it of items) results[it.i] = await applyOne(env, user.sub, it.v, undefined);
+  }
+  for (const it of solo) results[it.i] = await applyOne(env, user.sub, it.v, undefined);
   return json({ results });
 }
 
@@ -415,33 +494,109 @@ async function push(request, env) {
 
 function badOp(opId, field) { return { op_id: opId, status: 'invalid', detail: field }; }
 
-async function applyOp(env, userId, op) {
+const GROUP_OPS = 10;   // 每批合并的 op 数（每个 op 2 条语句）
+const BIND_CHUNK = 90;  // D1 单条查询最多 100 个绑定参数，留 1 个给 user_id
+
+function chunk(arr, n) {
+  const out = [];
+  for (let i = 0; i < arr.length; i += n) out.push(arr.slice(i, i + n));
+  return out;
+}
+
+function opKey(v) { return keyOf(v.entity, v.entityId); }
+function keyOf(entity, entityId) { return entity + '\u0000' + entityId; }
+
+// 纯校验 + payload 规范化，不碰数据库；非法 op 直接给出结果。
+function validateOp(op) {
   const opId = typeof op?.op_id === 'string' ? op.op_id.trim() : '';
-  if (!opId || opId.length > 64) return badOp('', 'op_id');
+  if (!opId || opId.length > 64) return { error: badOp('', 'op_id') };
   const entity = op.entity;
-  if (entity !== 'task' && entity !== 'setting') return badOp(opId, 'entity');
+  if (entity !== 'task' && entity !== 'setting') return { error: badOp(opId, 'entity') };
   const entityId = typeof op.entity_id === 'string' ? op.entity_id.trim() : '';
-  if (!entityId || entityId.length > 128) return badOp(opId, 'entity_id');
+  if (!entityId || entityId.length > 128) return { error: badOp(opId, 'entity_id') };
   const kind = op.kind;
-  if (kind !== 'upsert' && kind !== 'delete') return badOp(opId, 'kind');
+  if (kind !== 'upsert' && kind !== 'delete') return { error: badOp(opId, 'kind') };
   let base = Number(op.base_version ?? 0);
   if (!Number.isInteger(base) || base < 0) base = 0;
+  if (kind === 'delete') return { opId, entity, entityId, kind, base };
 
-  if (kind === 'delete') return applyDelete(env, userId, entity, entityId, base, opId);
-
-  // upsert：规范化 payload
   const raw = (op.payload && typeof op.payload === 'object' && 'data' in op.payload) ? op.payload.data : op.payload;
   const norm = serializeEntity(entity, raw);
-  if (norm.error) return { op_id: opId, status: 'invalid', detail: norm.error };
-  const data = 'value' in norm ? norm.value : norm.value; // task 或 setting 的规范化结果
+  if (norm.error) return { error: { op_id: opId, status: 'invalid', detail: norm.error } };
+  return { opId, entity, entityId, kind, base, data: norm.value };
+}
 
-  const current = await currentVersion(env, userId, entity, entityId);
-  if (current.exists) {
-    if (!base || base !== current.version) return conflictResult(env, userId, entity, entityId, opId);
-    return applyUpdate(env, userId, entity, entityId, base, data, opId);
+// 幂等重放：op_id 命中 change_log.origin 就返回首次结果。
+// 必须按 user_id 限定——否则别人的 op_id 会把别人的结果 replay 给你（跨用户信息泄露）。
+async function loadReplay(env, userId, validated) {
+  const ids = [...new Set(validated.filter(v => !v.error).map(v => v.opId))];
+  const map = new Map();
+  for (const part of chunk(ids, BIND_CHUNK)) {
+    const ph = part.map((_, i) => `?${i + 2}`).join(',');
+    const rows = await env.DB.prepare(
+      `SELECT origin, result FROM change_log WHERE user_id = ?1 AND origin IN (${ph})`
+    ).bind(userId, ...part).all();
+    for (const r of rows.results || []) {
+      let parsed;
+      try { parsed = JSON.parse(r.result); } catch { parsed = { op_id: r.origin, status: 'ok', replay: true }; }
+      map.set(r.origin, parsed);
+    }
   }
-  if (base) return { op_id: opId, status: 'conflict', server: null }; // 客户端以为存在，服务器已删/从未有
-  return applyInsert(env, userId, entity, entityId, data, opId);
+  return map;
+}
+
+// 一次性取回本批所有实体的当前版本（任务 1 条 + 设置 1 条，id 超过 90 个时分片）。
+async function loadVersions(env, userId, todo) {
+  const map = new Map();
+  const taskIds = [...new Set(todo.filter(it => it.v.entity === 'task').map(it => it.v.entityId))];
+  const settingIds = [...new Set(todo.filter(it => it.v.entity === 'setting').map(it => it.v.entityId))];
+  for (const part of chunk(taskIds, BIND_CHUNK)) {
+    const ph = part.map((_, i) => `?${i + 2}`).join(',');
+    const rows = await env.DB.prepare(
+      `SELECT id, version FROM tasks WHERE user_id = ?1 AND id IN (${ph})`
+    ).bind(userId, ...part).all();
+    for (const r of rows.results || []) map.set(keyOf('task', r.id), { exists: true, version: r.version });
+  }
+  for (const part of chunk(settingIds, BIND_CHUNK)) {
+    const ph = part.map((_, i) => `?${i + 2}`).join(',');
+    const rows = await env.DB.prepare(
+      `SELECT k, version FROM settings_kv WHERE user_id = ?1 AND k IN (${ph})`
+    ).bind(userId, ...part).all();
+    for (const r of rows.results || []) map.set(keyOf('setting', r.k), { exists: true, version: r.version });
+  }
+  return map;
+}
+
+// 决策：给定服务器当前版本与客户端 base，这个 op 该怎么写。
+function decide(v, current) {
+  if (v.kind === 'delete') {
+    if (!v.base) return { result: { op_id: v.opId, status: 'ok', deleted: true, already: true } };
+    if (!current.exists) return { result: { op_id: v.opId, status: 'ok', deleted: true, already: true } };
+    if (current.version !== v.base) return { conflict: true };
+    return { action: 'delete' };
+  }
+  if (current.exists) {
+    if (!v.base || v.base !== current.version) return { conflict: true };
+    return { action: 'update' };
+  }
+  if (v.base) return { result: { op_id: v.opId, status: 'conflict', server: null } }; // 客户端以为存在，服务器已删/从未有
+  return { action: 'insert' };
+}
+
+function okResult(v, action, seq) {
+  return action === 'delete'
+    ? { op_id: v.opId, status: 'ok', deleted: true, version: seq }
+    : { op_id: v.opId, status: 'ok', version: seq };
+}
+
+// op_id 撞上别人的 origin（change_log.origin 的全局 UNIQUE 兜底）：
+// 只认自己的行，绝不把别人的结果返回给当前用户。
+async function originCollision(env, userId, opId, msg) {
+  if (!msg.includes('UNIQUE') || !msg.includes('origin')) return null;
+  const row = await env.DB.prepare('SELECT result FROM change_log WHERE user_id = ?1 AND origin = ?2')
+    .bind(userId, opId).first();
+  if (!row) return { op_id: opId, status: 'conflict', server: null, detail: 'op_id_collision' };
+  try { return JSON.parse(row.result); } catch { return { op_id: opId, status: 'ok', replay: true }; }
 }
 
 async function currentVersion(env, userId, entity, entityId) {
@@ -455,9 +610,13 @@ async function currentVersion(env, userId, entity, entityId) {
   return row ? { exists: true, version: row.version } : { exists: false };
 }
 
+// change_log.seq 全局单调（跨用户共用），实体版本 = 写入它的 seq。
+async function maxSeq(env) {
+  return env.DB.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM change_log').first();
+}
+
 async function nextSeq(env) {
-  const r = await env.DB.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM change_log').first();
-  return r.n;
+  return (await maxSeq(env)).n;
 }
 
 function taskInsertBind(entityId, userId, data, version, now) {
@@ -485,109 +644,98 @@ function changeLogInsertSql() {
     SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9 WHERE (SELECT changes()) = 1`;
 }
 
-async function applyInsert(env, userId, entity, entityId, data, opId) {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const next = await nextSeq(env);
-    const now = nowIso();
-    const payload = JSON.stringify({ version: next, data });
-    const result = JSON.stringify({ op_id: opId, status: 'ok', version: next });
-    try {
-      let batch;
-      if (entity === 'task') {
-        batch = await env.DB.batch([
-          env.DB.prepare(TASK_INSERT_SQL).bind(...taskInsertBind(entityId, userId, data, next, now)),
-          env.DB.prepare(changeLogInsertSql()).bind(next, userId, entity, entityId, 'upsert', payload, opId, result, now),
-        ]);
-      } else {
-        batch = await env.DB.batch([
-          env.DB.prepare('INSERT INTO settings_kv(user_id,k,v,version,updated_at) VALUES(?1,?2,?3,?4,?5)')
-            .bind(userId, entityId, data, next, now),
-          env.DB.prepare(changeLogInsertSql()).bind(next, userId, entity, entityId, 'upsert', payload, opId, result, now),
-        ]);
-      }
-      const changed = batch[0]?.meta?.changes ?? 0;
-      if (changed === 1) return { op_id: opId, status: 'ok', version: next };
-      // 理论上 VALUES 插入 changes 不可能为 0；防御性返回冲突
-      return conflictResult(env, userId, entity, entityId, opId);
-    } catch (e) {
-      const msg = String(e && e.message || e);
-      if (msg.includes('change_log.seq')) continue; // 并发取到同一 next，重算一次
-      if (msg.includes('UNIQUE')) {
-        // 同 id 已被并发创建 → 按冲突处理，返回服务器现状
-        return conflictResult(env, userId, entity, entityId, opId);
-      }
-      throw e;
+// 一个 op 的两条语句：实体写入 + 受 changes() 守卫的 change_log 追加。
+// 守卫保证版本不匹配（0 行）时不会留下与实体不一致的日志。
+function opStatements(env, userId, v, action, seq, now) {
+  const log = env.DB.prepare(changeLogInsertSql()).bind(
+    seq, userId, v.entity, v.entityId,
+    action === 'delete' ? 'delete' : 'upsert',
+    action === 'delete' ? null : JSON.stringify({ version: seq, data: v.data }),
+    v.opId, JSON.stringify(okResult(v, action, seq)), now,
+  );
+  let main;
+  if (v.entity === 'task') {
+    if (action === 'insert') {
+      main = env.DB.prepare(TASK_INSERT_SQL).bind(...taskInsertBind(v.entityId, userId, v.data, seq, now));
+    } else if (action === 'update') {
+      main = env.DB.prepare(TASK_UPDATE_SQL).bind(...taskInsertBind(v.entityId, userId, v.data, seq, now), v.base);
+    } else {
+      main = env.DB.prepare('DELETE FROM tasks WHERE id = ?1 AND user_id = ?2 AND version = ?3').bind(v.entityId, userId, v.base);
     }
+  } else if (action === 'insert') {
+    main = env.DB.prepare('INSERT INTO settings_kv(user_id,k,v,version,updated_at) VALUES(?1,?2,?3,?4,?5)')
+      .bind(userId, v.entityId, v.data, seq, now);
+  } else if (action === 'update') {
+    main = env.DB.prepare('UPDATE settings_kv SET v=?3, version=?4, updated_at=?5 WHERE user_id=?1 AND k=?2 AND version=?6')
+      .bind(userId, v.entityId, v.data, seq, now, v.base);
+  } else {
+    main = env.DB.prepare('DELETE FROM settings_kv WHERE user_id=?1 AND k=?2 AND version=?3').bind(userId, v.entityId, v.base);
   }
-  return { op_id: opId, status: 'retry', detail: 'seq collision' };
+  return [main, log];
 }
 
-async function applyUpdate(env, userId, entity, entityId, base, data, opId) {
+// 逐 op 应用：同实体多 op 的顺序路径，也是组批失败后的兜底。current 省略时现查。
+async function applyOne(env, userId, v, current) {
+  const cur = current ?? await currentVersion(env, userId, v.entity, v.entityId);
+  const d = decide(v, cur);
+  if (d.result) return d.result;
+  if (d.conflict) return conflictResult(env, userId, v.entity, v.entityId, v.opId);
+  const action = d.action;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const next = await nextSeq(env);
-    const now = nowIso();
-    const payload = JSON.stringify({ version: next, data });
-    const result = JSON.stringify({ op_id: opId, status: 'ok', version: next });
+    const seq = await nextSeq(env);
     try {
-      let batch;
-      if (entity === 'task') {
-        const bind = taskInsertBind(entityId, userId, data, next, now);
-        bind.push(base); // ?20 = base version
-        batch = await env.DB.batch([
-          env.DB.prepare(TASK_UPDATE_SQL).bind(...bind),
-          env.DB.prepare(changeLogInsertSql()).bind(next, userId, entity, entityId, 'upsert', payload, opId, result, now),
-        ]);
-      } else {
-        batch = await env.DB.batch([
-          env.DB.prepare('UPDATE settings_kv SET v=?3, version=?4, updated_at=?5 WHERE user_id=?1 AND k=?2 AND version=?6')
-            .bind(userId, entityId, data, next, now, base),
-          env.DB.prepare(changeLogInsertSql()).bind(next, userId, entity, entityId, 'upsert', payload, opId, result, now),
-        ]);
+      const batch = await env.DB.batch(opStatements(env, userId, v, action, seq, nowIso()));
+      if ((batch[0]?.meta?.changes ?? 0) === 1) return okResult(v, action, seq);
+      if (action === 'delete') {
+        const fresh = await currentVersion(env, userId, v.entity, v.entityId);
+        if (fresh.exists) return conflictResult(env, userId, v.entity, v.entityId, v.opId);
+        return { op_id: v.opId, status: 'ok', deleted: true, already: true };
       }
-      const changed = batch[0]?.meta?.changes ?? 0;
-      if (changed === 1) return { op_id: opId, status: 'ok', version: next };
-      return conflictResult(env, userId, entity, entityId, opId); // 版本竞态
+      return conflictResult(env, userId, v.entity, v.entityId, v.opId); // 版本竞态 / 防御性冲突
     } catch (e) {
       const msg = String(e && e.message || e);
-      if (msg.includes('change_log.seq')) continue;
+      if (msg.includes('change_log.seq')) continue; // 并发取到同一 seq，重取一次
+      const dup = await originCollision(env, userId, v.opId, msg);
+      if (dup) return dup;
+      if (action === 'insert' && msg.includes('UNIQUE')) return conflictResult(env, userId, v.entity, v.entityId, v.opId); // 同 id 已被并发创建
       throw e;
     }
   }
-  return { op_id: opId, status: 'retry', detail: 'seq collision' };
+  return { op_id: v.opId, status: 'retry', detail: 'seq collision' };
 }
 
-async function applyDelete(env, userId, entity, entityId, base, opId) {
-  if (!base) return { op_id: opId, status: 'ok', deleted: true, already: true }; // 从未同步过的实体，服务器无需操作
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const next = await nextSeq(env);
-    const now = nowIso();
-    const result = JSON.stringify({ op_id: opId, status: 'ok', deleted: true, version: next });
-    try {
-      let batch;
-      if (entity === 'task') {
-        batch = await env.DB.batch([
-          env.DB.prepare('DELETE FROM tasks WHERE id=?1 AND user_id=?2 AND version=?3').bind(entityId, userId, base),
-          env.DB.prepare(changeLogInsertSql()).bind(next, userId, entity, entityId, 'delete', null, opId, result, now),
-        ]);
-      } else {
-        batch = await env.DB.batch([
-          env.DB.prepare('DELETE FROM settings_kv WHERE user_id=?1 AND k=?2 AND version=?3').bind(userId, entityId, base),
-          env.DB.prepare(changeLogInsertSql()).bind(next, userId, entity, entityId, 'delete', null, opId, result, now),
-        ]);
-      }
-      const changed = batch[0]?.meta?.changes ?? 0;
-      if (changed === 1) return { op_id: opId, status: 'ok', deleted: true, version: next };
-      // 0 行：版本不匹配（冲突）或早已删除（幂等成功）
-      const cur = await currentVersion(env, userId, entity, entityId);
-      if (cur.exists) return conflictResult(env, userId, entity, entityId, opId);
-      return { op_id: opId, status: 'ok', deleted: true, already: true };
-    } catch (e) {
-      const msg = String(e && e.message || e);
-      if (msg.includes('change_log.seq')) continue;
-      throw e;
-    }
+// 组批应用：实体互不相同的若干 op 合成一次 D1 batch（同事务顺序执行，changes() 守卫照常生效）。
+// 返回 Map(下标 → 结果)。任何语句抛错都会让整批回滚并向上抛，由调用方退回逐 op 路径。
+async function applyGroup(env, userId, items, seqBase) {
+  const out = new Map();
+  const stmts = [];
+  const waits = [];
+  const now = nowIso();
+  let seq = seqBase;
+  for (const it of items) {
+    const d = decide(it.v, it.current);
+    if (d.result) { out.set(it.i, d.result); continue; }
+    if (d.conflict) { waits.push({ it, conflict: true }); continue; }
+    const s = seq++;
+    const pair = opStatements(env, userId, it.v, d.action, s, now);
+    stmts.push(pair[0], pair[1]);
+    waits.push({ it, action: d.action, seq: s, at: stmts.length - 2 });
   }
-  return { op_id: opId, status: 'retry', detail: 'seq collision' };
+  const meta = stmts.length ? await env.DB.batch(stmts) : [];
+  for (const w of waits) {
+    const v = w.it.v;
+    if (w.conflict) { out.set(w.it.i, await conflictResult(env, userId, v.entity, v.entityId, v.opId)); continue; }
+    if ((meta[w.at]?.meta?.changes ?? 0) === 1) { out.set(w.it.i, okResult(v, w.action, w.seq)); continue; }
+    if (w.action === 'delete') {
+      const cur = await currentVersion(env, userId, v.entity, v.entityId);
+      out.set(w.it.i, cur.exists
+        ? await conflictResult(env, userId, v.entity, v.entityId, v.opId)
+        : { op_id: v.opId, status: 'ok', deleted: true, already: true });
+      continue;
+    }
+    out.set(w.it.i, await conflictResult(env, userId, v.entity, v.entityId, v.opId));
+  }
+  return out;
 }
 
 async function conflictResult(env, userId, entity, entityId, opId) {

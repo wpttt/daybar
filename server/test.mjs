@@ -9,7 +9,9 @@
  * 运行：node server/test.mjs   （exit 0 = 全部通过）
  * 覆盖：健康检查、注册/登录/限流、JWT、幂等重放、游标增量拉取、
  *       乐观并发冲突（含“失败更新不写 change_log”不变量）、墓碑删除、
- *       settings 同步、用户隔离、跨用户写保护、DTO 规范化拒绝。
+ *       settings 同步、用户隔离、跨用户写保护、DTO 规范化拒绝、
+ *       组批写入与查询预算、整批回滚兜底、取号撞车兜底、跨用户 op_id 不泄露、
+ *       https 强制与 HSTS、内部错误不外泄、注册限流。
  */
 
 import { DatabaseSync } from 'node:sqlite';
@@ -73,6 +75,7 @@ const env = {
   DB: makeDb(),
   JWT_SECRET: '4f9a'.repeat(16),
   INVITE_CODE: 'invite-1',
+  ALLOW_HTTP: '1', // 测试走 http://daybar.test；生产不设此变量（明文 http 会 308 跳 https）
 };
 
 async function req(method, path, { body, token } = {}) {
@@ -271,6 +274,183 @@ const T2 = 'b2'.repeat(16);
   }
   const locked = await req('POST', '/auth/login', { body: { email: 'throttle@t.local', password: 'password123' } });
   check('连续失败后正确密码也 429（防爆破）', locked.status === 429 && locked.json?.error === 'too_many_attempts');
+}
+
+/* ================= 9. 组批写入、查询预算与 op_id 隔离 ================= */
+function countQueries(db) {
+  const origPrepare = db.prepare.bind(db);
+  const origBatch = db.batch.bind(db);
+  let n = 0, inBatch = false;
+  db.prepare = (sql) => {
+    const st = origPrepare(sql);
+    for (const m of ['first', 'all', 'run']) {
+      const f = st[m].bind(st);
+      st[m] = async (...a) => { if (!inBatch) n++; return f(...a); };
+    }
+    return st;
+  };
+  db.batch = async (stmts) => { n++; inBatch = true; try { return await origBatch(stmts); } finally { inBatch = false; } };
+  return () => { db.prepare = origPrepare; db.batch = origBatch; return n; };
+}
+
+async function newUser(email) {
+  const r = await req('POST', '/auth/register', { body: { email, password: 'password123', invite_code: 'invite-1' } });
+  return { id: r.json?.user_id, token: r.json?.token };
+}
+
+{
+  /* ---- 9.1 50 个 op：全部成功、版本连续、查询数落在预算内 ---- */
+  const carol = await newUser('carol@t.local');
+  const ops = Array.from({ length: 50 }, (_, i) => ({
+    op_id: `carol-op-${i}`,
+    entity: i % 2 ? 'setting' : 'task',
+    entity_id: i % 2 ? `carol.k${i}` : ('c' + String(i).padStart(2, '0')).repeat(16),
+    kind: 'upsert', base_version: 0,
+    payload: i % 2 ? `v${i}` : { title: `任务 ${i}` },
+  }));
+  const stop = countQueries(env.DB);
+  const r = await req('POST', '/sync/push', { token: carol.token, body: { ops } });
+  const queries = stop();
+  check('50 个 op 全部 ok', r.status === 200 && r.json?.results?.length === 50 && r.json.results.every(x => x.status === 'ok'));
+  const vs = r.json?.results?.map(x => x.version) ?? [];
+  check('版本连续且唯一', vs.length === 50 && new Set(vs).size === 50 && vs.every((v, i) => i === 0 || v === vs[i - 1] + 1));
+  check(`50 个 op 查询数 ≤ 20（实测 ${queries}）`, queries <= 20);
+  check('落库行数正确', raw('SELECT COUNT(*) c FROM tasks WHERE user_id=?1', carol.id).c === 25
+    && raw('SELECT COUNT(*) c FROM settings_kv WHERE user_id=?1', carol.id).c === 25);
+  check('change_log 版本与 seq 一致', raw(
+    `SELECT COUNT(*) c FROM change_log WHERE user_id=?1 AND payload IS NOT NULL AND json_extract(payload, '$.version') != seq`,
+    carol.id).c === 0);
+  check('change_log 与实体行数一致（无孤儿日志）', raw('SELECT COUNT(*) c FROM change_log WHERE user_id=?1', carol.id).c === 50);
+}
+
+{
+  /* ---- 9.2 跨用户复用 op_id：不得返回他人的首次结果 ---- */
+  const dave = await newUser('dave@t.local');
+  const mine = await req('POST', '/sync/push', { token: aliceToken, body: { ops: [
+    { op_id: 'shared-op-id', entity: 'setting', entity_id: 'alice.secret', kind: 'upsert', base_version: 0, payload: 'alice-only' },
+  ] } });
+  check('alice 写入成功', mine.json?.results?.[0]?.status === 'ok');
+
+  const leak = await req('POST', '/sync/push', { token: dave.token, body: { ops: [
+    { op_id: 'shared-op-id', entity: 'setting', entity_id: 'dave.key', kind: 'upsert', base_version: 0, payload: 'dave-value' },
+  ] } });
+  const res = leak.json?.results?.[0];
+  check('跨用户复用 op_id → conflict 且无服务器快照', res?.status === 'conflict' && res?.server === null && res?.detail === 'op_id_collision');
+  check('响应里没有 alice 的值', !JSON.stringify(leak.json ?? {}).includes('alice-only'));
+  check('dave 的写入未落库', raw('SELECT COUNT(*) c FROM settings_kv WHERE user_id=?1 AND k=?2', dave.id, 'dave.key').c === 0);
+  check('alice 的值未被改动', raw('SELECT v FROM settings_kv WHERE user_id=?1 AND k=?2', alice.user_id, 'alice.secret').v === 'alice-only');
+}
+
+{
+  /* ---- 9.3 组批整批回滚 → 兜底逐 op：冲突的仍冲突，同批其他 op 仍成功 ---- */
+  const erin = await newUser('erin@t.local');
+  const r = await req('POST', '/sync/push', { token: erin.token, body: { ops: [
+    { op_id: 'erin-a', entity: 'task', entity_id: T2, kind: 'upsert', base_version: 0, payload: { title: '越权' } }, // T2 属于 alice → tasks.id UNIQUE
+    { op_id: 'erin-b', entity: 'setting', entity_id: 'erin.k', kind: 'upsert', base_version: 0, payload: 'ok' },
+  ] } });
+  check('回滚兜底：越权 op → conflict 且无快照', r.json?.results?.[0]?.status === 'conflict' && r.json?.results?.[0]?.server === null);
+  check('回滚兜底：同批另一 op 仍成功', r.json?.results?.[1]?.status === 'ok');
+  check('alice 的 T2 未被篡改', raw('SELECT title, user_id FROM tasks WHERE id=?1', T2).title === 'alice 私有');
+  check('erin 的 setting 已落库', raw('SELECT v FROM settings_kv WHERE user_id=?1 AND k=?2', erin.id, 'erin.k').v === 'ok');
+}
+
+{
+  /* ---- 9.4 取号撞车（注入一次 change_log.seq 冲突）→ 兜底后全部成功 ---- */
+  const frank = await newUser('frank@t.local');
+  const origBatch = env.DB.batch.bind(env.DB);
+  let injected = false;
+  env.DB.batch = async (stmts) => {
+    if (!injected && stmts.length > 2) { injected = true; throw new Error('UNIQUE constraint failed: change_log.seq'); }
+    return origBatch(stmts);
+  };
+  const r = await req('POST', '/sync/push', { token: frank.token, body: { ops: [
+    { op_id: 'frank-a', entity: 'setting', entity_id: 'frank.a', kind: 'upsert', base_version: 0, payload: '1' },
+    { op_id: 'frank-b', entity: 'setting', entity_id: 'frank.b', kind: 'upsert', base_version: 0, payload: '2' },
+    { op_id: 'frank-c', entity: 'task', entity_id: 'f1'.repeat(16), kind: 'upsert', base_version: 0, payload: { title: 'frank' } },
+  ] } });
+  env.DB.batch = origBatch;
+  check('撞车兜底：三个 op 全部 ok', injected && r.json?.results?.length === 3 && r.json.results.every(x => x.status === 'ok'));
+  check('撞车兜底：版本仍唯一', new Set((r.json?.results ?? []).map(x => x.version)).size === 3);
+}
+
+{
+  /* ---- 9.5 同一实体的多个 op：必须按原顺序逐个应用 ---- */
+  const grace = await newUser('grace@t.local');
+  const predicted = raw('SELECT COALESCE(MAX(seq),0)+1 n FROM change_log').n;
+  const r = await req('POST', '/sync/push', { token: grace.token, body: { ops: [
+    { op_id: 'grace-1', entity: 'setting', entity_id: 'grace.k', kind: 'upsert', base_version: 0, payload: 'first' },
+    { op_id: 'grace-2', entity: 'setting', entity_id: 'grace.k', kind: 'upsert', base_version: predicted, payload: 'second' },
+  ] } });
+  check('同实体两个 op 依次成功', r.json?.results?.[0]?.status === 'ok' && r.json?.results?.[1]?.status === 'ok'
+    && r.json.results[1].version === predicted + 1);
+  check('最终值为后一个 op', raw('SELECT v FROM settings_kv WHERE user_id=?1 AND k=?2', grace.id, 'grace.k').v === 'second');
+}
+
+/* ================= 10. 安全加固：https 强制、内部错误不外泄、注册限流 ================= */
+{
+  /* ---- 10.1 明文 http → 308 跳 https；localhost 放行；https 带 HSTS ---- */
+  const strict = { DB: env.DB, JWT_SECRET: env.JWT_SECRET, INVITE_CODE: env.INVITE_CODE }; // 不带 ALLOW_HTTP
+  const plain = await worker.fetch(new Request('http://daybar.test/health'), strict);
+  check('明文 http → 308 跳 https', plain.status === 308 && plain.headers.get('location') === 'https://daybar.test/health');
+
+  const post = await worker.fetch(new Request('http://daybar.test/auth/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'x@t.local', password: 'password123' }),
+  }), strict);
+  check('POST 也 308 跳转（保留方法与请求体）', post.status === 308);
+
+  const dev = await worker.fetch(new Request('http://localhost/health'), strict);
+  check('本机 http 放行（wrangler dev）', dev.status === 200);
+
+  const secure = await worker.fetch(new Request('https://daybar.test/health'), strict);
+  check('https 正常 200', secure.status === 200);
+  check('https 响应带 HSTS', (secure.headers.get('strict-transport-security') || '').includes('max-age=31536000'));
+}
+
+{
+  /* ---- 10.2 内部错误：响应只有 internal，细节只进服务端日志 ---- */
+  const broken = {
+    DB: { prepare() { throw new Error('SQLITE_ERROR: no such table: users at /srv/secret/daybar.db'); } },
+    JWT_SECRET: env.JWT_SECRET,
+    INVITE_CODE: 'invite-1',
+  };
+  const origError = console.error;
+  let logged = '';
+  console.error = (...a) => { logged += a.map(String).join(' ') + '\n'; };
+  let r;
+  try {
+    r = await worker.fetch(new Request('https://daybar.test/auth/login', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'alice@t.local', password: 'password123' }),
+    }), broken);
+  } finally {
+    console.error = origError;
+  }
+  const j = await r.json().catch(() => null);
+  check('内部错误 → 500 internal', r.status === 500 && j?.error === 'internal');
+  check('响应不含 SQL / 路径细节', !JSON.stringify(j ?? {}).includes('no such table') && !JSON.stringify(j ?? {}).includes('secret'));
+  check('细节写进服务端日志', logged.includes('no such table'));
+}
+
+{
+  /* ---- 10.3 注册限流：同一来源 IP 10 分钟内超过 20 次 → 429 ---- */
+  const flood = async (ip, email) => worker.fetch(new Request('https://daybar.test/auth/register', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'CF-Connecting-IP': ip },
+    body: JSON.stringify({ email, password: 'password123', invite_code: 'invite-1' }),
+  }), env);
+
+  let firstThrottled = 0;
+  let last = null;
+  for (let i = 1; i <= 22; i++) {
+    last = await flood('10.9.9.9', `flood${i}@t.local`);
+    if (last.status === 429 && !firstThrottled) firstThrottled = i;
+  }
+  check('注册限流：前 20 次放行，第 21 次起拦截', firstThrottled === 21, `首次 429 在第 ${firstThrottled} 次`);
+  check('注册限流：超限返回 too_many_attempts', last.status === 429 && (await last.json())?.error === 'too_many_attempts');
+
+  const other = await flood('10.9.9.10', 'other-ip@t.local');
+  check('其他 IP 不受影响', other.status === 200);
 }
 
 /* ================= 汇总 ================= */
