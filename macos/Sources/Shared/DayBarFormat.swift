@@ -41,6 +41,30 @@ enum DayBarFormat {
     static let monthDayClock = make("M月d日 HH:mm")
     /// "yyyy年M月d日 HH:mm"（全部任务页，跨年时用）
     static let fullDateTime = make("yyyy年M月d日 HH:mm")
+    /// "yyyy-MM"（月份键：agent 的 tasks.calendar 用它定位月份）
+    static let monthKey = make("yyyy-MM")
+
+    // MARK: 与 agent 对齐的换算
+
+    /// 当前月份（yyyy-MM）。
+    static func currentMonthKey() -> String {
+        monthKey.string(from: Date())
+    }
+
+    /// 某个本地自然日零点 → epoch 毫秒。
+    ///
+    /// 这是日历的「按天查表」的键，必须和 agent 算出来的**同一个数**，
+    /// 否则查不到当天的数据。两边都是「本地时区的自然日零点」，
+    /// agent 侧在 Core 的 LocalDate.DayKey 里算（见 src/DayBar.Core/Services/CalendarQuery.cs）。
+    static func dayKeyMs(_ date: Date) -> Int64 {
+        let start = Calendar.current.startOfDay(for: date)
+        return Int64((start.timeIntervalSince1970 * 1000).rounded())
+    }
+
+    /// epoch 毫秒 → 本地时间。
+    static func date(ms: Int64) -> Date {
+        Date(timeIntervalSince1970: Double(ms) / 1000)
+    }
 
     // MARK: 语义化的文案
 

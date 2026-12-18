@@ -127,6 +127,77 @@ struct TaskListDTO: Codable {
     var tasks: [TaskDTO] = []
 }
 
+// MARK: - 日历与甘特（由 agent 计算，Swift 只渲染）
+
+/// tasks.calendar 的返回：按天聚合好的日历数据。
+struct CalendarDTO: Codable {
+    /// 请求的月份（yyyy-MM）。
+    var month: String = ""
+    /// 顶部的统计。
+    var summary: CalendarSummaryDTO = CalendarSummaryDTO()
+    /// 有任务的日子。
+    var days: [CalendarDayDTO] = []
+}
+
+/// 日历顶部的统计。
+struct CalendarSummaryDTO: Codable {
+    var pending: Int = 0
+    var overdue: Int = 0
+}
+
+/// 某一天的数据。
+struct CalendarDayDTO: Codable {
+    /// 这一天的自然日零点（epoch 毫秒）——按天查表用它当键。
+    var dayKey: Int64 = 0
+    /// 当天所有项（含跨天任务），已排好序。
+    var items: [CalendarItemDTO] = []
+    /// 当天要画横条的跨天任务，已排好序。
+    var bars: [CalendarBarDTO] = []
+}
+
+/// 日历里的一项（跨天任务在它经过的每一天各出现一次）。
+struct CalendarItemDTO: Codable {
+    var task: TaskDTO
+    /// 区间起点（本地自然日零点，epoch 毫秒）。
+    var from: Int64 = 0
+    /// 区间终点（本地自然日零点，epoch 毫秒）。
+    var to: Int64 = 0
+    /// 是否跨天任务（画横条而不是圆点）。
+    var isMultiDay: Bool = false
+}
+
+/// 日历里的一段横条（一定是跨天任务）。
+struct CalendarBarDTO: Codable, Identifiable {
+    var task: TaskDTO
+    var from: Int64 = 0
+    var to: Int64 = 0
+
+    /// 同一天里一个任务只出现一段横条，用任务 id 当标识就够。
+    var id: Int64 { task.id }
+}
+
+/// tasks.gantt 的返回：时间窗里可见的任务条，按分类分组。
+struct GanttDTO: Codable {
+    var groups: [GanttGroupDTO] = []
+}
+
+/// 甘特图里的一个分类分组。
+struct GanttGroupDTO: Codable {
+    var category: String = ""
+    var rows: [GanttRowDTO] = []
+}
+
+/// 甘特图里的一条任务。
+struct GanttRowDTO: Codable {
+    var task: TaskDTO
+    /// 起点（相对时间窗左端的天偏移）。
+    var from: Int = 0
+    /// 终点（相对时间窗左端的天偏移）。
+    var to: Int = 0
+    /// 是否只是一个小方点（没有截止时间的任务）。
+    var isPoint: Bool = false
+}
+
 // MARK: - 同步状态
 
 struct SyncStatusDTO: Codable {

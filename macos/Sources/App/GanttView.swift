@@ -15,8 +15,6 @@ import SwiftUI
 
 struct GanttChartView: View {
     @ObservedObject var client: DayBarClient
-    /// 全局业务常量（分类表）：agent 连上后才有值，变了要重画。
-    @ObservedObject private var meta = DayBarMeta.shared
     /// 当前视窗左端日期，可左右滚动/拖动改变
     @Binding var rangeStart: Date
     /// 点击任务条打开编辑器
@@ -51,12 +49,10 @@ struct GanttChartView: View {
     @State private var didAnchor = false
 
     private let cal = Calendar.current
-    /// 分类的分组顺序：与全局分类表一致（Core 的 DayBarMeta 经 meta.get 下发）。
-    private var categoryOrder: [String] { DayBarMeta.shared.categories }
 
-    /// 「今天」在时间轴上的默认位置：左侧黄金分割点（0.382）。
-    /// 放在最左端等于一进来只能看到过去、看不到未来；黄金分割位两边都留得开。
-    private static let goldenRatio: Double = 0.382
+    /// 「今天」在时间轴上的默认位置与默认窗口，公式在客户端那份里
+    /// （GanttWindow）——预热用的窗口必须和这里算出来的一致。
+    private static let goldenRatio: Double = GanttWindow.goldenRatio
 
     // MARK: - 主体
 
@@ -79,6 +75,25 @@ struct GanttChartView: View {
                 .strokeBorder(Palette.line, lineWidth: 1)
         )
         .onAppear(perform: anchorTodayIfNeeded)
+        // 甘特条由 agent 按时间窗算好（tasks.gantt），这里只做像素排布。
+        // 拖动时间轴 / 切换时间窗长度时重新拉一次。
+        .task(id: ganttWindowId) {
+            let w = ganttWindow
+            await client.reloadGantt(from: w.from, to: w.to)
+        }
+    }
+
+    /// 时间窗首尾的本地自然日零点（epoch 毫秒）——向 agent 要这个窗口的数据。
+    private var ganttWindow: (from: Int64, to: Int64) {
+        let base = cal.startOfDay(for: rangeStart)
+        let end = cal.date(byAdding: .day, value: span.days - 1, to: base) ?? base
+        return (DayBarFormat.dayKeyMs(base), DayBarFormat.dayKeyMs(end))
+    }
+
+    /// 时间窗的标识：窗口一变就重新拉数据。
+    private var ganttWindowId: String {
+        let w = ganttWindow
+        return "\(w.from)-\(w.to)"
     }
 
     private var topBar: some View {
@@ -361,62 +376,31 @@ struct GanttChartView: View {
     }
 
     private func buildLayout(_ m: Metrics) -> ChartLayout {
-        func dayOffset(_ d: Date) -> Int {
-            cal.dateComponents([.day], from: m.base, to: cal.startOfDay(for: d)).day ?? 0
-        }
         func xOf(_ offset: Int) -> CGFloat {
             m.padL + CGFloat(offset) * m.dayW
         }
 
-        var entries: [(task: TaskDTO, from: Int, to: Int, isPoint: Bool)] = []
-        for t in client.tasks {
-            if t.hasDeadline {
-                guard let due = t.deadline else { continue }
-                let startRaw = t.start ?? due.addingTimeInterval(-86_400)
-                let i0 = dayOffset(startRaw)
-                let i1 = max(i0, dayOffset(due))
-                guard i1 >= 0 && i0 <= m.days - 1 else { continue }
-                entries.append((t, i0, i1, false))
-            } else {
-                // 没有截止时间：只在开始那天画一个小方点
-                guard let anyDay = t.start ?? t.soft ?? t.deadline else { continue }
-                let i = dayOffset(anyDay)
-                guard i >= 0 && i <= m.days - 1 else { continue }
-                entries.append((t, i, i, true))
-            }
-        }
-        guard !entries.isEmpty else { return ChartLayout() }
-
-        func rank(_ category: String) -> Int {
-            categoryOrder.firstIndex(of: category) ?? categoryOrder.count
-        }
-
-        let grouped = Dictionary(grouping: entries) { $0.task.category }
-        let keys = grouped.keys.sorted { a, b in
-            let ra = rank(a), rb = rank(b)
-            return ra != rb ? ra < rb : a < b
-        }
+        // 可见的任务条由 agent 算好（tasks.gantt），已按分类分好组、组内排好序。
+        let groups = client.ganttGroups
+        let rowCount = groups.reduce(0) { $0 + $1.rows.count }
+        guard rowCount > 0 else { return ChartLayout() }
 
         let labelH: CGFloat = 14
         let gapAfterGroup: CGFloat = 7
         // 顶部留出一条给「今天」的小胶囊，别让它压到分组标题或任务条上。
         let topInset: CGFloat = 18
-        let available = m.axisY - topInset - 4 - CGFloat(keys.count) * (labelH + gapAfterGroup)
-        let rowH = max(14, min(30, available / CGFloat(max(1, entries.count))))
+        let available = m.axisY - topInset - 4 - CGFloat(groups.count) * (labelH + gapAfterGroup)
+        let rowH = max(14, min(30, available / CGFloat(max(1, rowCount))))
 
         var layout = ChartLayout()
         var y: CGFloat = topInset
 
-        outer: for key in keys {
-            guard let list = grouped[key] else { continue }
+        outer: for g in groups {
             if y + labelH > m.axisY - 6 { break }
-            layout.groups.append(GroupTag(name: key, count: list.count, y: y))
+            layout.groups.append(GroupTag(name: g.category, count: g.rows.count, y: y))
             y += labelH
 
-            let sorted = list.sorted { a, b in
-                a.from != b.from ? a.from < b.from : a.task.title < b.task.title
-            }
-            for e in sorted {
+            for e in g.rows {
                 if y + rowH > m.axisY - 2 { break outer }
 
                 if e.isPoint {

@@ -30,7 +30,12 @@ func render<V: View>(_ view: V, size: CGSize, name: String, outDir: String) {
     window.contentView = hosting
     window.orderFront(nil)
     hosting.layoutSubtreeIfNeeded()
-    // 让 SwiftUI 把布局算完
+    // 让 SwiftUI 把布局算完。
+    //
+    // ⚠️ 这里用 `RunLoop.current.run` 而不是 `Task.sleep`：
+    // RunLoop 不会调度 Swift 并发的 MainActor，于是视图里 `.task` 发起的
+    // agent 请求没人处理 —— 截图拍到的会是「数据还没到」的空界面。
+    // 代价是：**要拍的数据必须在渲染前就准备好**（见下面的 reloadAll + reloadGantt）。
     RunLoop.current.run(until: Date().addingTimeInterval(0.6))
 
     guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
@@ -71,7 +76,12 @@ struct UiSnapshotTool {
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
         await client.reloadAll()
-        print("已连接=\(client.connected) 任务数=\(client.tasks.count)")
+        // 甘特图要的那一个窗口（双周 + 今天在黄金分割位）也提前拉好：
+        // render() 里的 RunLoop 不会调度 MainActor，视图里 `.task` 发的请求
+        // 没人处理，数据必须在这里就位。
+        let ganttWindow = GanttWindow.defaultWindow()
+        await client.reloadGantt(from: ganttWindow.from, to: ganttWindow.to)
+        print("已连接=\(client.connected) 任务数=\(client.tasks.count) 日历天数=\(client.calendarDays.count) 甘特分组=\(client.ganttGroups.count)")
 
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())

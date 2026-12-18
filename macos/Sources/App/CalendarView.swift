@@ -34,25 +34,20 @@ struct CalendarMonthView: View {
     // MARK: - 主体
 
     var body: some View {
-        // 索引只建一次：原来每个格子都要重新遍历一遍全部任务算 spans，
-        // 42 个格子就是 80+ 次全量扫描 —— 点一下日期要等它算完才动，
-        // 表现就是「不跟手」。这里改成每次渲染算一次、之后查字典。
-        let index = buildIndex()
-
-        return VStack(spacing: 0) {
+        VStack(spacing: 0) {
             header
             HStack(alignment: .top, spacing: 12) {
                 // 星期头必须和格子在同一个 HStack 里，宽度才会一致。
                 // 放在外面的话它会横跨整个内容区（含右侧面板），必然对不齐。
                 VStack(spacing: 0) {
                     weekdayHeader
-                    monthGrid(index: index)
+                    monthGrid
                 }
                 VStack(spacing: 0) {
                     // 日期标题单独一行：与星期头同一水平线
                     panelTitle
                     // 卡片：顶边与月格顶边对齐
-                    dayPanel(index: index)
+                    dayPanel
                 }
                 .frame(width: panelWidth)
             }
@@ -62,6 +57,9 @@ struct CalendarMonthView: View {
         .background(Palette.bg)
         .onAppear { syncAnchor() }
         .onChange(of: selectedDate) { _, _ in syncAnchor() }
+        // 日历数据由 agent 按天算好（tasks.calendar），这里按显示的月份去要。
+        // 换月时才重新拉一次，body 里不再有 O(任务数) 的重算。
+        .task(id: monthKey) { await client.reloadCalendar(month: monthKey) }
     }
 
     // MARK: - 顶部导航
@@ -109,9 +107,7 @@ struct CalendarMonthView: View {
     }
 
     private var summaryText: String {
-        let pending = client.tasks.filter { !$0.isDone }.count
-        let overdue = client.tasks.filter(\.isOverdue).count
-        return "共 \(pending) 项待办 · 逾期 \(overdue) 项"
+        "共 \(client.calendarSummary.pending) 项待办 · 逾期 \(client.calendarSummary.overdue) 项"
     }
 
     // MARK: - 星期头
@@ -143,12 +139,12 @@ struct CalendarMonthView: View {
 
     // MARK: - 月网格
 
-    private func monthGrid(index: DayIndex) -> some View {
+    private var monthGrid: some View {
         VStack(spacing: 1) {
             ForEach(0..<6, id: \.self) { row in
                 HStack(spacing: 1) {
                     ForEach(0..<7, id: \.self) { col in
-                        dayCell(gridDays[row * 7 + col], index: index)
+                        dayCell(gridDays[row * 7 + col])
                     }
                 }
                 .frame(maxHeight: .infinity)
@@ -163,12 +159,15 @@ struct CalendarMonthView: View {
         )
     }
 
-    private func dayCell(_ day: Date, index: DayIndex) -> some View {
+    private func dayCell(_ day: Date) -> some View {
         let inMonth = cal.isDate(day, equalTo: monthStart, toGranularity: .month)
         let isToday = cal.isDateInToday(day)
         let isSelected = cal.isDate(day, inSameDayAs: selectedDate)
-        let barsHere = inMonth ? (index.bars[day] ?? []) : []
-        let dotsHere = inMonth ? (index.dots[day] ?? []) : []
+        // 当天的数据由 agent 算好（tasks.calendar），这里只查表。
+        let entry = inMonth ? dayEntry(day) : nil
+        let barsHere = entry?.bars ?? []
+        // 圆点 = 单日任务；跨天任务画横条，不画圆点。
+        let dotsHere = (entry?.items ?? []).filter { !$0.isMultiDay }.map(\.task)
 
         return VStack(alignment: .leading, spacing: 3) {
             dayNumber(day, isToday: isToday, inMonth: inMonth)
@@ -177,8 +176,8 @@ struct CalendarMonthView: View {
                 dotsRow(dotsHere)
             }
 
-            ForEach(barsHere.prefix(2)) { span in
-                barStrip(span, day: day)
+            ForEach(barsHere.prefix(2)) { bar in
+                barStrip(bar, day: day)
             }
 
             if barsHere.count > 2 {
@@ -257,9 +256,10 @@ struct CalendarMonthView: View {
     }
 
     /// 一格里的那段任务条：整条任务在首日/末日才做圆角，中间段是直角矩形，跨格拼起来就是一条。
-    private func barStrip(_ span: TaskSpan, day: Date) -> some View {
-        let startsHere = cal.isDate(span.from, inSameDayAs: day)
-        let endsHere = cal.isDate(span.to, inSameDayAs: day)
+    private func barStrip(_ bar: CalendarBarDTO, day: Date) -> some View {
+        let dayMs = DayBarFormat.dayKeyMs(day)
+        let startsHere = bar.from == dayMs
+        let endsHere = bar.to == dayMs
         // 换行后的第一格补画标题，免得跨月/跨周的任务条整段没有字
         let isWeekStart = cal.component(.weekday, from: day) == cal.firstWeekday
         let showsTitle = startsHere || isWeekStart
@@ -273,12 +273,12 @@ struct CalendarMonthView: View {
         )
 
         return shape
-            .fill(Palette.category(span.task.category).opacity(span.task.isDone ? 0.38 : 0.95))
+            .fill(Palette.category(bar.task.category).opacity(bar.task.isDone ? 0.38 : 0.95))
             .frame(maxWidth: .infinity)
             .frame(height: 14)
             .overlay(alignment: .leading) {
                 if showsTitle {
-                    Text(span.task.title)
+                    Text(bar.task.title)
                         .font(Palette.font(9.5, weight: .medium))
                         .foregroundStyle(Color.white)
                         .lineLimit(1)
@@ -286,16 +286,16 @@ struct CalendarMonthView: View {
                 }
             }
             .clipShape(shape)
-            .help("\(span.task.title)　\(rangeText(span))")
-            .highPriorityGesture(TapGesture().onEnded { onEditTask(span.task) })
+            .help("\(bar.task.title)　\(rangeText(from: bar.from, to: bar.to))")
+            .highPriorityGesture(TapGesture().onEnded { onEditTask(bar.task) })
             // 任务条上双击也走编辑：否则会穿透到外层的「双击空白格新建」
-            .highPriorityGesture(TapGesture(count: 2).onEnded { onEditTask(span.task) })
+            .highPriorityGesture(TapGesture(count: 2).onEnded { onEditTask(bar.task) })
     }
 
     // MARK: - 选中日面板
 
-    private func dayPanel(index: DayIndex) -> some View {
-        let items = tasks(on: selectedDay, in: index)
+    private var dayPanel: some View {
+        let items = (dayEntry(selectedDay)?.items ?? []).map(\.task)
         let pending = items.filter { !$0.isDone }
         let done = items.filter(\.isDone)
 
@@ -418,93 +418,23 @@ struct CalendarMonthView: View {
         return (0..<7).map { all[(cal.firstWeekday - 1 + $0) % 7] }
     }
 
-    /// 把一个任务折算成日历上的区间；没有任何时间信息的任务只在面板「待安排」里出现，不上网格。
-    private struct TaskSpan: Identifiable {
-        let task: TaskDTO
-        let from: Date
-        let to: Date
-        let isMultiDay: Bool
-        var id: Int64 { task.id }
+    /// 当前展示的月份（yyyy-MM）：向 agent 要日历数据时用它定位。
+    private var monthKey: String {
+        DayBarFormat.monthKey.string(from: monthStart)
     }
 
-    /// 全部任务折算成日期区间（保留原来的语义：没有时间信息的任务不上网格）。
-    private var spans: [TaskSpan] {
-        client.tasks.compactMap { t in
-            let start = t.start.map { cal.startOfDay(for: $0) }
-            let due = t.deadline.map { cal.startOfDay(for: $0) }
-            guard let anyDay = start ?? due else { return nil }
-            let from = min(anyDay, due ?? anyDay)
-            let to = max(anyDay, due ?? anyDay)
-            let isMultiDay = t.hasDeadline && start != nil && due != nil && from < to
-            return TaskSpan(task: t, from: from, to: to, isMultiDay: isMultiDay)
-        }
+    /// 某一天的数据（agent 按天算好的，见 tasks.calendar）。
+    private func dayEntry(_ day: Date) -> CalendarDayDTO? {
+        client.calendarDays[DayBarFormat.dayKeyMs(day)]
     }
 
-    /// 一次渲染用的日索引：按天查任务，避免每个格子都全量扫一遍任务表。
-    private struct DayIndex {
-        /// 多天任务条：某一天上要画的所有横条
-        var bars: [Date: [TaskSpan]] = [:]
-        /// 单天任务圆点
-        var dots: [Date: [TaskDTO]] = [:]
-        /// 全部区间（右侧面板按天筛选用）
-        var all: [TaskSpan] = []
-    }
-
-    /// 建索引：每次渲染算一次（O(任务数)），之后每个格子都是 O(1) 查表。
-    private func buildIndex() -> DayIndex {
-        var index = DayIndex()
-        for span in spans {
-            index.all.append(span)
-            if span.isMultiDay {
-                // 横条要铺满它经过的每一天，登记到每一天上。
-                var day = span.from
-                var guardCount = 0
-                while day <= span.to && guardCount < 400 {
-                    index.bars[day, default: []].append(span)
-                    guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
-                    day = next
-                    guardCount += 1
-                }
-            } else {
-                index.dots[span.from, default: []].append(span.task)
-            }
+    /// 区间文案：同一天只写一个日期，跨天写「起 – 止」。
+    private func rangeText(from: Int64, to: Int64) -> String {
+        let f = CalFmt.short
+        if from == to {
+            return f.string(from: DayBarFormat.date(ms: from))
         }
-
-        let barDays = Array(index.bars.keys)
-        for day in barDays {
-            index.bars[day] = (index.bars[day] ?? []).sorted { a, b in
-                if a.from != b.from { return a.from < b.from }
-                if a.task.priority != b.task.priority { return a.task.priority < b.task.priority }
-                return a.task.title < b.task.title
-            }
-        }
-        let dotDays = Array(index.dots.keys)
-        for day in dotDays {
-            index.dots[day] = (index.dots[day] ?? []).sorted { a, b in
-                if a.isDone != b.isDone { return !a.isDone }
-                if a.priority != b.priority { return a.priority < b.priority }
-                return a.title < b.title
-            }
-        }
-        return index
-    }
-
-    private func tasks(on day: Date, in index: DayIndex) -> [TaskDTO] {
-        index.all
-            .filter { $0.from <= day && day <= $0.to }
-            .sorted { a, b in
-                if a.task.isDone != b.task.isDone { return !a.task.isDone }
-                if a.task.priority != b.task.priority { return a.task.priority < b.task.priority }
-                return a.task.title < b.task.title
-            }
-            .map(\.task)
-    }
-
-    private func rangeText(_ span: TaskSpan) -> String {
-        if cal.isDate(span.from, inSameDayAs: span.to) {
-            return CalFmt.short.string(from: span.from)
-        }
-        return "\(CalFmt.short.string(from: span.from)) – \(CalFmt.short.string(from: span.to))"
+        return "\(f.string(from: DayBarFormat.date(ms: from))) – \(f.string(from: DayBarFormat.date(ms: to)))"
     }
 
     private func metaText(_ t: TaskDTO) -> String {

@@ -115,6 +115,29 @@ enum UnixSocketError: LocalizedError {
 
 // MARK: - 客户端
 
+/// 甘特图时间窗的默认参数。
+///
+/// 客户端预热与甘特视图首次渲染必须算出**同一个窗口**，否则预热的数据对不上，
+/// 视图第一帧就会是空图。所以公式只写这一份，两边都用它。
+enum GanttWindow {
+    /// 「今天」在时间轴上的默认位置：左侧黄金分割点（0.382）。
+    /// 放在最左端等于一进来只能看到过去、看不到未来；黄金分割位两边都留得开。
+    static let goldenRatio: Double = 0.382
+
+    /// 默认跨度：双周。
+    static let defaultDays = 14
+
+    /// 默认时间窗的首尾自然日零点（epoch 毫秒）。
+    static func defaultWindow() -> (from: Int64, to: Int64) {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        let offset = Int((Double(defaultDays) * goldenRatio).rounded())
+        let base = cal.date(byAdding: .day, value: -offset, to: today) ?? today
+        let end = cal.date(byAdding: .day, value: defaultDays - 1, to: base) ?? base
+        return (DayBarFormat.dayKeyMs(base), DayBarFormat.dayKeyMs(end))
+    }
+}
+
 @MainActor
 final class DayBarClient: ObservableObject {
     @Published private(set) var connected = false
@@ -125,6 +148,20 @@ final class DayBarClient: ObservableObject {
     @Published private(set) var sortedTasks: [TaskDTO] = []
     /// 「全部任务」页当前的筛选条件：任务变化时要按同样的条件重新拉排序结果。
     private(set) var sortedFilter = (category: "全部", includeDone: true)
+    /// 日历数据（由 agent 按天算好，见 tasks.calendar）。键是「本地自然日零点」的 epoch 毫秒。
+    @Published private(set) var calendarDays: [Int64: CalendarDayDTO] = [:]
+    /// 日历顶部的统计（待办数、逾期数）。
+    @Published private(set) var calendarSummary = CalendarSummaryDTO()
+    /// 甘特图数据（由 agent 按时间窗算好，见 tasks.gantt）。
+    @Published private(set) var ganttGroups: [GanttGroupDTO] = []
+    /// 当前日历数据的月份（yyyy-MM）。
+    private var calendarMonth: String = ""
+    /// 当前甘特图的时间窗（首尾自然日零点的 epoch 毫秒）；nil = 还没拉过。
+    private var ganttWindow: (from: Int64, to: Int64)?
+    /// 日历 / 甘特的请求代号：只有最后一次请求的结果会被采用，
+    /// 免得拖动时间轴时先发的请求后到、把新窗口的数据覆盖成旧的。
+    private var calendarGeneration = 0
+    private var ganttGeneration = 0
     @Published private(set) var settings = SettingsDTO()
     @Published private(set) var syncStatus = SyncStatusDTO(state: "disabled")
     @Published private(set) var conflicts: [ConflictDTO] = []
@@ -292,6 +329,13 @@ final class DayBarClient: ObservableObject {
             // 否则菜单栏/全部任务页会显示旧的分界与顺序。
             await reloadGroups()
             await reloadSorted(category: sortedFilter.category, includeDone: sortedFilter.includeDone)
+            // 日历与甘特同理：任务变了，跨天的区间和甘特条都要重算。
+            if !calendarMonth.isEmpty {
+                await reloadCalendar(month: calendarMonth, force: true)
+            }
+            if let w = ganttWindow {
+                await reloadGantt(from: w.from, to: w.to, force: true)
+            }
         case "settings.changed":
             await reloadSettings()
         case "sync.status":
@@ -348,6 +392,13 @@ final class DayBarClient: ObservableObject {
         await reloadTasks()
         await reloadGroups()
         await reloadSorted(category: sortedFilter.category, includeDone: sortedFilter.includeDone)
+        // 日历预热本月：日历视图自己也会按它要显示的月份再拉一次，
+        // 这里只是让首屏打开就有数据，不至于白闪一帧空月历。
+        await reloadCalendar(month: DayBarFormat.currentMonthKey())
+        // 甘特同理：预热默认时间窗（双周 + 今天在黄金分割位），
+        // 甘特视图第一次出现时窗口正好是它，不用等。
+        let gantt = GanttWindow.defaultWindow()
+        await reloadGantt(from: gantt.from, to: gantt.to)
         await reloadSettings()
         await reloadSync()
     }
@@ -400,6 +451,67 @@ final class DayBarClient: ObservableObject {
                 sortedTasks = l.tasks
             }
         } catch { lastError = error.localizedDescription }
+    }
+
+    /// 拉取日历数据（按天算好）。
+    ///
+    /// 规则在 Core 的 CalendarQuery 里。以前这段在 CalendarView 的 body 里，
+    /// 每渲染一次就把全部任务重扫一遍——点一下日期要等它算完才动。
+    /// 现在客户端按天查表，body 里不再有任何 O(任务数) 的计算。
+    ///
+    /// - Parameters:
+    ///   - month: "yyyy-MM"。同一个月份重复调用不会重新发请求。
+    ///   - force: 强制重拉（任务数据变了时用）。
+    func reloadCalendar(month: String, force: Bool = false) async {
+        if !force && month == calendarMonth { return }
+        calendarMonth = month
+        calendarGeneration += 1
+        let generation = calendarGeneration
+        do {
+            let v = try await call("tasks.calendar", ["month": .of(month)])
+            // 有更新的请求在飞，这次的结果直接丢掉。
+            guard generation == calendarGeneration else { return }
+            if let c = v.decode(CalendarDTO.self) {
+                var map: [Int64: CalendarDayDTO] = [:]
+                map.reserveCapacity(c.days.count)
+                for d in c.days { map[d.dayKey] = d }
+                calendarDays = map
+                calendarSummary = c.summary
+            }
+        } catch {
+            lastError = error.localizedDescription
+            // 拉失败就别记着这个月份，否则下次同样的月份会被「已经拉过了」挡掉。
+            if generation == calendarGeneration { calendarMonth = "" }
+        }
+    }
+
+    /// 拉取甘特图数据（时间窗里可见的任务条，按分类分好组）。
+    ///
+    /// 规则在 Core 的 GanttQuery 里，客户端只做像素排布。
+    ///
+    /// - Parameters:
+    ///   - from / to: 时间窗首尾的本地自然日零点（epoch 毫秒）。
+    ///   - force: 强制重拉（任务数据变了时用）。
+    func reloadGantt(from: Int64, to: Int64, force: Bool = false) async {
+        if !force, let w = ganttWindow, w.from == from, w.to == to { return }
+        ganttWindow = (from, to)
+        ganttGeneration += 1
+        let generation = ganttGeneration
+        do {
+            let v = try await call("tasks.gantt", [
+                "from": .of(from),
+                "to": .of(to),
+            ])
+            // 拖动时间轴时会连发好几个请求，只认最后一次的。
+            guard generation == ganttGeneration else { return }
+            if let g = v.decode(GanttDTO.self) {
+                ganttGroups = g.groups
+            }
+        } catch {
+            lastError = error.localizedDescription
+            // 拉失败就别记着这个窗口，否则下次同样的窗口会被「已经拉过了」挡掉。
+            if generation == ganttGeneration { ganttWindow = nil }
+        }
     }
 
     func reloadTasks() async {

@@ -44,6 +44,8 @@ internal sealed class AgentCore
                 "tasks.list" => Ok(TaskList()),
                 "tasks.grouped" => Ok(TasksGrouped(req)),
                 "tasks.sorted" => Ok(TasksSorted(req)),
+                "tasks.calendar" => Ok(TasksCalendar(req)),
+                "tasks.gantt" => Ok(TasksGantt(req)),
                 "tasks.add" => TasksAdd(req),
                 "tasks.update" => TasksUpdate(req),
                 "tasks.toggleDone" => TasksToggleDone(req),
@@ -131,6 +133,105 @@ internal sealed class AgentCore
         var includeDone = ReadBool(req, "includeDone", true);
         var tasks = TaskQuery.Sorted(_vm.Tasks, category, includeDone);
         return new TaskListDTO { Tasks = tasks.Select(ToDto).ToList() };
+    }
+
+    /// <summary>
+    /// 日历数据：按天聚合好的任务、圆点与横条。
+    ///
+    /// 规则在 Core 的 CalendarQuery 里。以前这段在 Swift 的 CalendarView
+    /// 里，而且是写在 body 里的——每渲染一次就把全部任务重扫一遍，
+    /// 点一下日期要等它算完才动。现在客户端按天查表即可。
+    ///
+    /// args：month = "yyyy-MM"。
+    /// </summary>
+    private CalendarDTO TasksCalendar(IpcRequest req)
+    {
+        var month = ReadString(req, "month") ?? "";
+        var monthStart = ParseMonth(month);
+        // 窗口取「月初前 6 天」到「月初后 41 天」：
+        // 日历是 6 周 × 7 天的网格，起点最早落在月初前 6 天、终点最晚落在月初后 41 天，
+        // 这样无论一周从哪天开始，这个窗口都盖得住整个网格。
+        var result = CalendarQuery.Build(_vm.Tasks, monthStart.AddDays(-6), monthStart.AddDays(41));
+
+        var dto = new CalendarDTO
+        {
+            Month = monthStart.ToString("yyyy-MM"),
+            Summary = new CalendarSummaryDTO { Pending = result.Pending, Overdue = result.Overdue },
+        };
+        foreach (var day in result.Days)
+        {
+            var dd = new CalendarDayDTO { DayKey = LocalDate.DayKey(day.Date) };
+            foreach (var item in day.Items)
+            {
+                dd.Items.Add(new CalendarItemDTO
+                {
+                    Task = ToDto(item.Task),
+                    From = LocalDate.DayKey(item.From),
+                    To = LocalDate.DayKey(item.To),
+                    IsMultiDay = item.IsMultiDay,
+                });
+            }
+            foreach (var bar in day.Bars)
+            {
+                dd.Bars.Add(new CalendarBarDTO
+                {
+                    Task = ToDto(bar.Task),
+                    From = LocalDate.DayKey(bar.From),
+                    To = LocalDate.DayKey(bar.To),
+                });
+            }
+            dto.Days.Add(dd);
+        }
+        return dto;
+    }
+
+    /// <summary>
+    /// 甘特图数据：时间窗里可见的任务条，按分类分组并排好序。
+    ///
+    /// 规则在 Core 的 GanttQuery 里，客户端只做像素排布。
+    ///
+    /// args：from / to = 时间窗首尾的本地自然日零点（epoch 毫秒）。
+    /// </summary>
+    private GanttDTO TasksGantt(IpcRequest req)
+    {
+        var from = ReadLongOrNull(req, "from") ?? LocalDate.DayKey(DateTime.Today);
+        var to = ReadLongOrNull(req, "to") ?? from;
+        var start = LocalDate.FromMs(from).Date;
+        var end = LocalDate.FromMs(to).Date;
+        var days = (int)(end - start).TotalDays + 1;
+        if (days < 1) days = 1;
+
+        var groups = GanttQuery.Build(_vm.Tasks, start, days);
+        var dto = new GanttDTO();
+        foreach (var g in groups)
+        {
+            var gd = new GanttGroupDTO { Category = g.Category };
+            foreach (var r in g.Rows)
+            {
+                gd.Rows.Add(new GanttRowDTO
+                {
+                    Task = ToDto(r.Task),
+                    From = r.From,
+                    To = r.To,
+                    IsPoint = r.IsPoint,
+                });
+            }
+            dto.Groups.Add(gd);
+        }
+        return dto;
+    }
+
+    /// <summary>解析 "yyyy-MM"；不合法就退回本月。</summary>
+    private static DateTime ParseMonth(string s)
+    {
+        if (!string.IsNullOrWhiteSpace(s)
+            && DateTime.TryParseExact(s.Trim(), "yyyy-MM", System.Globalization.CultureInfo.InvariantCulture,
+                                    System.Globalization.DateTimeStyles.None, out var d))
+        {
+            return new DateTime(d.Year, d.Month, 1);
+        }
+        var today = DateTime.Today;
+        return new DateTime(today.Year, today.Month, 1);
     }
 
     private IpcResponse TasksAdd(IpcRequest req)

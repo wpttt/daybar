@@ -146,6 +146,84 @@ internal sealed class TaskListDTO
     [JsonPropertyName("tasks")] public List<TaskDTO> Tasks { get; set; } = new();
 }
 
+/// <summary>tasks.calendar 的返回：按天聚合好的日历数据。</summary>
+internal sealed class CalendarDTO
+{
+    /// <summary>请求的月份（yyyy-MM）。</summary>
+    [JsonPropertyName("month")] public string Month { get; set; } = "";
+    /// <summary>顶部的统计（待办数、逾期数）。</summary>
+    [JsonPropertyName("summary")] public CalendarSummaryDTO Summary { get; set; } = new();
+    /// <summary>有任务的日子（按日期升序）。</summary>
+    [JsonPropertyName("days")] public List<CalendarDayDTO> Days { get; set; } = new();
+}
+
+/// <summary>日历顶部的统计。</summary>
+internal sealed class CalendarSummaryDTO
+{
+    /// <summary>未完成的任务总数。</summary>
+    [JsonPropertyName("pending")] public int Pending { get; set; }
+    /// <summary>已逾期的任务数。</summary>
+    [JsonPropertyName("overdue")] public int Overdue { get; set; }
+}
+
+/// <summary>某一天的数据。</summary>
+internal sealed class CalendarDayDTO
+{
+    /// <summary>这一天的自然日零点（epoch 毫秒）——客户端用它按天查表。</summary>
+    [JsonPropertyName("dayKey")] public long DayKey { get; set; }
+    /// <summary>当天所有项（含跨天任务），按「未完成 → 优先级 → 标题」排好。</summary>
+    [JsonPropertyName("items")] public List<CalendarItemDTO> Items { get; set; } = new();
+    /// <summary>当天要画横条的跨天任务，按「起点 → 优先级 → 标题」排好。</summary>
+    [JsonPropertyName("bars")] public List<CalendarBarDTO> Bars { get; set; } = new();
+}
+
+/// <summary>日历里的一项（跨天任务在它经过的每一天各出现一次）。</summary>
+internal sealed class CalendarItemDTO
+{
+    [JsonPropertyName("task")] public TaskDTO Task { get; set; } = new();
+    /// <summary>区间起点（本地自然日零点，epoch 毫秒）。</summary>
+    [JsonPropertyName("from")] public long From { get; set; }
+    /// <summary>区间终点（本地自然日零点，epoch 毫秒）。</summary>
+    [JsonPropertyName("to")] public long To { get; set; }
+    /// <summary>是否跨天任务（画横条而不是圆点）。</summary>
+    [JsonPropertyName("isMultiDay")] public bool IsMultiDay { get; set; }
+}
+
+/// <summary>日历里的一段横条（一定是跨天任务）。</summary>
+internal sealed class CalendarBarDTO
+{
+    [JsonPropertyName("task")] public TaskDTO Task { get; set; } = new();
+    /// <summary>区间起点（本地自然日零点，epoch 毫秒）。</summary>
+    [JsonPropertyName("from")] public long From { get; set; }
+    /// <summary>区间终点（本地自然日零点，epoch 毫秒）。</summary>
+    [JsonPropertyName("to")] public long To { get; set; }
+}
+
+/// <summary>tasks.gantt 的返回：时间窗里可见的任务条，按分类分组。</summary>
+internal sealed class GanttDTO
+{
+    [JsonPropertyName("groups")] public List<GanttGroupDTO> Groups { get; set; } = new();
+}
+
+/// <summary>甘特图里的一个分类分组。</summary>
+internal sealed class GanttGroupDTO
+{
+    [JsonPropertyName("category")] public string Category { get; set; } = "";
+    [JsonPropertyName("rows")] public List<GanttRowDTO> Rows { get; set; } = new();
+}
+
+/// <summary>甘特图里的一条任务。</summary>
+internal sealed class GanttRowDTO
+{
+    [JsonPropertyName("task")] public TaskDTO Task { get; set; } = new();
+    /// <summary>起点（相对时间窗左端的天偏移）。</summary>
+    [JsonPropertyName("from")] public int From { get; set; }
+    /// <summary>终点（相对时间窗左端的天偏移）。</summary>
+    [JsonPropertyName("to")] public int To { get; set; }
+    /// <summary>是否只是一个小方点（没有截止时间的任务）。</summary>
+    [JsonPropertyName("isPoint")] public bool IsPoint { get; set; }
+}
+
 /// <summary>JSON 工具：序列化选项与 epoch 毫秒换算。</summary>
 internal static class IpcJson
 {
