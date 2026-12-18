@@ -19,7 +19,7 @@ public class AgentIpcTests
     public void Line_LargerThan_8KB_Is_Reassembled_And_The_Next_Line_Still_Arrives()
     {
         using var dir = new TempDirectory();
-        var socketPath = Path.Combine(dir.DirectoryPath, "agent.sock");
+        var socketPath = dir.UnixSocketPath();
 
         using var server = new AgentServer(socketPath, req =>
         {
@@ -66,7 +66,7 @@ public class AgentIpcTests
     public void Line_Split_Across_Two_Sends_Is_Reassembled()
     {
         using var dir = new TempDirectory();
-        var socketPath = Path.Combine(dir.DirectoryPath, "agent.sock");
+        var socketPath = dir.UnixSocketPath();
 
         using var server = new AgentServer(socketPath, req =>
             new IpcResponse { Ok = true, Data = JsonSerializer.SerializeToElement(req.Cmd) });
@@ -89,6 +89,38 @@ public class AgentIpcTests
         using var doc = JsonDocument.Parse(reply);
         Assert.Equal(7, doc.RootElement.GetProperty("id").GetInt32());
         Assert.Equal("split", doc.RootElement.GetProperty("data").GetString());
+    }
+
+    /// <summary>
+    /// 关掉 agent 必须能及时返回。
+    ///
+    /// 原来的实现用同步 <c>_listener.Accept()</c>：.NET 在 Unix 上把同步 Accept 也走
+    /// SocketAsyncEngine，于是 <c>Socket.Close()</c> 会等挂起的 accept 结束，
+    /// 而 accept 只在**新连接到来**时才结束 —— Close 永远等不到，直接死锁。
+    /// 症状：Dispose 挂住（测试里「跑着跑着卡死」，生产里「agent 退不出去」）。
+    ///
+    /// 这条测试盯的就是「Dispose 能在合理时间内返回」。
+    /// </summary>
+    [Fact]
+    public void Dispose_Returns_Without_Waiting_For_A_New_Connection()
+    {
+        using var dir = new TempDirectory();
+        var socketPath = dir.UnixSocketPath();
+
+        var server = new AgentServer(socketPath, req => new IpcResponse { Ok = true });
+        server.Start();
+
+        // 连一个客户端上去，让 accept 循环有活干
+        using var client = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        client.Connect(new UnixDomainSocketEndPoint(socketPath));
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        server.Dispose();
+        sw.Stop();
+
+        // 没有新连接到来，Dispose 必须在 3 秒内返回（原来会永久阻塞）
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(3),
+            $"Dispose 耗时 {sw.ElapsedMilliseconds}ms，说明 accept 没能被取消");
     }
 
     private static void SendAll(Socket socket, byte[] data)

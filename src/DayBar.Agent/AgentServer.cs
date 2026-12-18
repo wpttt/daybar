@@ -22,7 +22,9 @@ internal sealed class AgentServer : IDisposable
     private readonly List<Client> _clients = new();
     private readonly object _gate = new();
     private readonly Func<IpcRequest, IpcResponse> _dispatch;
-    private Thread? _acceptThread;
+    /// <summary>关闭信号：Dispose 时取消它，让挂在 accept 上的操作立刻返回。</summary>
+    private readonly CancellationTokenSource _shutdown = new();
+    private Task? _acceptLoop;
     private volatile bool _running = true;
 
     /// <summary>有客户端连上来时回调（用来把「刚广播过、但那时还没连上」的事件补给它）。</summary>
@@ -56,17 +58,27 @@ internal sealed class AgentServer : IDisposable
 
     public void Start()
     {
-        _acceptThread = new Thread(AcceptLoop) { IsBackground = true, Name = "agent.accept" };
-        _acceptThread.Start();
+        _acceptLoop = Task.Run(AcceptLoopAsync);
     }
 
-    private void AcceptLoop()
+    /// <summary>
+    /// 接受连接的循环。
+    ///
+    /// ⚠️ 这里必须用**可取消的异步 accept**，不能用同步的 <c>_listener.Accept()</c>：
+    /// .NET 在 Unix 上把同步 Accept 也走 SocketAsyncEngine（共用 epoll），
+    /// 于是 <c>Socket.Close()</c> 会等挂起的 accept 结束，
+    /// 而 accept 只在**新连接到来**时才结束 —— Close 永远等不到，直接死锁。
+    /// 症状：Dispose 挂住（测试里表现为跑着跑着卡死），
+    /// 生产里表现为 agent 进程退不出去、赖在后台不走。
+    /// 用 CancellationToken 让 accept 可被主动取消，Dispose 才收得干净。
+    /// </summary>
+    private async Task AcceptLoopAsync()
     {
-        while (_running)
+        while (!_shutdown.IsCancellationRequested)
         {
             try
             {
-                var socket = _listener.Accept();
+                var socket = await _listener.AcceptAsync(_shutdown.Token).ConfigureAwait(false);
                 var client = new Client(socket, this);
                 lock (_gate)
                 { _clients.Add(client); }
@@ -75,14 +87,24 @@ internal sealed class AgentServer : IDisposable
                 { OnClientConnected?.Invoke(client); }
                 catch (Exception ex) { Log.Err("ClientConnected", ex); }
             }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (ObjectDisposedException)
+            {
+                break;
+            }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.Interrupted || ex.SocketErrorCode == SocketError.OperationAborted)
+            {
+                continue;
+            }
             catch (Exception ex)
             {
-                if (!_running)
+                if (_shutdown.IsCancellationRequested)
                     break;
-                if (ex is SocketException se && (se.SocketErrorCode == SocketError.Interrupted || se.SocketErrorCode == SocketError.OperationAborted))
-                    continue;
                 Log.Err("Accept", ex);
-                Thread.Sleep(300);
+                try { await Task.Delay(300).ConfigureAwait(false); } catch { }
             }
         }
     }
@@ -135,15 +157,33 @@ internal sealed class AgentServer : IDisposable
     public void Dispose()
     {
         _running = false;
+
+        // ⚠️ 顺序：**先取消 accept，再关 socket**。
+        // 反过来（先 Close）会死锁：.NET 在 Unix 上让 Close 等挂起的 accept 结束，
+        // 而 accept 只在有新连接时才结束（见 AcceptLoopAsync 的注释）。
+        try
+        { _shutdown.Cancel(); }
+        catch { }
+
+        // 给 accept 循环一点时间收尾；它退出后 socket 才能安全关闭。
+        try
+        { _acceptLoop?.Wait(TimeSpan.FromSeconds(2)); }
+        catch { }
+
         try
         { _listener.Close(); }
         catch { }
+
         lock (_gate)
         {
             foreach (var c in _clients)
                 c.Dispose();
             _clients.Clear();
         }
+
+        try
+        { _shutdown.Dispose(); }
+        catch { }
     }
 
     // MARK: - 单个连接
