@@ -7,12 +7,22 @@ namespace DayBar.Tests;
 /// <summary>测试用极简 HTTP 服务器：基于原始 TCP 解析请求行/头部/定长请求体，
 /// 转给内存处理器后逐请求关闭连接（HttpClient 会为下一请求新建连接，无需管理 keep-alive）。
 /// 绑定 127.0.0.1 随机端口，无需 URL ACL/管理员权限。</summary>
+/// <remarks>
+/// ⚠️ 这里**必须用可取消的异步 accept**，不能用同步的 <c>AcceptSocket()</c>：
+/// .NET 在 Unix 上把同步 Accept 也走 SocketAsyncEngine（共用 epoll），
+/// 于是 <c>TcpListener.Stop()</c> 会等挂起的 accept 结束，
+/// 而 accept 只在**新连接到来**时才结束 —— 永远等不到，Stop() 直接死锁。
+/// 症状：测试跑着跑着卡死（dump 里能看到 CloseAsIs 在 SpinWait 等 accept）。
+/// 这跟 4.0 起 agent 的 Dispose 死锁是同一类问题（那边修在 AgentServer.AcceptLoopAsync）。
+/// 用 CancellationToken 让 accept 可被主动取消，Dispose 才收得干净。
+/// </remarks>
 internal sealed class MiniHttpServer : IDisposable
 {
     private readonly TcpListener _listener;
-    private readonly Thread _accept;
     private readonly Func<string, string, string?, (int Status, string Json)> _handler;
-    private volatile bool _stopped;
+    /// <summary>关闭信号：Dispose 时取消它，让挂在 accept 上的操作立刻返回。</summary>
+    private readonly CancellationTokenSource _shutdown = new();
+    private Task? _acceptLoop;
 
     public MiniHttpServer(Func<string, string, string?, (int, string)> handler)
     {
@@ -20,8 +30,7 @@ internal sealed class MiniHttpServer : IDisposable
         _listener = new TcpListener(IPAddress.Loopback, 0);
         _listener.Start();
         Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
-        _accept = new Thread(AcceptLoop) { IsBackground = true };
-        _accept.Start();
+        _acceptLoop = Task.Run(AcceptLoopAsync);
     }
 
     public int Port { get; }
@@ -29,16 +38,24 @@ internal sealed class MiniHttpServer : IDisposable
     /// <summary>客户端可直连的基础地址（无尾斜杠）。</summary>
     public string Url => $"http://127.0.0.1:{Port}";
 
-    private void AcceptLoop()
+    private async Task AcceptLoopAsync()
     {
-        while (!_stopped)
+        while (!_shutdown.IsCancellationRequested)
         {
             Socket socket;
             try
-            { socket = _listener.AcceptSocket(); }
-            catch (SocketException) { return; }
+            {
+                socket = await _listener.AcceptSocketAsync(_shutdown.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { return; }
             catch (ObjectDisposedException) { return; }
-            ThreadPool.QueueUserWorkItem(_ => Serve(socket));
+            catch (SocketException) { return; }
+
+            // 每个连接一个**专属线程**，不占用线程池：
+            // Serve 是阻塞式的（要读请求），占着池里的线程等请求会让池被拖垮，
+            // 表现为别的测试莫名其妙地等不到线程。
+            var t = new Thread(() => Serve(socket)) { IsBackground = true };
+            t.Start();
         }
     }
 
@@ -128,9 +145,23 @@ internal sealed class MiniHttpServer : IDisposable
 
     public void Dispose()
     {
-        _stopped = true;
+        // ⚠️ 顺序：**先取消 accept，再关监听**。
+        // 反过来（先 Stop）会死锁：.NET 在 Unix 上让 Close 等挂起的 accept 结束，
+        // 而 accept 只在有新连接时才结束。
+        try
+        { _shutdown.Cancel(); }
+        catch { }
+
+        try
+        { _acceptLoop?.Wait(TimeSpan.FromSeconds(2)); }
+        catch { }
+
         try
         { _listener.Stop(); }
+        catch { }
+
+        try
+        { _shutdown.Dispose(); }
         catch { }
     }
 }
