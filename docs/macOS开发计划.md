@@ -116,6 +116,26 @@ PlugInKit 会直接拒绝未沙盒化的 appex：
 小组件点某条任务 → `daybar://task/<uid>` → GUI 启动并跳到任务编辑器。
 需要在 `Info.plist` 注册 `CFBundleURLTypes`。
 
+### 2.2 数据放在哪：为什么升级不会丢东西
+
+所有用户数据都在 **app 包之外**，所以「把新版拖到 /Applications 覆盖旧的」
+不需要任何迁移步骤：
+
+| 内容 | 位置 | 说明 |
+|---|---|---|
+| 任务、子任务、设置（外观/字号/提醒开关）、同步游标 | `~/Library/Application Support/DayBar/daybar.db` | SQLite，agent 独占写入 |
+| 登录凭据（access token） | macOS 钥匙串 `top.daybar.app.sync` / `sync.token` | 库里只存 `keychain:sync.token` 这个指针 |
+| 账号信息（邮箱、userId、服务器地址） | 同上库的 `settings` 表 | `sync.*` 开头 |
+| 小组件快照 | `~/Library/Containers/top.daybar.app.widget/Data/Library/Application Support/DayBar/` | 小组件自己的容器 |
+| 开机自启 | `~/Library/LaunchAgents/top.daybar.app.agent.plist` | `ProgramArguments` 指向 `/Applications/DayBar.app/...`，路径不随版本变 |
+
+`.app` 包里只有代码与资源，**没有任何用户数据**——包被替换、被删除重装都不影响数据。
+
+⚠️ 唯一的例外是 **agent 进程**：launchd 的 job 不会因为 `.app` 被换掉就重新加载，
+跑着的还是上一个构建（后台是旧的、界面是新的，等于只升级了一半）。
+现在的做法：agent 通过 `meta.get` 报告自己的**启动时刻**，
+主程序拿它跟 bundle 里那个 agent 文件的写入时刻比，早于就是旧的 → `kickstart -k` 换掉。
+
 ---
 
 ## 3. 相对 Windows 版的能力映射
@@ -224,7 +244,7 @@ DayBar.app/Contents/
 - 手工组装 `.app` / `.appex` 完全可行：`swiftc` 编译 + `iconutil`/`sips` 生成资源 +
   `codesign` 签名，四个工具 `/usr/bin` 下都有。
 
-### 5.2 二十个「不报错但功能是坏的」坑
+### 5.2 二十五个「不报错但功能是坏的」坑
 
 macOS 上这类问题特别费时间，因为**所有步骤都显示成功**：
 
@@ -412,6 +432,48 @@ macOS 上这类问题特别费时间，因为**所有步骤都显示成功**：
     修法：库里两种「空」要用**建表之前**的快照区分开——`Store.IsFreshDatabase`
     （建表前查 `sqlite_master` 里有没有 `tasks` 表）+ 一进程最多灌一次的 `_seeded` 标记。
     排查线索：删光任务 → 重启 agent → `tasks.list` 又变 7 条。
+21. **SwiftUI：关掉最后一个窗口 = 整个 App 退出**（2026-12-19 实测）：
+    `WindowGroup` 的默认行为是「最后一个窗口关掉就退出」。
+    对一个常驻菜单栏的应用来说，这等于「关掉工作台 = 菜单栏图标、到期提醒、
+    全局快捷键一起没了」，用户会以为软件崩了。
+    修法：`AppDelegate.applicationShouldTerminateAfterLastWindowClosed` 返回 `false`，
+    配合 `applicationShouldHandleReopen`（点 Dock 图标把工作台叫回来）。
+    排查线索：关掉窗口后 `pgrep DayBar` 还在，但菜单栏图标没了 → 是图标跟着窗口走了。
+22. **升级后后台跑的还是旧 agent**（2026-12-19 实测）：
+    launchd 的 job 不会因为你把新的 .app 拖进 /Applications 就重新加载——
+    `ProgramArguments` 路径没变（还是 `/Applications/DayBar.app/...`），
+    launchd 认为 job 没变，跑着的还是**上一个构建**的 agent。
+    表现：界面是新的、后台是旧的；改了功能却「没生效」，还容易误判成 bug。
+    修法：agent 通过 `meta.get` 报告自己的**启动时刻**，
+    主程序拿它跟 bundle 里那个 agent 文件的写入时刻比，早于就是旧的 → `kickstart -k` 换掉。
+    ⚠️ **不能比文件哈希**：旧进程的路径上已经是新文件了，比出来永远「一样」。
+    也不能靠版本号：版本号不随每次构建变（约束里也要求不 bump）。
+23. **仓库里留着中间产物，聚焦搜索会搜出两个 DayBar**（2026-12-19 用户反馈）：
+    `dist/macos/DayBar.app` 是打包用的中间产物，留在项目目录里会被 Spotlight 索引，
+    于是机器上出现两个 DayBar（/Applications 一个、项目目录里一个），
+    搜出来两个、点错的那个还是旧版本，看着像装了两份。
+    修法：`package-dmg.sh` 打完包把中间产物删掉（`KEEP_APP=1` 可保留），
+    另配 `macos/clean.sh` 清理旧版本 DMG 与过期截图。交付物只有一个 DMG。
+24. **重开工作台会开出两个**（2026-12-19 实测）：
+    关掉工作台后点 Dock 图标，屏幕上出现**两个**工作台。
+    两条路各开一个：SwiftUI 的 `WindowGroup` 自己响应 reopen 会开一个，
+    应用这边 `applicationShouldHandleReopen` 里 `openWindow(id:)` 又开一个。
+    ⚠️ 而且**不能立刻**自己开：SwiftUI 的响应是**异步**的，
+    此刻去查「有没有工作台窗口」一定查不到（窗口还没建好）→ 自己那次必然多开一个。
+    修法：reopen 时**先等 0.45 秒**再判断要不要补开；
+    再加一道兜底 `WorkbenchWindow.keepSingle()`，把多出来的工作台关掉
+    （不变量：屏幕上永远只有一个工作台）。
+    排查线索：`tell application "System Events" to tell process "DayBar" to get count of windows`。
+25. **测试用的假 HTTP 服务器也会 Dispose 死锁**（2026-12-19 实测）：
+    `tests/DayBar.Tests/MiniHttpServer` 用的是**同步** `AcceptSocket()`，
+    .NET 在 Unix 上让 `TcpListener.Stop()` 等挂起的 accept 结束，
+    而 accept 只在有新连接时才结束 → `Stop()` 永远等不到 → **整个测试进程卡死**
+    （不是失败，是挂住，连 `--blame-hang` 都只显示「测试跑着跑着卡死」）。
+    症状迷惑性极强：断言全过了（卡在 `using` 释放时），看起来像产品代码坏了。
+    跟 4.0 起 agent 的 Dispose 死锁是同一类（那边修在 `AgentServer.AcceptLoopAsync`）。
+    修法：改用**可取消的异步 accept**（`AcceptSocketAsync(ct)`），
+    Dispose 顺序必须是「先 Cancel → 再等 accept 循环退出 → 最后 Stop」。
+    抓现场的办法：`dotnet-dump collect -p <testhost 进程> --type Mini` + `clrstack -all`。
 
 ### 5.3 离线渲染小组件（开发用）
 

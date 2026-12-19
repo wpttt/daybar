@@ -135,3 +135,25 @@ fi
 log "完成"
 ls -lh "$DMG"
 printf '\n安装：双击 %s，把 DayBar 拖进 Applications。\n首次启动后右键桌面 → 编辑小组件 → 搜 DayBar，手动拖到桌面（系统不允许 App 自动摆放小组件）。\n' "$(basename "$DMG")"
+
+# ── 收尾：把中间产物清掉 ────────────────────────────────────────
+# dist/macos/DayBar.app 是打包用的中间产物。留着它会被聚焦搜索索引到，
+# 于是用户的机器上出现两个 DayBar（/Applications 一个、项目目录里一个），
+# 搜出来两个、点错的那个还是旧版本，看着就像装了两份。
+# 交付物只有一个：dist/DayBar-<版本>.dmg。
+if [ "${KEEP_APP:-0}" != "1" ]; then
+  rm -rf "$SRC_APP"
+  # 连空的 dist/macos/ 一起收掉，别留个空壳目录。
+  rmdir "$(dirname "$SRC_APP")" 2>/dev/null || true
+  log "已清理中间产物 $(basename "$SRC_APP")（KEEP_APP=1 可保留）"
+else
+  log "KEEP_APP=1：保留 $(basename "$SRC_APP")"
+fi
+
+# 旧版本安装包也清掉，dist/ 里只留当前这个。
+for old in "$OUT_DIR"/DayBar-*.dmg; do
+  [ -e "$old" ] || continue
+  [ "$old" = "$DMG" ] && continue
+  rm -f "$old"
+  log "已删除旧安装包 $(basename "$old")"
+done
