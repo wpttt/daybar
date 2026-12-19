@@ -19,7 +19,32 @@ public class Store
             ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DayBar"));
         Directory.CreateDirectory(DataDir);
         _dbPath = Path.Combine(DataDir, "daybar.db");
+        // 趁建表**之前**看一眼 tasks 表在不在：
+        // 「库里一条任务都没有」有两种完全不同的含义，得靠这个区分开。
+        IsFreshDatabase = !TableExists("tasks");
         Init();
+    }
+
+    /// <summary>
+    /// 这个库是不是**全新创建的**（之前根本没有 tasks 表）。
+    ///
+    /// 用来区分两件长得一模一样的事：
+    ///   · 第一次装：库里一条任务都没有 → 该灌示例任务，让用户看到它能干什么；
+    ///   · 用户把任务全删了：库里同样一条都没有 → 不该再灌，
+    ///     否则每次重启示例任务又冒出来，看起来像是应用不认你的删除。
+    ///
+    /// 只在构造时判断一次（启动时的快照）。
+    /// </summary>
+    public bool IsFreshDatabase { get; }
+
+    /// <summary>某张表在不在。</summary>
+    private bool TableExists(string name)
+    {
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=$n";
+        cmd.Parameters.AddWithValue("$n", name);
+        return Convert.ToInt64(cmd.ExecuteScalar()) > 0;
     }
 
     private SqliteConnection Open()

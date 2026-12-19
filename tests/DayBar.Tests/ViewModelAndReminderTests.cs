@@ -322,6 +322,58 @@ public sealed class ViewModelAndReminderTests
         Assert.Contains(viewModel.Done, t => t.Title == "一个月后");
     }
 
+    /// <summary>
+    /// 示例任务只在**第一次**装的时候灌一次。
+    ///
+    /// 用户把示例任务全删光后重启，库里同样是一条不剩——但那是用户的决定，
+    /// 不是首次启动。以前只按「库里有没有任务」判断，重启会把 7 条示例任务
+    /// 又塞回来，看起来像是应用不认你的删除。
+    /// </summary>
+    [Fact]
+    public void SampleTasks_AreSeededOnlyOnTheVeryFirstRun()
+    {
+        using var temp = new TempDirectory();
+
+        // 第一次装：全新库 → 灌示例
+        var firstStore = new Store(temp.DirectoryPath);
+        Assert.True(firstStore.IsFreshDatabase);
+        var first = new MainViewModel(firstStore);
+        Assert.Equal(7, first.Tasks.Count);
+        Assert.Equal(7, firstStore.LoadTasks().Count);
+
+        // 用户把任务全删光
+        foreach (var t in firstStore.LoadTasks())
+            firstStore.DeleteTask(t.Id);
+        Assert.Empty(firstStore.LoadTasks());
+
+        // 重启：同一个数据目录再起一次 Store + MainViewModel
+        var restartedStore = new Store(temp.DirectoryPath);
+        Assert.False(restartedStore.IsFreshDatabase); // 库不是新的 → 不该灌
+        var restarted = new MainViewModel(restartedStore);
+        Assert.Empty(restarted.Tasks);
+        Assert.Empty(restartedStore.LoadTasks());
+    }
+
+    /// <summary>
+    /// 同一进程内把任务删光后再 Reload()，也不能把示例任务灌回来
+    /// （灌示例最多一次，且只在全新库里）。
+    /// </summary>
+    [Fact]
+    public void Reload_AfterDeletingAllTasks_DoesNotReseedSampleTasks()
+    {
+        using var temp = new TempDirectory();
+        var store = new Store(temp.DirectoryPath);
+        var vm = new MainViewModel(store);
+        Assert.Equal(7, vm.Tasks.Count);
+
+        foreach (var t in store.LoadTasks())
+            store.DeleteTask(t.Id);
+
+        vm.Reload();
+        Assert.Empty(vm.Tasks);
+        Assert.Empty(store.LoadTasks());
+    }
+
     private static TaskItem DeadlineTask(DateTime due) => new()
     {
         Id = 1,

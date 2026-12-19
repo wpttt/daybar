@@ -27,6 +27,9 @@ public class MainViewModel
     public string FilterCategory { get; set; } = "全部";
     public bool ShowDone { get; set; }
 
+    /// <summary>本进程是否已经灌过示例任务：保证最多灌一次。</summary>
+    private bool _seeded;
+
     /// <param name="themeApplier">
     /// 主题落地回调，由 UI 层注入（把设置套到调色板）。Core 不依赖 Avalonia，
     /// 无 UI 的宿主（daybar-agent）传 null 即可。
@@ -50,15 +53,21 @@ public class MainViewModel
                 Store.UpdateTask(t);
             Tasks.Add(t);
         }
-        if (Tasks.Count == 0)
+        // 只有「全新库」才灌示例：用户主动把任务删光后重启，库里同样是一条不剩，
+        // 那是用户的决定，不是首次启动，不该把示例任务塞回来。
+        // _seeded 保证一个进程最多灌一次，Reload() 被再次调用也不会重复灌。
+        if (Tasks.Count == 0 && Store.IsFreshDatabase && !_seeded)
+        {
             Seed();
+            _seeded = true;
+        }
         Changed?.Invoke();
     }
 
     /// <summary>
     /// 从数据库重新载入任务，但**不灌示例数据**。
     ///
-    /// 与 Reload 的区别：Reload 在库为空时会 Seed()——那是给「首次启动」用的。
+    /// 与 Reload 的区别：Reload 只在「全新库」时灌一次示例——那是给「首次启动」用的。
     /// 但在运行期（比如同步把变更落库后刷新内存表）调用 Reload，
     /// 会把用户刚删光的任务又变成示例任务。运行期的刷新一律走这里。
     /// </summary>
