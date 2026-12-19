@@ -82,7 +82,8 @@ public static class TaskStats
         var byDay = new Dictionary<DateTime, int>();
         foreach (var t in done)
         {
-            if (!t.DoneAt.HasValue) continue;
+            if (!t.DoneAt.HasValue)
+                continue;
             var d = t.DoneAt.Value.Date;
             byDay[d] = byDay.GetValueOrDefault(d) + 1;
         }

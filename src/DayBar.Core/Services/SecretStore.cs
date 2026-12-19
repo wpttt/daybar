@@ -31,17 +31,20 @@ public static class SecretStore
     /// <summary>把明文换成可以落库的形式。</summary>
     public static string Protect(string key, string plain)
     {
-        if (string.IsNullOrEmpty(plain)) return "";
+        if (string.IsNullOrEmpty(plain))
+            return "";
         try
         {
             if (OperatingSystem.IsWindows())
             {
                 var blob = Dpapi(true, Encoding.UTF8.GetBytes(plain), Entropy(key));
-                if (blob != null) return DpapiPrefix + Convert.ToBase64String(blob);
+                if (blob != null)
+                    return DpapiPrefix + Convert.ToBase64String(blob);
             }
             else if (OperatingSystem.IsMacOS())
             {
-                if (KeychainSet(key, plain)) return KeychainPrefix + key;
+                if (KeychainSet(key, plain))
+                    return KeychainPrefix + key;
             }
         }
         catch (Exception ex)
@@ -55,13 +58,15 @@ public static class SecretStore
     /// <summary>把库里的值还原成明文；旧版本的明文原样返回。</summary>
     public static string Unprotect(string key, string stored)
     {
-        if (string.IsNullOrEmpty(stored)) return "";
+        if (string.IsNullOrEmpty(stored))
+            return "";
         try
         {
             if (stored.StartsWith(DpapiPrefix, StringComparison.Ordinal))
             {
                 // 密文换了平台/用户就解不开，只能重新登录。
-                if (!OperatingSystem.IsWindows()) return "";
+                if (!OperatingSystem.IsWindows())
+                    return "";
                 var blob = Dpapi(false, Convert.FromBase64String(stored[DpapiPrefix.Length..]), Entropy(key));
                 return blob == null ? "" : Encoding.UTF8.GetString(blob);
             }
@@ -79,7 +84,8 @@ public static class SecretStore
     /// <summary>登出时清掉受保护的值（钥匙串项 / DPAPI 不需要额外清理）。</summary>
     public static void Forget(string key)
     {
-        if (!OperatingSystem.IsMacOS()) return;
+        if (!OperatingSystem.IsMacOS())
+            return;
         try
         {
             RunSecurity(new[] { "delete-generic-password", "-s", KeychainService, "-a", key }, null);
@@ -126,16 +132,20 @@ public static class SecretStore
             var ok = protect
                 ? CryptProtectData(ref input, IntPtr.Zero, ref ent, IntPtr.Zero, IntPtr.Zero, CryptprotectUiForbidden, out output)
                 : CryptUnprotectData(ref input, IntPtr.Zero, ref ent, IntPtr.Zero, IntPtr.Zero, CryptprotectUiForbidden, out output);
-            if (!ok || output.pbData == IntPtr.Zero || output.cbData <= 0) return null;
+            if (!ok || output.pbData == IntPtr.Zero || output.cbData <= 0)
+                return null;
             var result = new byte[output.cbData];
             Marshal.Copy(output.pbData, result, 0, output.cbData);
             return result;
         }
         finally
         {
-            if (input.pbData != IntPtr.Zero) Marshal.FreeHGlobal(input.pbData);
-            if (ent.pbData != IntPtr.Zero) Marshal.FreeHGlobal(ent.pbData);
-            if (output.pbData != IntPtr.Zero) LocalFree(output.pbData);
+            if (input.pbData != IntPtr.Zero)
+                Marshal.FreeHGlobal(input.pbData);
+            if (ent.pbData != IntPtr.Zero)
+                Marshal.FreeHGlobal(ent.pbData);
+            if (output.pbData != IntPtr.Zero)
+                LocalFree(output.pbData);
         }
     }
 
@@ -161,7 +171,8 @@ public static class SecretStore
     private static string? KeychainGet(string account)
     {
         var (code, stdout) = RunSecurityCapture(new[] { "find-generic-password", "-s", KeychainService, "-a", account, "-w" });
-        if (code != 0) return null;
+        if (code != 0)
+            return null;
         var secret = stdout.TrimEnd('\r', '\n');
         return string.IsNullOrEmpty(secret) ? null : secret;
     }
@@ -182,16 +193,21 @@ public static class SecretStore
             UseShellExecute = false,
             CreateNoWindow = true,
         };
-        foreach (var a in args) psi.ArgumentList.Add(a);
+        foreach (var a in args)
+            psi.ArgumentList.Add(a);
         using var p = Process.Start(psi);
-        if (p == null) return (-1, "");
-        if (stdin != null) p.StandardInput.Write(stdin);
+        if (p == null)
+            return (-1, "");
+        if (stdin != null)
+            p.StandardInput.Write(stdin);
         p.StandardInput.Close();
         var stdout = p.StandardOutput.ReadToEnd();
         p.StandardError.ReadToEnd();
         if (!p.WaitForExit(10_000))
         {
-            try { p.Kill(true); } catch { /* 已退出 */ }
+            try
+            { p.Kill(true); }
+            catch { /* 已退出 */ }
             return (-1, "");
         }
         return (p.ExitCode, stdout);

@@ -93,12 +93,16 @@ public static class TaskQuery
     /// </summary>
     public static int OrderedBefore(TaskItem a, TaskItem b)
     {
-        if (a.IsDone != b.IsDone) return a.IsDone ? 1 : -1;
-        if (a.Priority != b.Priority) return a.Priority.CompareTo(b.Priority);
+        if (a.IsDone != b.IsDone)
+            return a.IsDone ? 1 : -1;
+        if (a.Priority != b.Priority)
+            return a.Priority.CompareTo(b.Priority);
         var aDue = a.DueAt;
         var bDue = b.DueAt;
-        if (aDue.HasValue != bDue.HasValue) return aDue.HasValue ? -1 : 1;
-        if (aDue.HasValue && bDue.HasValue && aDue != bDue) return aDue.Value.CompareTo(bDue.Value);
+        if (aDue.HasValue != bDue.HasValue)
+            return aDue.HasValue ? -1 : 1;
+        if (aDue.HasValue && bDue.HasValue && aDue != bDue)
+            return aDue.Value.CompareTo(bDue.Value);
         return a.Id.CompareTo(b.Id);
     }
 }

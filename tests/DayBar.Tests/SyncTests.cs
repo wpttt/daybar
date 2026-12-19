@@ -388,24 +388,44 @@ public class SyncTests
 
         sync.Enqueue(new OutboxOp
         {
-            OpId = "older", Entity = "task", EntityId = "t1", Kind = "upsert",
-            BaseVersion = 0, Payload = "old", CreatedAt = DateTime.Now.AddMinutes(-2),
+            OpId = "older",
+            Entity = "task",
+            EntityId = "t1",
+            Kind = "upsert",
+            BaseVersion = 0,
+            Payload = "old",
+            CreatedAt = DateTime.Now.AddMinutes(-2),
         });
         sync.Enqueue(new OutboxOp
         {
-            OpId = "acked", Entity = "task", EntityId = "t1", Kind = "upsert",
-            BaseVersion = 0, Payload = "mid", CreatedAt = DateTime.Now.AddMinutes(-1),
+            OpId = "acked",
+            Entity = "task",
+            EntityId = "t1",
+            Kind = "upsert",
+            BaseVersion = 0,
+            Payload = "mid",
+            CreatedAt = DateTime.Now.AddMinutes(-1),
         });
         sync.Enqueue(new OutboxOp
         {
-            OpId = "newer", Entity = "task", EntityId = "t1", Kind = "upsert",
-            BaseVersion = 0, Payload = "new", CreatedAt = DateTime.Now,
+            OpId = "newer",
+            Entity = "task",
+            EntityId = "t1",
+            Kind = "upsert",
+            BaseVersion = 0,
+            Payload = "new",
+            CreatedAt = DateTime.Now,
         });
         // 引导快照：入队最晚（rowid 最大）但时间戳更早 → 在折叠次序里比 acked 旧，必须一并确认删除。
         sync.Enqueue(new OutboxOp
         {
-            OpId = "snap", Entity = "task", EntityId = "t1", Kind = "upsert",
-            BaseVersion = 0, Payload = "snap", CreatedAt = DateTime.Now.AddMinutes(-5),
+            OpId = "snap",
+            Entity = "task",
+            EntityId = "t1",
+            Kind = "upsert",
+            BaseVersion = 0,
+            Payload = "snap",
+            CreatedAt = DateTime.Now.AddMinutes(-5),
         });
 
         var acked = sync.LoadOutbox(int.MaxValue).Single(o => o.OpId == "acked");

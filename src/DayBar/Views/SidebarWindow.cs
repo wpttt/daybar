@@ -369,14 +369,16 @@ public class SidebarWindow : Window
     private void QueueRebuild(bool full)
     {
         _fullQueued |= full;
-        if (_rebuildQueued) return;
+        if (_rebuildQueued)
+            return;
         _rebuildQueued = true;
         Dispatcher.UIThread.Post(() =>
         {
             _rebuildQueued = false;
             var withChrome = _fullQueued;
             _fullQueued = false;
-            if (withChrome) { ApplyChrome(); ApplySize(); }
+            if (withChrome)
+            { ApplyChrome(); ApplySize(); }
             Rebuild();
         });
     }

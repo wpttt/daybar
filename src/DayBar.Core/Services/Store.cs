@@ -565,7 +565,8 @@ public class Store
         cmd.Parameters.AddWithValue("$dn", t.IsDone ? 1 : 0);
         cmd.Parameters.AddWithValue("$da", (object?)t.DoneAt?.ToString("o") ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$ca", t.CreatedAt.ToString("o"));
-        if (!includeReminder) return;
+        if (!includeReminder)
+            return;
         cmd.Parameters.AddWithValue("$ra", (object?)t.RemindedAt?.ToString("o") ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$rs", t.RemindedStage);
     }

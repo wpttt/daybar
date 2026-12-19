@@ -228,7 +228,8 @@ internal sealed class AgentCore
         var start = LocalDate.FromMs(from).Date;
         var end = LocalDate.FromMs(to).Date;
         var days = (int)(end - start).TotalDays + 1;
-        if (days < 1) days = 1;
+        if (days < 1)
+            days = 1;
 
         var groups = GanttQuery.Build(_vm.Tasks, start, days);
         var dto = new GanttDTO();
@@ -647,11 +648,14 @@ internal sealed class AgentCore
         var args = Args(req);
         if (args == null || !args.Value.TryGetProperty(key, out var el))
             return fallback;
-        if (el.ValueKind == JsonValueKind.True) return true;
-        if (el.ValueKind == JsonValueKind.False) return false;
+        if (el.ValueKind == JsonValueKind.True)
+            return true;
+        if (el.ValueKind == JsonValueKind.False)
+            return false;
         if (el.ValueKind == JsonValueKind.String && bool.TryParse(el.GetString(), out var v))
             return v;
-        if (el.ValueKind == JsonValueKind.Number) return el.GetInt64() != 0;
+        if (el.ValueKind == JsonValueKind.Number)
+            return el.GetInt64() != 0;
         return fallback;
     }
 }

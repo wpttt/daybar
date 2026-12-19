@@ -97,7 +97,8 @@ public static class CalendarQuery
             DateTime? due = t.DueAt?.Date;
             var any = start ?? due;
             // 没有任何时间信息：不上网格。
-            if (any == null) continue;
+            if (any == null)
+                continue;
             var from = due != null && due < any ? due.Value : any.Value;
             var to = due != null && due > any ? due.Value : any.Value;
             var isMultiDay = t.HasDeadline && start != null && due != null && from < to;

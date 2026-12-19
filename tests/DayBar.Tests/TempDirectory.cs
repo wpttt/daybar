@@ -69,11 +69,9 @@ internal sealed class TempDirectory : IDisposable
 
     public void Dispose()
     {
-        File.AppendAllText("/tmp/probe-steps.log", "D: tempdir dispose " + DirectoryPath + "\n");
         SqliteConnection.ClearAllPools();
         if (Directory.Exists(DirectoryPath))
             Directory.Delete(DirectoryPath, recursive: true);
-        File.AppendAllText("/tmp/probe-steps.log", "D: tempdir deleted\n");
         foreach (var d in _extraDirs)
         {
             try

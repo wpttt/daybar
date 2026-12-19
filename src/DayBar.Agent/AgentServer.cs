@@ -25,7 +25,6 @@ internal sealed class AgentServer : IDisposable
     /// <summary>关闭信号：Dispose 时取消它，让挂在 accept 上的操作立刻返回。</summary>
     private readonly CancellationTokenSource _shutdown = new();
     private Task? _acceptLoop;
-    private volatile bool _running = true;
 
     /// <summary>有客户端连上来时回调（用来把「刚广播过、但那时还没连上」的事件补给它）。</summary>
     public Action<Client>? OnClientConnected;
@@ -104,7 +103,9 @@ internal sealed class AgentServer : IDisposable
                 if (_shutdown.IsCancellationRequested)
                     break;
                 Log.Err("Accept", ex);
-                try { await Task.Delay(300).ConfigureAwait(false); } catch { }
+                try
+                { await Task.Delay(300).ConfigureAwait(false); }
+                catch { }
             }
         }
     }
@@ -156,8 +157,6 @@ internal sealed class AgentServer : IDisposable
 
     public void Dispose()
     {
-        _running = false;
-
         // ⚠️ 顺序：**先取消 accept，再关 socket**。
         // 反过来（先 Close）会死锁：.NET 在 Unix 上让 Close 等挂起的 accept 结束，
         // 而 accept 只在有新连接时才结束（见 AcceptLoopAsync 的注释）。

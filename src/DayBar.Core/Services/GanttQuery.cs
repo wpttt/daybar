@@ -54,22 +54,26 @@ public static class GanttQuery
             if (t.HasDeadline)
             {
                 // 填了「有截止时间」但没有具体时刻：跳过。
-                if (t.DueAt == null) continue;
+                if (t.DueAt == null)
+                    continue;
                 var due = t.DueAt.Value;
                 // 没有起始时间就按「截止时间 − 24 小时」算（与旧 Swift 版一致）。
                 var startRaw = t.StartAt ?? due.AddSeconds(-86_400);
                 var i0 = DayOffset(startRaw);
                 var i1 = Math.Max(i0, DayOffset(due));
-                if (i1 < 0 || i0 > lastDay) continue;
+                if (i1 < 0 || i0 > lastDay)
+                    continue;
                 rows.Add(new Row(t, i0, i1, false));
             }
             else
             {
                 // 没有截止时间：只在开始那天画一个小方点。
                 var any = t.StartAt ?? t.SoftDue ?? t.DueAt;
-                if (any == null) continue;
+                if (any == null)
+                    continue;
                 var i = DayOffset(any.Value);
-                if (i < 0 || i > lastDay) continue;
+                if (i < 0 || i > lastDay)
+                    continue;
                 rows.Add(new Row(t, i, i, true));
             }
         }

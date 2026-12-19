@@ -12,7 +12,8 @@ public sealed class SecretStoreTests
     [Fact]
     public void Protect_Then_Unprotect_RoundTrips()
     {
-        if (OperatingSystem.IsMacOS()) return;
+        if (OperatingSystem.IsMacOS())
+            return;
         const string plain = "tok_1234567890abcdef";
 
         var stored = SecretStore.Protect("sync.token", plain);
@@ -39,7 +40,8 @@ public sealed class SecretStoreTests
     [Fact]
     public void LoadAccount_Migrates_Plaintext_Token_Out_Of_The_Database()
     {
-        if (OperatingSystem.IsMacOS()) return;
+        if (OperatingSystem.IsMacOS())
+            return;
         using var temp = new TempDirectory();
         var store = new Store(temp.DirectoryPath);
         store.SaveSettings(new Dictionary<string, string>
@@ -70,7 +72,8 @@ public sealed class SecretStoreTests
     [Fact]
     public void SaveAccount_LoadAccount_ClearAccount_Keep_Token_Out_Of_The_Database()
     {
-        if (OperatingSystem.IsMacOS()) return;
+        if (OperatingSystem.IsMacOS())
+            return;
         using var temp = new TempDirectory();
         var store = new Store(temp.DirectoryPath);
         var sync = new SyncStore(store);
