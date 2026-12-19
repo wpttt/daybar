@@ -26,6 +26,12 @@ public class SyncTests
             d.Store = new Store(d.Temp.DirectoryPath);
             d.SyncStore = new SyncStore(d.Store);
             d.Sync = new SyncService(d.SyncStore, d.Store);
+            // 关掉后台自动同步循环：这里的用例断言的是协议语义（谁先到服务器、谁后到），
+            // 每一轮同步都必须由测试显式驱动。后台循环若参与竞争，就会在断言之间把
+            // 「本该离线」的待推编辑推上服务器 —— 例如 RemoteDelete 那条用例里，B 的
+            // 未推编辑抢在 A 的删除之前上服务器，服务器版本被推进，A 的删除 op 随即
+            // 因 base_version 过期被判冲突，服务器上的任务删不掉（用例时红时绿）。
+            d.Sync.BackgroundSyncEnabled = false;
             return d;
         }
 
