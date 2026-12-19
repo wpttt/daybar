@@ -8,7 +8,15 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>false</PublishSingleFile>
-    <PublishTrimmed>false</PublishTrimmed>
+    <!--
+      裁剪：自包含发布从 104.8 MB 降到约 46 MB（实测）。
+      ⚠️ 同步协议全靠 System.Text.Json 的反射序列化（见 DayBar.Core/Services/SyncJson.cs），
+      一开裁剪 SDK 就会把反射解析器整个裁掉，运行时报
+      "Reflection-based serialization has been disabled for this application"。
+      所以必须同时打开 JsonSerializerIsReflectionEnabledByDefault，并用 linker.xml 保留 DTO。
+    -->
+    <PublishTrimmed>true</PublishTrimmed>
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -25,6 +33,8 @@
     <InternalsVisibleTo Include="DayBar.Tests" />
     <EmbeddedResource Include="Assets\logo.png" />
     <None Remove="Assets\logo.ico" />
+    <!-- 裁剪保留清单；item 名必须是 TrimmerRootDescriptor，写成 TrimmerDescriptor 会静默不生效。 -->
+    <TrimmerRootDescriptor Include="linker.xml" />
   </ItemGroup>
 
   <ItemGroup>
