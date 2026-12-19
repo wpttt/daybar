@@ -62,4 +62,30 @@ public class MetaIpcTests
         // 边界必须包住今天
         Assert.True(DayBarMeta.WeekStart <= DateTime.Today && DateTime.Today <= DayBarMeta.WeekEnd);
     }
+
+    /// <summary>
+    /// meta.get 要报告 agent 的启动时刻：主程序靠它发现「后台跑的还是旧版本」。
+    ///
+    /// 少了这个字段，升级之后就会变成「界面是新的、后台是旧的」——
+    /// 改了功能却看不到效果，因为真正干活的还是上一个构建。
+    /// </summary>
+    [Fact]
+    public void MetaGet_Reports_TheAgentStartTime()
+    {
+        var (core, temp) = BuildCore();
+        using var _t = temp;
+
+        var resp = core.Dispatch(new IpcRequest { Id = 1, Cmd = "meta.get" });
+        Assert.True(resp.Ok, resp.Error);
+
+        var root = JsonDocument.Parse(resp.Data!.Value.GetRawText()).RootElement;
+
+        Assert.True(root.TryGetProperty("startedAt", out var startedAt));
+        var ms = startedAt.GetInt64();
+        Assert.True(ms > 0, "startedAt 必须是正的 epoch 毫秒");
+        // 启动时刻不能是未来，也不能早于进程刚起来（允许 5 分钟的时钟误差）
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        Assert.True(ms <= now + 60_000, $"startedAt={ms} 不该在未来（now={now}）");
+        Assert.True(ms > now - 5 * 60_000, $"startedAt={ms} 离现在太远了");
+    }
 }

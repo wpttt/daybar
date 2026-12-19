@@ -132,6 +132,12 @@ internal sealed class MetaDTO
     [JsonPropertyName("weekStart")] public string WeekStart { get; set; } = "";
     /// <summary>本周日，格式 yyyy-MM-dd。</summary>
     [JsonPropertyName("weekEnd")] public string WeekEnd { get; set; } = "";
+    /// <summary>agent 进程的启动时刻（epoch 毫秒）。</summary>
+    /// <remarks>
+    /// 主程序拿它跟 bundle 里那个 agent 文件的写入时刻比：
+    /// 启动时刻更早 → 现在跑的还是旧版本的 agent，需要把它重启掉。
+    /// </remarks>
+    [JsonPropertyName("startedAt")] public long? StartedAt { get; set; }
 }
 
 /// <summary>tasks.grouped 的返回：六个分组。</summary>

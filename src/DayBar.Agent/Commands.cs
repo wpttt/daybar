@@ -89,6 +89,8 @@ internal sealed class AgentCore
             Today = DayBarMeta.Today.ToString("yyyy-MM-dd"),
             WeekStart = DayBarMeta.WeekStart.ToString("yyyy-MM-dd"),
             WeekEnd = DayBarMeta.WeekEnd.ToString("yyyy-MM-dd"),
+            // 启动时刻：主程序靠它判断「跑着的 agent 是不是旧版本」。
+            StartedAt = AgentRuntime.StartedAtMs,
         };
     }
 

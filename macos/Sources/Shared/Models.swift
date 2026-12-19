@@ -104,6 +104,9 @@ struct MetaDTO: Codable {
     var weekStart: String = ""
     /// 本周日（yyyy-MM-dd）。
     var weekEnd: String = ""
+    /// agent 进程的启动时刻（epoch 毫秒）。
+    /// 跟 bundle 里那个 agent 文件的写入时刻比，用来发现「跑的还是旧版本」。
+    var startedAt: Int64?
 }
 
 // MARK: - 分组与排序（由 agent 计算，Swift 只渲染）

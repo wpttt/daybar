@@ -104,11 +104,17 @@ JSON 属性名是显式 camelCase（`IpcJson.Options` 的 `PropertyNamingPolicy 
   "priorityNames": ["高", "中", "低"],
   "today": "2026-12-18",
   "weekStart": "2026-12-15",
-  "weekEnd": "2026-12-21"
+  "weekEnd": "2026-12-21",
+  "startedAt": 1797646720000
 }
 ```
 
 日期格式 `yyyy-MM-dd`；`weekStart` 是周一。
+
+`startedAt` 是 agent **进程的启动时刻**（epoch 毫秒）。
+主程序拿它跟 bundle 里那个 agent 可执行文件的写入时刻比：
+启动时刻更早 → 现在跑的还是旧版本的 agent → 主程序把它重启掉。
+（不能用文件哈希：旧进程的路径上已经是新文件了，比出来永远「一样」。）
 
 ### 4.2 `tasks.grouped` → `TaskGroupsDTO`
 

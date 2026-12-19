@@ -491,6 +491,9 @@ final class DayBarClient: ObservableObject {
         // 若任务先到、meta 后到，界面会先渲染一帧「分类全是灰、优先级是空字」，
         // 然后突然变成正常颜色——就是那种一闪而过、很难复现的视觉抖动。
         await reloadMeta()
+        // agent 正在被换成新版本：后面的请求都会失败，
+        // 等重连之后自然会重新拉一遍，这里直接收手（免得界面报错）。
+        if agentRestarted { return }
         await reloadTasks()
         await reloadGroups()
         await reloadSorted(category: sortedFilter.category, includeDone: sortedFilter.includeDone)
@@ -509,15 +512,35 @@ final class DayBarClient: ObservableObject {
     /// 拉取全局元数据（分类、优先级文案、本周边界）。
     ///
     /// 这些常量只在 agent 里有一份实现（Core 的 DayBarMeta），
-    /// Swift 侧不再自己写一份分类表和 priorityName。
+    /// Swift 侧不再自己写一份分类表或 priorityName。
     func reloadMeta() async {
         do {
             let v = try await call("meta.get")
             if let m = v.decode(MetaDTO.self) {
                 DayBarMeta.shared.update(from: m)
+                await ensureAgentIsCurrent(startedAt: m.startedAt)
             }
         } catch { lastError = error.localizedDescription }
     }
+
+    /// 装了新版本但后台跑的还是旧 agent → 把它换掉。
+    ///
+    /// 只在一次 App 运行里判定一次（`checkedAgentBuild`）：
+    /// 否则每次重连都会重新判一次，反复重启 agent。
+    /// 换掉之后 socket 会断，读线程置 `connected=false`，
+    /// 走既有的重连流程重新连上新 agent——不用另写一套重连。
+    private func ensureAgentIsCurrent(startedAt: Int64?) async {
+        guard !checkedAgentBuild else { return }
+        checkedAgentBuild = true
+        guard AgentBuild.isStale(agentStartedAt: startedAt) else { return }
+        agentRestarted = true
+        await AgentLauncher.restartAgent()
+    }
+
+    /// 本次 App 运行是否已经判过 agent 版本。
+    private var checkedAgentBuild = false
+    /// 本次 App 运行是否正在把 agent 换成新版本（换完等重连再拉数据）。
+    private var agentRestarted = false
 
     /// 拉取分组的任务。
     ///

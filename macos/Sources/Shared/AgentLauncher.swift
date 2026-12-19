@@ -78,6 +78,20 @@ enum AgentLauncher {
         _ = await startViaLaunchctl(reload: install.changed)
     }
 
+    /// 把正在跑的 agent **换掉**：先杀再起（`kickstart -k`）。
+    ///
+    /// 只在「装了新版本、后台跑的还是旧的」这一种情况下用一次。
+    ///
+    /// ⚠️ 别把这个用在重连路径上：重连每 5 秒跑一次，
+    /// 每次都 `-k` 的话 agent 刚起来就被自己人杀掉，永远起不来。
+    /// 这里是一次性的、由版本比对触发的重启，语义完全不同。
+    @discardableResult
+    static func restartAgent() async -> Bool {
+        let service = "gui/\(getuid())/\(label)"
+        let r = await runLaunchctl(["kickstart", "-k", service])
+        return r.status == 0
+    }
+
     /// agent 掉了时调用：服务还加载着就 kickstart，否则重新 bootstrap。
     ///
     /// ⚠️ 这里**不能用 `kickstart -k`**（-k = kill 后重启）。重连定时器每 5 秒跑一次，
