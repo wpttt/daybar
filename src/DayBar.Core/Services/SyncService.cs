@@ -210,11 +210,22 @@ public class SyncService : IDisposable
 
     /* ---------------- 同步循环 ---------------- */
 
+    /// <summary>
+    /// 是否允许后台自动同步循环（默认开）。
+    ///
+    /// 协议层测试需要「每一轮同步都由测试显式驱动」：后台循环会在测试的断言之间
+    /// 抢跑，把本该处于离线状态的待推编辑推上服务器（例如 B 还没推送的编辑先到了
+    /// 服务器，服务器版本被推进，A 的删除 op 随即因 base_version 过期被判冲突）。
+    /// 那种结果取决于线程调度顺序，同一份代码会时红时绿 —— 协议断言不能建立在
+    /// 「谁的请求先到服务器」之上。仅测试置 false（见 DayBar.Tests.SyncTests）。
+    /// </summary>
+    internal bool BackgroundSyncEnabled { get; set; } = true;
+
     public void StartLoop()
     {
         lock (_gate)
         {
-            if (_running)
+            if (_running || !BackgroundSyncEnabled)
                 return;
             _running = true;
             _cts = new CancellationTokenSource();
