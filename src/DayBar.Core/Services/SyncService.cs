@@ -386,6 +386,11 @@ public class SyncService : IDisposable
         var snapshotAt = DateTime.Now;
         foreach (var t in _store.LoadTasks())
         {
+            // 还没被用户碰过的示例任务不是用户的数据：只存在本机、只为让用户看到界面能干什么，
+            // 引导登记不能把它推上云端（否则另一台设备登录后会被塞进 7 条测试任务）。
+            // 用户亲手改过的示例任务已经转正（is_sample=0），照常登记。
+            if (t.IsSample)
+                continue;
             var uid = t.Uid;
             if (string.IsNullOrEmpty(uid))
                 continue;

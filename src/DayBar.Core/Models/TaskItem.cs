@@ -44,6 +44,16 @@ public class TaskItem : INotifyPropertyChanged
     /// 任务的截止时间一变，这个值要清零（见 Store.UpdateTask）。
     /// </summary>
     public int RemindedStage { get; set; }
+
+    /// <summary>
+    /// 这是首次启动灌的**示例任务**（还没被用户碰过）。
+    ///
+    /// 示例任务不是用户的数据：落库时**不登记 outbox**，登录云同步后也就不会被推上服务器。
+    /// 用户亲手编辑或勾选后它转正为普通任务（<c>is_sample=0</c>），从那一刻起照常同步。
+    /// 设备本地状态，不参与同步。
+    /// </summary>
+    public bool IsSample { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.Now;
 
     public List<Subtask> Subtasks { get; } = new();
@@ -69,6 +79,7 @@ public class TaskItem : INotifyPropertyChanged
             DoneAt = DoneAt,
             RemindedAt = RemindedAt,
             RemindedStage = RemindedStage,
+            IsSample = IsSample,
             CreatedAt = CreatedAt,
         };
         foreach (var s in Subtasks)

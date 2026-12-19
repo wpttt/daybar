@@ -549,4 +549,61 @@ public class SyncTests
             c => c.Reason == "account-switch" && c.EntityId == offline.Uid);
         Assert.Equal("A 未推送的任务", JsonTitle(conflict.LocalPayload!));
     }
+
+    /// <summary>
+    /// 端到端：首次启动灌的示例任务不能被登录后的首次同步推上云端；
+    /// 用户改过的那条转正后照常上云；另一台设备只拉到用户自己的任务。
+    /// </summary>
+    [Fact]
+    public async Task SampleTasks_StayLocalUntilTheUserEditsThem()
+    {
+        using var server = new FakeDayBarServer();
+        using var a = Device.Create();
+
+        // 全新库：灌 7 条示例任务（不入 outbox）。
+        var vm = new MainViewModel(a.Store);
+        Assert.Equal(7, vm.Tasks.Count);
+        Assert.Equal(0, a.SyncStore.OutboxCount());
+
+        var reg = await a.Sync.RegisterAsync(server.Url, "user@example.com", "password123", "甲", null);
+        Assert.True(reg.Success, reg.Error);
+        await a.Sync.SyncNowAsync(); // cursor==0：先拉 → 引导登记 → 推
+        Assert.Equal(0, server.TaskCount); // 引导登记同样跳过示例任务
+
+        // 用户编辑其中一条 → 转正并上云；其余 6 条仍然只在本机。
+        var edited = vm.Tasks[0].Clone();
+        edited.Title = "我的任务";
+        vm.Update(edited);
+        await a.Sync.SyncNowAsync();
+        Assert.Equal(1, server.TaskCount);
+        Assert.Equal("我的任务", JsonTitle(server.TaskPayload(edited.Uid)!));
+
+        // 删掉一条没碰过的示例任务：纯本地行为，服务器上不受影响。
+        vm.Remove(vm.Tasks[1]);
+        await a.Sync.SyncNowAsync();
+        Assert.Equal(1, server.TaskCount);
+        Assert.Equal(0, a.SyncStore.OutboxCount());
+
+        // 第二台设备：自己也会灌示例任务，但云端只有用户真正编辑过的那一条。
+        using var b = Device.Create();
+        var vmB = new MainViewModel(b.Store);
+        Assert.Equal(7, vmB.Tasks.Count);
+        var login = await b.Sync.LoginAsync(server.Url, "user@example.com", "password123");
+        Assert.True(login.Success, login.Error);
+        await b.Sync.SyncNowAsync();
+        vmB.ReloadFromStore();
+
+        Assert.Equal(1, server.TaskCount);
+        Assert.Equal(8, vmB.Tasks.Count); // 7 条本机示例 + 1 条从云端拉下来的
+        var pulled = Assert.Single(vmB.Tasks, t => !t.IsSample);
+        Assert.Equal("我的任务", pulled.Title);
+        Assert.All(vmB.Tasks.Where(t => t.IsSample), t => Assert.Null(server.TaskPayload(t.Uid)));
+
+        // B 把自己那 6 条没碰过的示例删掉再同步：云端依旧只有一条。
+        foreach (var untouched in vmB.Tasks.Where(t => t.IsSample).ToList())
+            vmB.Remove(untouched);
+        await b.Sync.SyncNowAsync();
+        Assert.Equal(1, server.TaskCount);
+        Assert.Equal(0, b.SyncStore.OutboxCount());
+    }
 }

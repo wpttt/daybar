@@ -83,7 +83,8 @@ public class Store
                   is_done INTEGER DEFAULT 0,
                   done_at TEXT,
                   created_at TEXT,
-                  reminded_stage INTEGER NOT NULL DEFAULT 0
+                  reminded_stage INTEGER NOT NULL DEFAULT 0,
+                  is_sample INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE TABLE IF NOT EXISTS subtasks(
                   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -140,6 +141,8 @@ public class Store
             ("tasks", "reminded_at", "ALTER TABLE tasks ADD COLUMN reminded_at TEXT"),
             ("tasks", "reminded_stage", "ALTER TABLE tasks ADD COLUMN reminded_stage INTEGER NOT NULL DEFAULT 0"),
             ("tasks", "uuid", "ALTER TABLE tasks ADD COLUMN uuid TEXT"),
+            // 首次启动灌的示例任务：从未上过云端，不该被同步层看见（见 InsertTask）。
+            ("tasks", "is_sample", "ALTER TABLE tasks ADD COLUMN is_sample INTEGER NOT NULL DEFAULT 0"),
             ("subtasks", "done_at", "ALTER TABLE subtasks ADD COLUMN done_at TEXT"),
             ("subtasks", "uid", "ALTER TABLE subtasks ADD COLUMN uid TEXT"),
         })
@@ -202,7 +205,7 @@ public class Store
 
         using (var cmd = c.CreateCommand())
         {
-            cmd.CommandText = "SELECT id,uuid,title,notes,category,priority,project,has_deadline,start_at,due_at,soft_due,repeat_rule,is_done,done_at,created_at,reminded_at,reminded_stage FROM tasks ORDER BY is_done, priority, due_at";
+            cmd.CommandText = "SELECT id,uuid,title,notes,category,priority,project,has_deadline,start_at,due_at,soft_due,repeat_rule,is_done,done_at,created_at,reminded_at,reminded_stage,is_sample FROM tasks ORDER BY is_done, priority, due_at";
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {
@@ -224,6 +227,7 @@ public class Store
                     DoneAt = ParseDate(r, 13),
                     RemindedAt = ParseDate(r, 15),
                     RemindedStage = r.IsDBNull(16) ? 0 : r.GetInt32(16),
+                    IsSample = !r.IsDBNull(17) && r.GetInt32(17) != 0,
                     CreatedAt = ParseDate(r, 14) ?? DateTime.Now,
                 });
             }
@@ -277,7 +281,12 @@ public class Store
     private static DateTime? ParseDate(SqliteDataReader r, int i)
         => r.IsDBNull(i) ? null : DateTime.Parse(r.GetString(i), null, System.Globalization.DateTimeStyles.RoundtripKind);
 
-    public long InsertTask(TaskItem t)
+    /// <param name="sample">
+    /// 这是首次启动灌的**示例任务**。示例任务不是用户的数据：落库但不登记 outbox，
+    /// 登录云同步后也就不会被推上服务器（引导登记同样跳过，见 SyncService.EnqueueBootstrap）。
+    /// 用户亲手改动（编辑/勾选）后它才转正为普通任务，见 <see cref="UpdateTask"/> 与 <see cref="SetDone"/>。
+    /// </param>
+    public long InsertTask(TaskItem t, bool sample = false)
     {
         using var c = Open();
         using var tx = c.BeginTransaction();
@@ -288,17 +297,20 @@ public class Store
         {
             cmd.Transaction = tx;
             cmd.CommandText = """
-                INSERT INTO tasks(uuid,title,notes,category,priority,project,has_deadline,start_at,due_at,soft_due,repeat_rule,is_done,done_at,created_at,reminded_at,reminded_stage)
-                VALUES($u,$t,$n,$c,$p,$pr,$h,$s,$d,$sd,$rr,$dn,$da,$ca,$ra,$rs);
+                INSERT INTO tasks(uuid,title,notes,category,priority,project,has_deadline,start_at,due_at,soft_due,repeat_rule,is_done,done_at,created_at,reminded_at,reminded_stage,is_sample)
+                VALUES($u,$t,$n,$c,$p,$pr,$h,$s,$d,$sd,$rr,$dn,$da,$ca,$ra,$rs,$sa);
                 SELECT last_insert_rowid();
                 """;
             AddParams(cmd, t);
             cmd.Parameters.AddWithValue("$u", t.Uid);
+            cmd.Parameters.AddWithValue("$sa", sample ? 1 : 0);
             id = (long)(cmd.ExecuteScalar() ?? 0L);
         }
         SaveSubtasks(c, tx, id, t);
-        // 落库即登记：同事务写 outbox，保证本地状态与待推送内容一致。
-        EnqueueOutbox(c, tx, SyncJson.NewUid(), "task", t.Uid, "upsert", 0, SyncJson.Serialize(SyncJson.ToDto(t)));
+        t.IsSample = sample;
+        // 落库即登记：同事务写 outbox，保证本地状态与待推送内容一致。示例任务除外。
+        if (!sample)
+            EnqueueOutbox(c, tx, SyncJson.NewUid(), "task", t.Uid, "upsert", 0, SyncJson.Serialize(SyncJson.ToDto(t)));
         tx.Commit();
         t.Id = id;
         foreach (var s in t.Subtasks)
@@ -306,32 +318,46 @@ public class Store
         return id;
     }
 
-    public void UpdateTask(TaskItem t)
+    /// <param name="userInitiated">
+    /// 这次写入是不是用户亲手做的（编辑、勾选）。程序自己的回写（读库时把「起始晚于结束」拉正）
+    /// 传 false：它不代表用户改过这条任务，示例任务不能因此被转正。
+    /// </param>
+    public void UpdateTask(TaskItem t, bool userInitiated = true)
     {
         using var c = Open();
         using var tx = c.BeginTransaction();
         var uid = EnsureUuid(c, tx, t);
         // 时间变了 → 提醒档位清零：改完截止时间要按新时间重新走一遍提醒流程。
         var timeChanged = HasTimeChanged(c, tx, t);
+        // 是不是还没被用户碰过的示例任务，以**库里**的标记为准（内存对象可能是旧快照）。
+        var wasSample = IsSampleRow(c, tx, t.Id);
+        // 用户亲手改了示例任务 → 转正：从这一刻起它就是用户的数据，照常同步。
+        var isSample = wasSample && !userInitiated;
         using (var cmd = c.CreateCommand())
         {
             cmd.Transaction = tx;
             cmd.CommandText = """
                 UPDATE tasks SET title=$t,notes=$n,category=$c,priority=$p,project=$pr,
                   has_deadline=$h,start_at=$s,due_at=$d,soft_due=$sd,repeat_rule=$rr,
-                  is_done=$dn,done_at=$da,reminded_at=$ra,reminded_stage=$rs WHERE id=$id
+                  is_done=$dn,done_at=$da,reminded_at=$ra,reminded_stage=$rs,is_sample=$sa WHERE id=$id
                 """;
             AddParams(cmd, t);
             cmd.Parameters["$rs"].Value = timeChanged ? 0 : t.RemindedStage;
             if (timeChanged)
                 cmd.Parameters["$ra"].Value = DBNull.Value;
+            cmd.Parameters.AddWithValue("$sa", isSample ? 1 : 0);
             cmd.Parameters.AddWithValue("$id", t.Id);
             if (cmd.ExecuteNonQuery() != 1)
                 throw new InvalidOperationException($"任务 {t.Id} 不存在或已被删除。");
         }
         SaveSubtasks(c, tx, t.Id, t);
-        var baseVersion = GetEntityVersion(c, tx, "task", uid);
-        EnqueueOutbox(c, tx, SyncJson.NewUid(), "task", uid, "upsert", baseVersion, SyncJson.Serialize(SyncJson.ToDto(t)));
+        t.IsSample = isSample;
+        // 没被碰过的示例任务从未上过云端：不登记 outbox，登录后也不会被推上去。
+        if (!isSample)
+        {
+            var baseVersion = GetEntityVersion(c, tx, "task", uid);
+            EnqueueOutbox(c, tx, SyncJson.NewUid(), "task", uid, "upsert", baseVersion, SyncJson.Serialize(SyncJson.ToDto(t)));
+        }
         tx.Commit();
         foreach (var s in t.Subtasks)
             s.TaskId = t.Id;
@@ -346,7 +372,8 @@ public class Store
         using (var cmd = c.CreateCommand())
         {
             cmd.Transaction = tx;
-            cmd.CommandText = "UPDATE tasks SET is_done=$d, done_at=$da WHERE id=$id";
+            // 勾选/取消也是用户操作：示例任务由此转正（is_sample=0），照常登记 outbox。
+            cmd.CommandText = "UPDATE tasks SET is_done=$d, done_at=$da, is_sample=0 WHERE id=$id";
             cmd.Parameters.AddWithValue("$d", done ? 1 : 0);
             cmd.Parameters.AddWithValue("$da", (object?)doneAt?.ToString("o") ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$id", t.Id);
@@ -357,9 +384,20 @@ public class Store
         var dbSubtasks = LoadSubtasks(c, t.Id);
         t.DoneAt = doneAt;
         t.IsDone = done;
+        t.IsSample = false;
         var baseVersion = GetEntityVersion(c, tx, "task", uid);
         EnqueueOutbox(c, tx, SyncJson.NewUid(), "task", uid, "upsert", baseVersion, SyncJson.Serialize(SyncJson.ToDto(t, dbSubtasks)));
         tx.Commit();
+    }
+
+    /// <summary>库里的这一行是不是还没被用户碰过的示例任务。</summary>
+    private static bool IsSampleRow(SqliteConnection c, SqliteTransaction tx, long id)
+    {
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT is_sample FROM tasks WHERE id=$id";
+        cmd.Parameters.AddWithValue("$id", id);
+        return cmd.ExecuteScalar() is long v && v != 0;
     }
 
     /// <summary>确保任务行有同步 uuid；返回该 uuid（不存在时抛异常由调用方处理）。</summary>
@@ -491,17 +529,28 @@ public class Store
     {
         using var c = Open();
         using var tx = c.BeginTransaction();
-        // 删除前捕获 uuid 与版本：删除 op 需要它们作为幂等与并发依据。
+        // 删除前捕获 uuid、版本与示例标记：删除 op 需要前两者作为幂等与并发依据。
         string uid;
         long version;
+        bool sample;
         using (var sel = c.CreateCommand())
         {
             sel.Transaction = tx;
-            sel.CommandText = "SELECT uuid FROM tasks WHERE id=$id";
+            sel.CommandText = "SELECT uuid, is_sample FROM tasks WHERE id=$id";
             sel.Parameters.AddWithValue("$id", id);
-            uid = sel.ExecuteScalar() as string ?? "";
-            version = string.IsNullOrEmpty(uid) ? 0 : GetEntityVersion(c, tx, "task", uid);
+            using var r = sel.ExecuteReader();
+            if (r.Read())
+            {
+                uid = r.IsDBNull(0) ? "" : r.GetString(0);
+                sample = !r.IsDBNull(1) && r.GetInt32(1) != 0;
+            }
+            else
+            {
+                uid = "";
+                sample = false;
+            }
         }
+        version = string.IsNullOrEmpty(uid) ? 0 : GetEntityVersion(c, tx, "task", uid);
         using (var cmd = c.CreateCommand())
         {
             cmd.Transaction = tx;
@@ -512,7 +561,9 @@ public class Store
         }
         if (!string.IsNullOrEmpty(uid))
         {
-            EnqueueOutbox(c, tx, SyncJson.NewUid(), "task", uid, "delete", version, null);
+            // 没被碰过的示例任务从未上过云端：删它不能发 delete，否则服务器会记一条无中生有的删除。
+            if (!sample)
+                EnqueueOutbox(c, tx, SyncJson.NewUid(), "task", uid, "delete", version, null);
             using (var st = c.CreateCommand())
             {
                 st.Transaction = tx;
@@ -655,7 +706,7 @@ public class Store
                 cmd.CommandText = """
                     UPDATE tasks SET title=$t,notes=$n,category=$c,priority=$p,project=$pr,
                       has_deadline=$h,start_at=$s,due_at=$d,soft_due=$sd,repeat_rule=$rr,
-                      is_done=$dn,done_at=$da,created_at=$ca WHERE id=$id
+                      is_done=$dn,done_at=$da,created_at=$ca,is_sample=0 WHERE id=$id
                     """;
                 // ⚠️ 这里**不能**写 reminded_at / reminded_stage：
                 // 提醒状态是设备本地的，服务器上的值属于另一台设备。
