@@ -19,6 +19,9 @@ tools/*.tmp
 *.bak
 release/
 
+# 截图工具输出（tools/cap.ps1、shot.ps1、zoom2.ps1、make_logo.py）
+docs/mockups/*.png
+
 # 本机代理/记忆目录（不入库）
 .agent-teams/
 .memsearch/
