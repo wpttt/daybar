@@ -70,9 +70,12 @@ struct DayBarApp: App {
         if let existing = WorkbenchWindow.existing() {
             existing.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
-            return
+        } else {
+            openWindow(id: "main")
         }
-        openWindow(id: "main")
+        // 兜底：万一新旧各开了一个（重开时最容易发生），把多出来的关掉，
+        // 保证「屏幕上永远只有一个工作台」。
+        WorkbenchWindow.keepSingle(after: [0.35, 1.0])
     }
 }
 
@@ -91,6 +94,32 @@ enum WorkbenchWindow {
 
     /// 工作台窗口标题（与 Info.plist 的 CFBundleDisplayName 一致）。
     static let title = "DayBar 桌面日历"
+
+    /// 屏幕上只留一个工作台窗口：多出来的关掉。
+    ///
+    /// 什么时候会多出来：重开工作台时两条路可能各开一个——
+    /// SwiftUI 的 `WindowGroup` 自己响应 reopen 会开一个，
+    /// 应用这边 `openWindow(id:)` 又开一个。
+    /// （实测：关掉窗口后点 Dock 图标 → 2 个工作台。）
+    /// 不变量比「谁来开的」重要：用户永远只该看到一个工作台。
+    ///
+    /// - Parameter delays: 延迟多少秒后各检查一次（异步开窗可能比一次检查晚）。
+    @MainActor
+    static func keepSingle(after delays: [TimeInterval] = []) {
+        func sweep() {
+            let wins = NSApp.windows.filter { $0.title == title }
+            guard wins.count > 1 else { return }
+            let keep = wins.first(where: { $0.isKeyWindow })
+                ?? wins.first(where: { $0.isMainWindow })
+                ?? wins[wins.count - 1]
+            for w in wins where w !== keep {
+                w.close()
+            }
+        }
+        for d in delays {
+            DispatchQueue.main.asyncAfter(deadline: .now() + d) { sweep() }
+        }
+    }
 }
 
 // MARK: - 应用代理
@@ -159,6 +188,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls { handle(url: url) }
+    }
+
+    // MARK: - 后台常驻
+
+    /// 关掉最后一个窗口**不退出**：菜单栏图标要继续常驻。
+    ///
+    /// SwiftUI 的 `WindowGroup` 默认是「最后一个窗口关掉就退出」，
+    /// 对一个常驻菜单栏的应用来说这等于「关掉工作台 = 整个软件没了」——
+    /// 菜单栏图标、同步、到期提醒全断。用户要的是「关窗口 ≠ 退出」。
+    ///
+    /// agent 本身是独立的 launchd 进程，关窗口不影响它；
+    /// 这里保的是**主程序**的进程（菜单栏图标 + 通知 + 快捷键）。
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    /// 点 Dock 图标 → 把工作台叫回来。
+    ///
+    /// 窗口已经被关掉时（后台常驻状态），Dock 图标就是「重新打开工作台」的入口。
+    ///
+    /// ⚠️ 这里**必须自己处理**（返回 true）：返回 false 等于交给系统的标准重开行为，
+    /// 而 SwiftUI 的 `WindowGroup` 并不实现它——实测点了 Dock 图标窗口也不出来。
+    ///
+    /// ⚠️ 但也不能**立刻**自己开窗：SwiftUI 对 reopen 的响应是**异步**的，
+    /// 此刻去查「有没有工作台窗口」一定查不到（窗口还没建好），
+    /// 于是自己再 `openWindow` 一次 → 屏幕上两个工作台。
+    /// 所以先等 SwiftUI 开出来，晚一拍再决定要不要补。
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                self.revealWorkbench?()
+            }
+        }
+        return true
     }
 
     private func handle(url: URL) {
