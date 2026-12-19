@@ -83,7 +83,3 @@ node server/test.mjs
 - 一次性调试脚本放 `tools/_scratch/`（已忽略），不要留在仓库里。
 - 截图：只保留被文档引用的，放 `docs/mockups/live/` 并在文档里引用；`docs/mockups/` 根目录是截图工具的输出目录，已被 `.gitignore` 忽略，不要往里提交图片。
 - 不要改 `global.json` 的 SDK 版本；不要碰 `.agent-teams/`、`.memsearch/`、`.dsh/`。
-
-## 6. 已知问题
-
-- macOS job 的 `Run tests` 步骤当前失败（原因待查）。涉及共享代码的 PR 在修好之前，macOS 检查会红，PR 描述里要写明原因。
