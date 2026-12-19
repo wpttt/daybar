@@ -14,6 +14,7 @@
  *   D1 绑定变量名：DB
  *   Secret：JWT_SECRET（必填，随机 64 位十六进制）
  *   Secret/变量：INVITE_CODE（可选；设置后注册必须携带）
+ *   变量：PASSWORD_ITERATIONS（可选，PBKDF2 迭代数，默认 20000；付费版可设 100000）
  *
  * 同步协议要点：
  *   - 实体只有两种：task（含内嵌 subtasks 快照）、setting（按 key）。
@@ -22,13 +23,24 @@
  *     服务端版本不匹配 → 返回 status=conflict + 服务器当前快照，绝不静默覆盖。
  *   - 幂等：op_id 在 change_log.origin 上有唯一索引；同一 op_id 重放直接返回首次结果。
  *   - 删除为墓碑：change_log 记 op=delete、payload=null；实体行物理删除。
+ *   - change_log 压缩：每个实体保留最新一行 + 最近 COMPACT_KEEP_DAYS 天内的历史行，
+ *     墓碑永久保留（见 compactChangeLog）。任意游标拉到的都是最终状态，客户端无需改动。
  */
 
-const PASSWORD_ITERATIONS = 20000; // PBKDF2-SHA256 迭代次数（免费层 CPU 限额内的稳妥值；付费层可提高到 100000）
+const PASSWORD_ITERATIONS_DEFAULT = 20000; // PBKDF2-SHA256 迭代数默认值（免费层 10ms CPU 限额内的稳妥值）
 const TOKEN_TTL = 90 * 24 * 3600;  // 登录 token 有效期（秒）
 const MAX_OPS = 100;               // 单次 push 的最大 op 数
 const PULL_LIMIT = 500;            // 单次 pull 返回的最大变更数
 const MAX_BODY = 512 * 1024;       // 请求体上限（字节）
+const COMPACT_KEEP_DAYS = 30;      // change_log：被新版本取代的历史行保留天数（最新行与墓碑永久保留）
+const COMPACT_CHECK_INTERVAL_MS = 6 * 3600_000; // 单个 isolate 多久检查一次是否需要压缩
+
+// 注册时使用的 PBKDF2 迭代数：可用 Worker 变量 PASSWORD_ITERATIONS 覆盖（10000~1000000，非法值回落默认）。
+// 登录按账号里存的迭代数校验，所以调大只影响新注册，老账号照常能登。
+function passwordIterations(env) {
+  const n = Number(env?.PASSWORD_ITERATIONS);
+  return Number.isInteger(n) && n >= 10000 && n <= 1000000 ? n : PASSWORD_ITERATIONS_DEFAULT;
+}
 
 const te = new TextEncoder();
 const td = new TextDecoder();
@@ -38,7 +50,7 @@ class HttpError extends Error {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '::1';
 
@@ -55,7 +67,7 @@ export default {
       if (!env.DB) return json({ error: 'missing_binding', detail: 'D1 binding "DB" is not configured' }, 500);
       if (!env.JWT_SECRET || String(env.JWT_SECRET).length < 32)
         return json({ error: 'missing_secret', detail: 'JWT_SECRET (>= 32 chars) is not configured' }, 500);
-      res = await route(request, env);
+      res = await route(request, env, ctx);
     } catch (e) {
       if (e instanceof HttpError) {
         res = json({ error: e.code, detail: e.detail }, e.status);
@@ -71,9 +83,14 @@ export default {
     }
     return res;
   },
+
+  // 可选：配置 Cron 触发器后按计划压缩（不配也会在 push 之后顺带压缩）。
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(compactChangeLog(env).then(logCompact, logCompactError));
+  },
 };
 
-async function route(request, env) {
+async function route(request, env, ctx) {
   const url = new URL(request.url);
   const path = (url.pathname || '/').replace(/\/+$/, '') || '/';
   const method = request.method.toUpperCase();
@@ -83,7 +100,7 @@ async function route(request, env) {
   if (path === '/auth/login' && method === 'POST') return login(request, env);
   if (path === '/auth/me' && method === 'GET') return me(request, env);
   if (path === '/sync/pull' && method === 'GET') return pull(request, env, url);
-  if (path === '/sync/push' && method === 'POST') return push(request, env);
+  if (path === '/sync/push' && method === 'POST') return push(request, env, ctx);
   return json({ error: 'not_found' }, 404);
 }
 
@@ -355,8 +372,9 @@ async function register(request, env) {
 
   const id = crypto.randomUUID();
   const salt = randomHex(16);
-  const hash = await hashPassword(password, salt, PASSWORD_ITERATIONS);
-  const stored = `pbkdf2$sha256$${PASSWORD_ITERATIONS}$${salt}$${hash}`;
+  const iterations = passwordIterations(env);
+  const hash = await hashPassword(password, salt, iterations);
+  const stored = `pbkdf2$sha256$${iterations}$${salt}$${hash}`;
   const now = nowIso();
   try {
     await env.DB.prepare(
@@ -389,7 +407,7 @@ async function login(request, env) {
     }
   } else {
     // 即使账号不存在也做一次哈希，避免通过响应时间枚举注册邮箱
-    await hashPassword(password, randomHex(16), PASSWORD_ITERATIONS);
+    await hashPassword(password, randomHex(16), passwordIterations(env));
   }
 
   if (!ok) {
@@ -434,7 +452,7 @@ async function pull(request, env, url) {
   return json({ cursor: nextCursor, final, changes });
 }
 
-async function push(request, env) {
+async function push(request, env, ctx) {
   const user = await requireAuth(request, env);
   if (!user) return json({ error: 'unauthorized' }, 401);
 
@@ -487,6 +505,7 @@ async function push(request, env) {
     for (const it of items) results[it.i] = await applyOne(env, user.sub, it.v, undefined);
   }
   for (const it of solo) results[it.i] = await applyOne(env, user.sub, it.v, undefined);
+  maybeCompact(env, ctx); // 响应返回之后在后台跑（ctx.waitUntil），不影响本次请求耗时
   return json({ results });
 }
 
@@ -764,4 +783,48 @@ async function conflictResult(env, userId, entity, entityId, opId) {
     if (row) server = { version: row.version, data: row.v };
   }
   return { op_id: opId, status: 'conflict', server };
+}
+
+/* ---------------- change_log 压缩（保留期） ---------------- */
+
+// 只删「已被同一实体的更新行取代、且超过保留期」的历史行。
+// 每个实体的最新一行（upsert 或墓碑）永久保留，所以：
+//   - 任意游标的增量拉取拿到的都是最终状态（多行按 seq 升序应用，末行即最新）；
+//   - 墓碑不丢，长期离线的客户端仍能学到删除；
+//   - 唯一失去的是「很久以前某次 op 的首次结果」的重放：那种 op 重放时按版本守卫走 conflict。
+const COMPACT_SELECT_SQL = `SELECT o.seq FROM change_log AS o
+  WHERE o.created_at < ?1
+    AND EXISTS (SELECT 1 FROM change_log AS n
+                 WHERE n.user_id = o.user_id AND n.entity = o.entity AND n.entity_id = o.entity_id AND n.seq > o.seq)`;
+
+function logCompact(r) { console.log('[daybar] compact', JSON.stringify(r)); }
+function logCompactError(e) { console.error('[daybar] compact failed', e && e.stack ? e.stack : String(e)); }
+
+async function compactChangeLog(env) {
+  const cutoff = new Date(Date.now() - COMPACT_KEEP_DAYS * 86400_000).toISOString();
+
+  // 便宜的预检：没有超过保留期的行就直接返回（走 ix_change_created，代价 O(1)）。
+  const old = await env.DB.prepare('SELECT seq FROM change_log WHERE created_at < ?1 LIMIT 1').bind(cutoff).first();
+  if (!old) return { skipped: true };
+
+  const rows = await env.DB.prepare(COMPACT_SELECT_SQL).bind(cutoff).all();
+  const seqs = (rows.results || []).map(r => r.seq);
+  let deleted = 0;
+  for (let i = 0; i < seqs.length; i += BIND_CHUNK) {
+    const part = seqs.slice(i, i + BIND_CHUNK);
+    const marks = part.map((_, k) => '?' + (k + 1)).join(',');
+    const res = await env.DB.prepare(`DELETE FROM change_log WHERE seq IN (${marks})`).bind(...part).run();
+    deleted += Number(res?.meta?.changes ?? part.length);
+  }
+  return { cutoff, candidates: seqs.length, deleted };
+}
+
+// push 之后顺带检查（每个 isolate 最多 6 小时一次）；没有 ctx（如本地测试）时直接跳过。
+let lastCompactCheck = 0;
+function maybeCompact(env, ctx) {
+  if (!ctx || typeof ctx.waitUntil !== 'function') return;
+  const now = Date.now();
+  if (now - lastCompactCheck < COMPACT_CHECK_INTERVAL_MS) return;
+  lastCompactCheck = now;
+  ctx.waitUntil(compactChangeLog(env).then(logCompact, logCompactError));
 }

@@ -11,7 +11,9 @@
  *       乐观并发冲突（含“失败更新不写 change_log”不变量）、墓碑删除、
  *       settings 同步、用户隔离、跨用户写保护、DTO 规范化拒绝、
  *       组批写入与查询预算、整批回滚兜底、取号撞车兜底、跨用户 op_id 不泄露、
- *       https 强制与 HSTS、内部错误不外泄、注册限流。
+ *       https 强制与 HSTS、内部错误不外泄、注册限流、
+ *       change_log 压缩（保留期：只删被取代的过期历史，最新行与墓碑保留）、
+ *       PASSWORD_ITERATIONS 变量（合法值生效、非法值回落默认、老账号照常登录）。
  */
 
 import { DatabaseSync } from 'node:sqlite';
@@ -451,6 +453,106 @@ async function newUser(email) {
 
   const other = await flood('10.9.9.10', 'other-ip@t.local');
   check('其他 IP 不受影响', other.status === 200);
+}
+
+/* ================= 11. change_log 压缩（保留期）与 PBKDF2 迭代数 ================= */
+{
+  /* ---- 11.1 只删「已被取代且超过保留期」的历史行；最新行与墓碑保留 ---- */
+  const reg = await worker.fetch(new Request('http://daybar.test/auth/register', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '10.11.11.11' },
+    body: JSON.stringify({ email: 'ivan@t.local', password: 'password123', invite_code: 'invite-1' }),
+  }), env);
+  const regJson = await reg.json();
+  const ivan = { id: regJson.user_id, token: regJson.token };
+
+  const pushOps = async (ops) => (await req('POST', '/sync/push', { token: ivan.token, body: { ops } })).json?.results ?? [];
+  const r1 = await pushOps([
+    { op_id: 'ivan-k1', entity: 'setting', entity_id: 'ivan.k', kind: 'upsert', base_version: 0, payload: 'v1' },
+    { op_id: 'ivan-old1', entity: 'setting', entity_id: 'ivan.old', kind: 'upsert', base_version: 0, payload: 'x1' },
+    { op_id: 'ivan-t1', entity: 'task', entity_id: 'i1'.repeat(16), kind: 'upsert', base_version: 0, payload: { title: '压缩测试' } },
+  ]);
+  const vK1 = r1[0].version, vOld1 = r1[1].version, vT1 = r1[2].version;
+  const vK2 = (await pushOps([
+    { op_id: 'ivan-k2', entity: 'setting', entity_id: 'ivan.k', kind: 'upsert', base_version: vK1, payload: 'v2' },
+  ]))[0].version;
+  const vOld2 = (await pushOps([
+    { op_id: 'ivan-old2', entity: 'setting', entity_id: 'ivan.old', kind: 'delete', base_version: vOld1 },
+  ]))[0].version;
+
+  // 把三行改老：k1（已被 k2 取代）、old1（已被墓碑取代）、t1（没有被取代）
+  const oldIso = new Date(Date.now() - 40 * 86400_000).toISOString();
+  env.DB._raw.prepare('UPDATE change_log SET created_at = ?1 WHERE seq IN (?2, ?3, ?4)').run(oldIso, vK1, vOld1, vT1);
+  const before = raw('SELECT COUNT(*) c FROM change_log WHERE user_id = ?1', ivan.id).c;
+  const aliceBefore = raw('SELECT COUNT(*) c FROM change_log WHERE user_id = ?1', alice.user_id).c;
+
+  // 带 ctx 的 push：响应之后在后台跑一次压缩
+  const pending = [];
+  const trig = await worker.fetch(new Request('http://daybar.test/sync/push', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${ivan.token}` },
+    body: JSON.stringify({ ops: [{ op_id: 'ivan-k3', entity: 'setting', entity_id: 'ivan.k3', kind: 'upsert', base_version: 0, payload: 'trigger' }] }),
+  }), env, { waitUntil: (p) => pending.push(p) });
+  check('触发 push 成功', trig.status === 200);
+  check('push 之后登记了后台压缩任务', pending.length === 1);
+  await Promise.all(pending);
+
+  const after = raw('SELECT COUNT(*) c FROM change_log WHERE user_id = ?1', ivan.id).c;
+  const has = (seq) => raw('SELECT COUNT(*) c FROM change_log WHERE seq = ?1', seq).c === 1;
+  check('只删掉 2 行被取代的过期历史（k1、old1）', before + 1 - after === 2, `before=${before} after=${after}`);
+  check('被取代的过期行已删（k1、old1）', !has(vK1) && !has(vOld1));
+  check('最新行保留（ivan.k = v2）', has(vK2));
+  check('墓碑保留（ivan.old 的 delete）', raw('SELECT op FROM change_log WHERE seq = ?1', vOld2).op === 'delete');
+  check('未被取代的旧行保留（task 首行）', has(vT1));
+  check('其他用户不受影响', raw('SELECT COUNT(*) c FROM change_log WHERE user_id = ?1', alice.user_id).c === aliceBefore);
+
+  const p = await req('GET', `/sync/pull?cursor=${vK1 - 1}`, { token: ivan.token });
+  const k = (p.json?.changes ?? []).find(c => c.entity_id === 'ivan.k');
+  const tomb = (p.json?.changes ?? []).find(c => c.entity_id === 'ivan.old');
+  check('旧游标拉取拿到最终状态（v2）', k?.seq === vK2 && k?.payload?.data === 'v2');
+  check('旧游标拉取仍能看到墓碑', tomb?.op === 'delete' && tomb?.seq === vOld2);
+
+  /* ---- 11.2 Cron（scheduled）入口 + 6 小时内不重复压缩 ---- */
+  const vK4 = (await pushOps([
+    { op_id: 'ivan-k4', entity: 'setting', entity_id: 'ivan.k', kind: 'upsert', base_version: vK2, payload: 'v4' },
+  ]))[0].version;
+  env.DB._raw.prepare('UPDATE change_log SET created_at = ?1 WHERE seq = ?2').run(oldIso, vK2);
+  const done = [];
+  await worker.scheduled({}, env, { waitUntil: (p) => done.push(p) });
+  check('scheduled 登记了压缩任务', done.length === 1);
+  await Promise.all(done);
+  check('scheduled 删掉过期的 v2、保留最新 v4', !has(vK2) && has(vK4));
+
+  const pending2 = [];
+  await worker.fetch(new Request('http://daybar.test/sync/push', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${ivan.token}` },
+    body: JSON.stringify({ ops: [{ op_id: 'ivan-k5', entity: 'setting', entity_id: 'ivan.k5', kind: 'upsert', base_version: 0, payload: 'x' }] }),
+  }), env, { waitUntil: (p) => pending2.push(p) });
+  check('6 小时内不重复压缩', pending2.length === 0);
+
+  /* ---- 11.3 PASSWORD_ITERATIONS：合法值生效、非法值回落默认、老账号照常登录 ---- */
+  const reg2 = await worker.fetch(new Request('http://daybar.test/auth/register', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '10.11.11.12' },
+    body: JSON.stringify({ email: 'jane@t.local', password: 'password123', invite_code: 'invite-1' }),
+  }), { ...env, PASSWORD_ITERATIONS: '100000' });
+  const janeHash = raw('SELECT password_hash FROM users WHERE email = ?1', 'jane@t.local').password_hash;
+  check('PASSWORD_ITERATIONS=100000 → 注册成功并按 100000 存储',
+    reg2.status === 200 && /^pbkdf2\$sha256\$100000\$[0-9a-f]{32}\$[0-9a-f]{64}$/.test(janeHash ?? ''), janeHash?.slice(0, 30));
+  const janeLogin = await req('POST', '/auth/login', { body: { email: 'jane@t.local', password: 'password123' } });
+  check('100000 次迭代的账号能登录', janeLogin.status === 200 && typeof janeLogin.json?.token === 'string');
+
+  const reg3 = await worker.fetch(new Request('http://daybar.test/auth/register', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '10.11.11.13' },
+    body: JSON.stringify({ email: 'jack@t.local', password: 'password123', invite_code: 'invite-1' }),
+  }), { ...env, PASSWORD_ITERATIONS: 'abc' });
+  const jackHash = raw('SELECT password_hash FROM users WHERE email = ?1', 'jack@t.local').password_hash;
+  check('非法 PASSWORD_ITERATIONS 回落 20000', reg3.status === 200 && /^pbkdf2\$sha256\$20000\$/.test(jackHash ?? ''));
+
+  const ivanLogin = await req('POST', '/auth/login', { body: { email: 'ivan@t.local', password: 'password123' } });
+  check('老账号（20000 次迭代）不受影响', ivanLogin.status === 200 && typeof ivanLogin.json?.token === 'string');
 }
 
 /* ================= 汇总 ================= */

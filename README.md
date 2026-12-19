@@ -149,6 +149,8 @@ v4.1.1 工作台（与 macOS 版同一套布局；截图为演示数据，不是
 
 开发需要 **.NET 10 LTS SDK**（具体版本见 `global.json`）。发布目录为 **win-x64 自包含版本**，只运行时不需要另装 .NET。解决方案同时包含核心回归测试，NuGet 使用锁定文件还原。
 
+改动走特性分支 + PR（`main` 受保护），Windows 与 macOS 两台机器上的 agent 协作约定见 `AGENTS.md`。
+
 ```powershell
 # 开发运行
 dotnet run --project src/DayBar
@@ -341,6 +343,7 @@ macOS 上没有「安装程序」，把 `.app` 拖进 `/Applications` 就是安�
 ```
 .github/workflows/ci.yml  Windows 锁定还原、格式、零警告构建、测试、漏洞检查、发布验收
                         （另有 macOS job：Core/Agent/测试 + Swift 类型检查 + .app 打包）
+AGENTS.md              双机（Windows + macOS）agent 协作约定：分支、PR、锁文件、跨端边界
 src/DayBar.Core/        业务层（Windows 与 macOS 共用，不依赖任何 UI 框架）
   Models/TaskItem.cs    任务 / 子任务模型
   Services/Store.cs     SQLite 数据层
@@ -395,8 +398,8 @@ docs/
   开发计划.md            调研结论、选型、里程碑
   使用说明.md            交付版使用手册
   同步设计.md            4.0 云同步协议与取舍（架构/冲突/幂等/安全）
-  mockups/设计稿/         早期交互草图（fig02–fig09 渲染）
-  mockups/live/           真机截图：v411-* 是 v4.1.1 工作台六页 + 编辑窗 + 常驻条；其余是 v3.x 历史截图
+  mockups/live/           真机截图：README 展示的 v4.1.1 工作台与开发计划引用的几张
+                         （历史截图与早期草图已清理，需要时从 git 历史取回）
 tools/
   cap.ps1 / zoom2.ps1                  按窗口标题截图 / 局部放大
   top_wb.ps1 / restore_wb.ps1          临时置顶、恢复窗口位置（自动化验收用）

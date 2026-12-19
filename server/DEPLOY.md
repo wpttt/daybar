@@ -49,6 +49,7 @@ Worker → **Settings → Variables and Secrets**：
 | `JWT_SECRET` | Secret | 任意 ≥32 字符随机串（不要用示例值！） |
 | `INVITE_CODE` | Secret（可选） | 注册邀请码；不设=注册开放；设了=注册必须携带 |
 | `ALLOW_HTTP` | 变量（可选，默认不要设） | 设为 `1` 时放行明文 http；默认所有明文 http 请求 308 跳 https（保留方法与请求体），https 响应带 HSTS |
+| `PASSWORD_ITERATIONS` | 变量（可选） | 注册时 PBKDF2-SHA256 的迭代数，默认 `20000`（免费层 10 ms CPU 限额内的稳妥值）；升到 Workers Paid 后可设 `100000`。取值范围 10000~1000000，非法值回落默认。登录按账号里存的迭代数校验，**调大只影响新注册，老账号照常能登** |
 
 生成随机密钥示例（本机 PowerShell）：
 
@@ -69,7 +70,7 @@ Worker → **Settings → Domains & Routes → Add → Custom domain**：
 部署后可先本地自测再线上验收：
 
 ```text
-本地（改完代码后回归）：node server/test.mjs   → 76/76 通过（真实 Worker 代码 + node:sqlite，需 Node ≥ 22.5）
+本地（改完代码后回归）：node server/test.mjs   → 93/93 通过（真实 Worker 代码 + node:sqlite，需 Node ≥ 22.5）
 线上（部署完成后告诉我，我用本机直连跑）：
 GET  https://api.wpthere.top/health        → 200 {"ok":true,"db":true}
 POST /auth/register（带邀请码）              → 200 + token
@@ -80,9 +81,29 @@ POST /sync/push 1 条任务 → /sync/pull 校验往返 → 数据一致
 > 1. 升级 Node（22.5+ 或 24+）；
 > 2. 不升级——本地自测只是回归工具，**线上验收不依赖它**（accept.mjs 只用 fetch，任何 Node ≥ 18 都能跑）。部署验收照常进行。
 
+## 7. 已有部署的升级（change_log 压缩 + 可调 PBKDF2）
+
+已经部署过旧版 `daybar-api.js` 的，按这三步升级（不用停服，不动已有数据）：
+
+1. **加两个索引**（幂等，重复执行无副作用）。D1 → **daybar-probe** → Console，执行：
+
+   ```sql
+   CREATE INDEX IF NOT EXISTS ix_change_entity ON change_log(user_id, entity, entity_id, seq);
+   CREATE INDEX IF NOT EXISTS ix_change_created ON change_log(created_at);
+   ```
+
+   新库直接跑 `server/schema.sql` 全文即可（已包含这两条）。
+
+2. **更新 Worker 代码**：Workers & Pages → `daybar-api` → **Edit code** → 用新的 `server/daybar-api.js` 全文替换 → **Deploy**。
+
+3. **（可选）配 Cron 触发器**：Worker → Settings → Triggers → Add Cron Trigger → `0 3 * * *`（每天 03:00 UTC）。不配也行：`/sync/push` 成功后会在后台自动压缩（每个 isolate 最多 6 小时一次）。
+
+验证：本地 `node server/test.mjs` → 93/93 通过；线上 `GET /health` → 200；正常推拉一次，Worker 日志（Logs → Real-time logs）里会出现 `[daybar] compact {...}`，`deleted: 0` 说明没有可压缩的过期历史。
+
 ## 附：日常运维
 
 - **备份**：D1 控制台 → 库 → **Export**，或依赖 Time Travel（免费层 7 天点恢复）
+- **change_log 体积**：自动压缩——只删「已被同一实体的更新行取代、且超过 30 天」的历史行；每个实体的最新一行与墓碑永久保留，所以任意游标的拉取都是最终状态、客户端无需改动。稳态行数 ≈ 实体数 + 已删除实体数。规则与取舍见 `docs/同步设计.md` §4.6
 - **日志**：Worker → **Logs → Real-time / Past logs**
 - **免费额度**：10 万请求/天、D1 5M 行读/天，个人任务应用远用不完
   - `/sync/push` 已按组批写入：50 个 op ≈ 13 次查询（旧实现 3N+1 = 151 次），单次同步不会打爆 D1 的每日查询/行读额度

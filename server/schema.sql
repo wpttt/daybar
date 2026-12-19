@@ -55,3 +55,6 @@ CREATE TABLE IF NOT EXISTS change_log(
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_change_user_seq ON change_log(user_id, seq);
+-- 压缩（compactChangeLog）用：按实体找「有没有更新行」，以及按时间筛出超过保留期的行
+CREATE INDEX IF NOT EXISTS ix_change_entity ON change_log(user_id, entity, entity_id, seq);
+CREATE INDEX IF NOT EXISTS ix_change_created ON change_log(created_at);

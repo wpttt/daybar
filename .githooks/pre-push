@@ -1,0 +1,33 @@
+#!/bin/sh
+# 保护 main：拒绝直接推送，改动请走特性分支 + PR（见 AGENTS.md）。
+# 启用方式（每台机器一次）：git config core.hooksPath .githooks
+# 紧急放行：DAYBAR_ALLOW_MAIN_PUSH=1 git push origin main
+
+if [ "${DAYBAR_ALLOW_MAIN_PUSH:-}" = "1" ]; then
+  exit 0
+fi
+
+blocked=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -z "$remote_ref" ] && continue
+  if [ "$remote_ref" = "refs/heads/main" ]; then
+    blocked=1
+    echo "x 拒绝推送 main（本地 $local_ref -> $remote_ref）" >&2
+  fi
+done
+
+if [ "$blocked" = "1" ]; then
+  cat >&2 <<'EOF'
+
+main 受保护，请改走特性分支 + PR：
+  git switch -c <type>/<scope>-<short>
+  git push -u origin <branch>
+然后在 GitHub 上开 PR，等 build-test-publish 与 build-test-macos 两个检查通过后合并。
+
+确需直接推送（例如首次配置分支保护之前）：
+  DAYBAR_ALLOW_MAIN_PUSH=1 git push origin main
+EOF
+  exit 1
+fi
+
+exit 0
