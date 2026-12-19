@@ -107,7 +107,7 @@
 ### 稳定性
 
 - 关闭工作台 = 隐藏，常驻条右键「打开工作台 / 设置」可随时唤回（修复了此前整程序退出的闪退）
-- 全局异常写 `%LOCALAPPDATA%\DayBar\error.log`；达到 2 MiB 时滚动为 `error.log.1`，避免无限增长
+- 全局异常写 `%LOCALAPPDATA%\DayBarData\error.log`；达到 2 MiB 时滚动为 `error.log.1`，避免无限增长
 
 ## 任务模型
 
@@ -328,9 +328,11 @@ macOS 上没有「安装程序」，把 `.app` 拖进 `/Applications` 就是安�
 
 ## 数据位置
 
-`%LOCALAPPDATA%\DayBar\daybar.db`（SQLite）。删除该文件会重新生成示例数据。测试和 UI 自动化可用 `DAYBAR_DATA_DIR` 指向隔离目录。
+`%LOCALAPPDATA%\DayBarData\daybar.db`（SQLite），与安装目录 `%LOCALAPPDATA%\DayBar` **平级、在安装目录之外**——覆盖安装新版时安装器只动安装目录，不会再把数据库一起清掉。
 
+- 从旧版（≤ 4.1.3，库在安装根目录里）升级：安装钩子和首次启动都会把旧库搬过来（先看旧根目录，再按文件时间从新到旧看安装器留下的 `DayBar.<随机>` 回滚目录）。新位置已有库时**绝不覆盖**；旧库损坏到打不开时，原样留一份 `daybar.db.unreadable-<时间戳>` 供手工恢复；任何失败都不阻塞启动。
 - 首次启动灌的 7 条示例任务**只存在本机**，不登记同步、登录云同步后也不会被推上云端；你亲手编辑或勾选某一条后，它就转成普通任务照常同步。
+- 删除该文件会重新生成示例数据。测试和 UI 自动化可用 `DAYBAR_DATA_DIR` 指向隔离目录。
 
 ### 隐私与安全边界
 

@@ -14,9 +14,18 @@ public class Store
 
     public Store(string? dataDir = null)
     {
-        DataDir = Path.GetFullPath(dataDir
-            ?? Environment.GetEnvironmentVariable("DAYBAR_DATA_DIR")
-            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DayBar"));
+        var explicitDir = dataDir ?? Environment.GetEnvironmentVariable("DAYBAR_DATA_DIR");
+        if (string.IsNullOrEmpty(explicitDir))
+        {
+            // 默认数据目录在安装根目录之外（见 AppPaths）。旧安装目录里的库先搬过来：
+            // 只搬一次，新位置已有库就绝不覆盖；失败也不阻塞启动。
+            DataDirMigration.MigrateIfNeeded();
+            DataDir = Path.GetFullPath(AppPaths.DefaultDataDir);
+        }
+        else
+        {
+            DataDir = Path.GetFullPath(explicitDir);
+        }
         Directory.CreateDirectory(DataDir);
         _dbPath = Path.Combine(DataDir, "daybar.db");
         // 趁建表**之前**看一眼 tasks 表在不在：

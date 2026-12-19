@@ -8,7 +8,8 @@ public static class Log
     private const long MaxLogBytes = 2 * 1024 * 1024;
     private static readonly object Gate = new();
 
-    public static string DirPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DayBar");
+    /// <summary>日志目录跟着数据目录走：不在安装根目录里，覆盖安装/卸载都不会把日志抹掉。</summary>
+    public static string DirPath => AppPaths.DefaultDataDir;
 
     public static string FilePath => Path.Combine(DirPath, "error.log");
 
