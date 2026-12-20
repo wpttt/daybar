@@ -48,9 +48,11 @@ public class MainViewModel
         Tasks.Clear();
         foreach (var t in Store.LoadTasks())
         {
-            // 历史数据里可能出现“起始晚于结束”，读进来先拉正并回写
+            // 历史数据里可能出现“起始晚于结束”，读进来先拉正并回写。
+            // userInitiated:false —— 这是程序自己的回写，不代表用户碰过这条任务，
+            // 也就不会把还没动过的示例任务“转正”成会同步的普通任务。
             if (t.NormalizeRange())
-                Store.UpdateTask(t);
+                Store.UpdateTask(t, userInitiated: false);
             Tasks.Add(t);
         }
         // 只有「全新库」才灌示例：用户主动把任务删光后重启，库里同样是一条不剩，
@@ -77,7 +79,7 @@ public class MainViewModel
         foreach (var t in Store.LoadTasks())
         {
             if (t.NormalizeRange())
-                Store.UpdateTask(t);
+                Store.UpdateTask(t, userInitiated: false);
             Tasks.Add(t);
         }
         Changed?.Invoke();
@@ -98,7 +100,9 @@ public class MainViewModel
         };
         foreach (var t in items)
         {
-            Store.InsertTask(t);
+            // sample:true —— 示例任务不入 outbox、登录后也不会被推上云端；
+            // 用户亲手改了哪条，哪条才转正（见 Store.UpdateTask）。
+            Store.InsertTask(t, sample: true);
             Tasks.Add(t);
         }
     }

@@ -374,6 +374,135 @@ public sealed class ViewModelAndReminderTests
         Assert.Empty(store.LoadTasks());
     }
 
+    /// <summary>
+    /// 首次启动灌的示例任务不是用户的数据：落库但不登记 outbox，
+    /// 登录云同步后也就不会被推上服务器。
+    /// </summary>
+    [Fact]
+    public void SampleTasks_AreNotEnqueuedForSync()
+    {
+        using var temp = new TempDirectory();
+        var store = new Store(temp.DirectoryPath);
+        var vm = new MainViewModel(store);
+        var sync = new SyncStore(store);
+
+        Assert.Equal(7, vm.Tasks.Count);
+        Assert.All(store.LoadTasks(), t => Assert.True(t.IsSample));
+        Assert.All(vm.Tasks, t => Assert.True(t.IsSample));
+        Assert.Equal(0, sync.OutboxCount());
+        Assert.Empty(sync.LoadOutboxCollapsed(10));
+    }
+
+    /// <summary>用户亲手编辑了示例任务 → 从这一刻起它就是用户的数据，照常同步。</summary>
+    [Fact]
+    public void EditingSampleTask_PromotesItToASyncedTask()
+    {
+        using var temp = new TempDirectory();
+        var store = new Store(temp.DirectoryPath);
+        var vm = new MainViewModel(store);
+        var sync = new SyncStore(store);
+        Assert.Equal(0, sync.OutboxCount());
+
+        var draft = vm.Tasks[0].Clone();
+        draft.Title = "我的任务";
+        vm.Update(draft);
+
+        var rows = store.LoadTasks();
+        Assert.Equal(7, rows.Count); // 没有多出或少掉一条：转正是改标记，不是复制
+        var promoted = Assert.Single(rows, t => !t.IsSample);
+        Assert.Equal("我的任务", promoted.Title);
+        Assert.True(sync.HasPendingOutbox("task", promoted.Uid));
+        Assert.Equal(1, sync.OutboxCount());
+    }
+
+    /// <summary>勾选完成同样算用户操作：示例任务转正并登记同步。</summary>
+    [Fact]
+    public void TogglingSampleTask_PromotesItToASyncedTask()
+    {
+        using var temp = new TempDirectory();
+        var store = new Store(temp.DirectoryPath);
+        var vm = new MainViewModel(store);
+        var sync = new SyncStore(store);
+
+        var sample = vm.Tasks[0];
+        vm.ToggleDone(sample);
+
+        var row = store.LoadTasks().Single(t => t.Id == sample.Id);
+        Assert.True(row.IsDone);
+        Assert.False(row.IsSample);
+        Assert.Equal(1, sync.OutboxCount());
+    }
+
+    /// <summary>
+    /// 删掉一条从没碰过的示例任务：不发 delete op。
+    /// 它从未上过云端，删除是纯本地行为，不该在同步时去动服务器。
+    /// </summary>
+    [Fact]
+    public void DeletingUntouchedSampleTask_DoesNotEnqueueDelete()
+    {
+        using var temp = new TempDirectory();
+        var store = new Store(temp.DirectoryPath);
+        var vm = new MainViewModel(store);
+        var sync = new SyncStore(store);
+
+        vm.Remove(vm.Tasks[0]);
+
+        Assert.Equal(6, store.LoadTasks().Count);
+        Assert.Equal(0, sync.OutboxCount());
+    }
+
+    /// <summary>
+    /// 程序自己的回写（读库时把「起始晚于结束」拉正）不算用户编辑：
+    /// 示例任务不能因此被转正，否则一次普通启动就会把示例推上云端。
+    /// </summary>
+    [Fact]
+    public void AutomaticRangeFix_DoesNotPromoteSampleTask()
+    {
+        using var temp = new TempDirectory();
+        var store = new Store(temp.DirectoryPath);
+        var vm = new MainViewModel(store);
+        var sync = new SyncStore(store);
+
+        var sample = store.LoadTasks().First(t => t.DueAt.HasValue);
+        sample.StartAt = sample.DueAt!.Value.AddDays(2); // 起止倒挂
+        store.UpdateTask(sample, userInitiated: false);
+        Assert.Equal(0, sync.OutboxCount());
+
+        vm.Reload(); // 读库 → 拉正 → 回写
+
+        var fixedUp = store.LoadTasks().Single(t => t.Id == sample.Id);
+        Assert.True(fixedUp.IsSample);
+        Assert.Equal(fixedUp.DueAt!.Value.Date, fixedUp.StartAt);
+        Assert.Equal(0, sync.OutboxCount());
+    }
+
+    /// <summary>同一套自动回写对用户自己的任务照常生效：不能为了保护示例而把真同步也关掉。</summary>
+    [Fact]
+    public void AutomaticRangeFix_StillSyncsTheUsersOwnTasks()
+    {
+        using var temp = new TempDirectory();
+        var store = new Store(temp.DirectoryPath);
+        var vm = new MainViewModel(store);
+        var sync = new SyncStore(store);
+
+        var mine = new TaskItem
+        {
+            Title = "我的任务",
+            HasDeadline = true,
+            DueAt = DateTime.Today,
+            StartAt = DateTime.Today.AddDays(2), // 起止倒挂
+        };
+        vm.Add(mine);
+        Assert.True(sync.HasPendingOutbox("task", mine.Uid));
+
+        vm.Reload();
+
+        var row = store.LoadTasks().Single(t => t.Id == mine.Id);
+        Assert.False(row.IsSample);
+        Assert.Equal(row.DueAt!.Value.Date, row.StartAt);
+        Assert.True(sync.HasPendingOutbox("task", mine.Uid));
+    }
+
     private static TaskItem DeadlineTask(DateTime due) => new()
     {
         Id = 1,
