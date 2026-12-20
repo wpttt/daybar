@@ -6,7 +6,7 @@
 > 背景：便笺纸容易脱落、无法做阶段性整理；Win11 移除「日历」App 后只能在 Outlook 里查看，
 > 打开慢、不便。Windows 自带能力与 Outlook 都不支持「桌面常驻 + 日历回看」，因此自研此工具。
 
-## 功能（v4.1.3）
+## 功能（v4.1.4）
 
 ### 常驻条（贴边，默认贴屏幕右侧、垂直居中）
 
@@ -170,21 +170,21 @@ dotnet publish src/DayBar -c Release -o dist
 
 已发布的程序：`dist/DayBar.exe`（同目录 dll 为运行库，需整体拷贝）。
 
-v4.1.3 打包产物：
+v4.1.4 打包产物：
 
-- **Windows 安装包（唯一交付物）**：`release/DayBar-4.1.3-win64-Setup.exe`（约 57 MB，Velopack 安装器：开始菜单 / 桌面快捷方式、静默安装 `-s`；未签名）
+- **Windows 安装包（唯一交付物）**：`release/DayBar-4.1.4-win64-Setup.exe`（约 30 MB，Velopack 安装器：开始菜单 / 桌面快捷方式、静默安装 `-s`；未签名）
 - SHA256 见 `release/SHA256SUMS.txt`
-- **macOS 安装包**：`dist/DayBar-4.1.3.dmg`（mac 版已同步到 4.1.3：关掉工作台后菜单栏图标继续常驻、升级不丢数据、删光任务后重启不再灌回示例任务；外观参数只存本机、外观持久化、设置页版本号自动读取）
+- **macOS 安装包**：`dist/DayBar-4.1.3.dmg`（这一版 mac 端没有改动，仍是 4.1.3；两端版本号从此允许不同步）
 
-4.1.3 的 Windows 端只发布安装版，不再出绿色版 zip。
-历史包：`release/DayBar-4.1.2-win64-Setup.exe`、`release/DayBar-4.1.1-win64-Setup.exe`、`release/DayBar-4.0-win64-Setup.exe`、`release/DayBar-4.0-win64.zip`、`release/DayBar-3.7-win64.zip`。
+4.1.3 起 Windows 端只发布安装版，不再出绿色版 zip。
+历史包：`release/DayBar-4.1.3-win64-Setup.exe`（含「覆盖安装丢数据」缺陷，装 4.1.4 即修复）、`release/DayBar-4.1.2-win64-Setup.exe`、`release/DayBar-4.1.1-win64-Setup.exe`、`release/DayBar-4.0-win64-Setup.exe`、`release/DayBar-4.0-win64.zip`、`release/DayBar-3.7-win64.zip`。
 
 安装包由 Velopack 生成：
 
 ```powershell
 dotnet publish src/DayBar -c Release -o artifacts/publish/win-x64   # 自包含产物（csproj 已固定 win-x64 + SelfContained）
 # 发布目录 = 上面产物 + README.md + docs/使用说明.md
-vpk pack --packId DayBar --packVersion 4.1.3 --packDir <发布目录> --mainExe DayBar.exe --channel win-x64 --runtime win-x64
+vpk pack --packId DayBar --packVersion 4.1.4 --packDir <发布目录> --mainExe DayBar.exe --channel win-x64 --runtime win-x64
 ```
 
 应用内只接了 `VelopackApp.Build().Run()` 安装钩子（src/DayBar/Program.cs），**没有配置更新源**，
@@ -426,3 +426,4 @@ tools/
 - v4.1.2 顺带修掉一个跨设备的旧 bug：账号级设置（提醒开关）在**登录之后**修改不再同步到其他设备——`Store.SaveSettings` 原先「先写新值再读旧值比较」，读到的就是刚写进去的新值，于是永远判定「没变化」而跳过入队，全程不报错。现改为先读旧值再写新值
 - v4.1.3（Windows）：工作台侧栏可折叠（收起后 52 宽只留图标，页脚只留居中的展开按钮）、右缘可拖拽调宽（168–220），折叠状态与宽度只存本机；折叠/展开图标换成一对实心 SVG（展开 = 粗竖条、收起 = 细竖条，画的是当前状态）；设置页底部新增「关于」卡片（版本 / 运行环境 / 数据目录）。macOS 版不含这些改动
 - v4.1.3（macOS）：① **后台常驻**——关掉工作台不再退出，菜单栏图标、到期提醒、同步继续留着；点 Dock 图标把工作台叫回来（重开只会有一个工作台）。② **升级不丢数据**——任务、外观参数、登录态都在 app 包外，覆盖安装新版即可；并且升级后自动把还在跑的后台 agent 换成新版本（以前 launchd 不重载 job，跑的是上一个构建，界面新后台旧）。③ 删光任务后重启不再灌回示例任务（以前只按「库里有没有任务」判断，把用户删光的库当成首次启动）。④ 打包瘦身：.app 88MB → 18MB，DMG 38MB → 10MB；强制 https、日志不再打印任务标题、签名失败不再吞错。⑤ 顺带修掉测试用的假 HTTP 服务器 Dispose 死锁（会让全量测试整个挂住）
+- v4.1.4（Windows）：修掉覆盖安装丢数据——数据目录从安装根目录 `%LOCALAPPDATA%\DayBar` 移到 `%LOCALAPPDATA%\DayBarData`，安装器覆盖安装碰不到它；升级时安装钩子与首次启动都会把旧库搬过来（新位置已有库绝不覆盖，损坏库留 `daybar.db.unreadable-<时间戳>` 副本）。首次启动的 7 条示例任务不再登记同步、不再推上云端，用户亲手编辑或勾选后才转正。macOS 版无改动，仍是 4.1.3
