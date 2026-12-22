@@ -28,8 +28,18 @@ public static class TasksPage
     {
         var vm = ctx.Vm;
 
+        var projects = vm.Tasks
+            .Select(t => t.Project)
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p => p!.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .ToList();
+
         var list = vm.Tasks
             .Where(t => vm.FilterCategory == "全部" || t.Category == vm.FilterCategory)
+            .Where(t => vm.FilterProject == "全部"
+                || string.Equals(t.Project?.Trim(), vm.FilterProject, StringComparison.Ordinal))
             .Where(t => vm.ShowDone || !t.IsDone)
             .OrderBy(t => t.IsDone)
             .ThenBy(t => t.Priority)
@@ -38,12 +48,12 @@ public static class TasksPage
             .ThenBy(t => t.Id)
             .ToList();
 
-        var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*") };
+        var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*") };
 
         // ── 工具条 ──
         var bar = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto"),
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"),
             Margin = new Thickness(Palette.F(12), Palette.F(8)),
         };
         var chips = new List<Control>();
@@ -51,7 +61,12 @@ public static class TasksPage
         {
             var category = name;
             chips.Add(Kit.Chip(category, vm.FilterCategory == category,
-                () => { vm.FilterCategory = category; ctx.Refresh(); },
+                () =>
+                {
+                    vm.FilterCategory = category;
+                    vm.FilterProject = "全部"; // 分类与项目二选一
+                    ctx.Refresh();
+                },
                 dot: category == "全部" ? Palette.Text3 : Palette.CategoryColor(category),
                 help: category == "全部" ? "显示全部分类" : $"只看「{category}」分类"));
         }
@@ -67,7 +82,7 @@ public static class TasksPage
         };
         toggle.Children.Add(Kit.Text("显示已完成", 11, Palette.Text2));
         toggle.Children.Add(Kit.Switch(vm.ShowDone, on => { vm.ShowDone = on; ctx.Refresh(); }));
-        Grid.SetColumn(toggle, 1);
+        Grid.SetColumn(toggle, 2);
         bar.Children.Add(toggle);
 
         var count = Kit.Text($"共 {list.Count} 项", 11, Palette.Text3);
@@ -77,12 +92,43 @@ public static class TasksPage
         Grid.SetRow(bar, 0);
         grid.Children.Add(bar);
 
+        // ── 项目筛选：与分类二选一，只在有项目标签时出现 ──
+        if (projects.Count > 0)
+        {
+            var projectChips = new List<Control>
+            {
+                Kit.Chip("全部项目", vm.FilterProject == "全部",
+                    () => { vm.FilterProject = "全部"; ctx.Refresh(); }, help: "显示全部项目"),
+            };
+            foreach (var name in projects)
+            {
+                var project = name;
+                projectChips.Add(Kit.Chip(project, vm.FilterProject == project,
+                    () =>
+                    {
+                        vm.FilterProject = project;
+                        vm.FilterCategory = "全部"; // 与分类二选一
+                        ctx.Refresh();
+                    },
+                    help: $"只看「{project}」项目"));
+            }
+            var projectScroller = new ScrollViewer
+            {
+                Content = Kit.ChipBar(projectChips),
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Margin = new Thickness(Palette.F(12), 0, Palette.F(12), Palette.F(8)),
+            };
+            Grid.SetRow(projectScroller, 1);
+            grid.Children.Add(projectScroller);
+        }
+
         var line = Kit.Hairline();
-        Grid.SetRow(line, 1);
+        Grid.SetRow(line, 2);
         grid.Children.Add(line);
 
         Control body = list.Count == 0 ? Empty(vm) : List(ctx, list);
-        Grid.SetRow(body, 2);
+        Grid.SetRow(body, 3);
         grid.Children.Add(body);
 
         return new Border { Background = Palette.B(Palette.Bg), Child = grid };
@@ -211,16 +257,7 @@ public static class TasksPage
         stack.Children.Add(Kit.Text(t.Title, 12, t.IsDone ? Palette.Text3 : Palette.Text,
             t.IsDone ? FontWeight.Normal : FontWeight.Medium, wrap: true, maxLines: 2, strike: t.IsDone));
 
-        var tags = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = Palette.F(6),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        tags.Children.Add(Kit.CategoryDot(t.Category, 7));
-        tags.Children.Add(Kit.PriorityLabel(t.Priority));
-        stack.Children.Add(tags);
-
+        // 分类 / 优先级 / 项目 / 时间 / 子任务进度合并成同一行（原来是「标签行 + 元信息行」两行）。
         stack.Children.Add(MetaRow(t));
 
         // 整块点击打开编辑器；无选中态，只有 hover（由行提供）。
@@ -235,6 +272,9 @@ public static class TasksPage
             Spacing = Palette.F(10),
             VerticalAlignment = VerticalAlignment.Center,
         };
+
+        row.Children.Add(Kit.CategoryDot(t.Category, 7));
+        row.Children.Add(Kit.PriorityLabel(t.Priority));
 
         if (!string.IsNullOrWhiteSpace(t.Project))
             row.Children.Add(IconText("文件夹", t.Project!, Palette.Text3));

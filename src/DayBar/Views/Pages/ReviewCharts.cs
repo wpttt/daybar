@@ -65,9 +65,11 @@ public sealed class WeeklyBarChart : Control
         var today = DateTime.Today;
         var peak = Math.Max(1, _days.Max(d => d.Count));
         var colW = w / _days.Count;
-        var barW = Palette.F(BarWidth);
         var gap = Palette.F(Gap);
         var radius = Palette.F(3);
+        // 列数多（近 30 天）时柱子按列宽收窄，标签也只留关键的，避免互相压住。
+        var dense = _days.Count > 14;
+        var barW = dense ? Math.Min(Palette.F(BarWidth), Math.Max(Palette.F(2), colW - gap)) : Palette.F(BarWidth);
 
         for (var i = 0; i < _days.Count; i++)
         {
@@ -90,8 +92,11 @@ public sealed class WeeklyBarChart : Control
                 : isToday ? Palette.B(Palette.Accent) : Palette.BA(Palette.Accent, 0.35);
 
             ctx.DrawRectangle(brush, null, new Rect(cx - barW / 2, barTop, barW, barH), radius, radius);
-            ctx.DrawText(countText, new Point(cx - countText.Width / 2, barTop - gap - countText.Height));
-            ctx.DrawText(dateText, new Point(cx - dateText.Width / 2, dateTop));
+            // 列数多时只给有数据的日子标数字、只给首尾标日期，避免文字互相压住。
+            if (!dense || count > 0)
+                ctx.DrawText(countText, new Point(cx - countText.Width / 2, barTop - gap - countText.Height));
+            if (!dense || isToday || i == 0)
+                ctx.DrawText(dateText, new Point(cx - dateText.Width / 2, dateTop));
         }
     }
 }
