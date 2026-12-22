@@ -160,7 +160,11 @@ public static class Ui
             // 线条图标的描边实际粗细 = thickness × 1.28 像素（与图标尺寸无关），换算到 24 视图框是
             // thickness × 1.28 × 24 / boxPx 个单位；实心图形的线宽（Ring）缩放后不足这个粗细时，
             // 补一圈同色描边把线条补齐（描边在几何变换之后施加，单位与 24 视图框一致）。
-            var extra = thickness * 1.28 * (24.0 / boxPx) - filled.Ring * s;
+            // 只有声明了线宽（Ring > 0）的图标才补：Ring = 0 的图标（如侧栏展开/收起）就是按原始设计
+            // 画的，加描边只会把它加粗变丑。
+            var extra = filled.Ring > 0
+                ? thickness * 1.28 * (24.0 / boxPx) - filled.Ring * s
+                : 0;
             if (extra > 0.01)
             {
                 shape.Stroke = new SolidColorBrush(color);
