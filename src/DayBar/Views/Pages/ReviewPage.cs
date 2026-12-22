@@ -24,23 +24,33 @@ public static class ReviewPage
     /// <summary>整页会被重建（vm.Changed 等），滚动位置存在这里，恢复时用。</summary>
     private static double _scrollY;
 
+    /// <summary>统计时段：7 / 30 天，0 = 全部时间。整页重建后保留。</summary>
+    private static int _rangeDays = 7;
+
+    private static readonly (int Days, string Label)[] Ranges = { (7, "近 7 天"), (30, "近 30 天"), (0, "全部") };
+
     public static Control Build(WorkbenchContext ctx)
     {
         var vm = ctx.Vm;
         var today = DateTime.Today;
 
-        var doneTasks = vm.Tasks.Where(t => t.IsDone).ToList();
+        var doneAll = vm.Tasks.Where(t => t.IsDone).ToList();
+        var rangeStart = _rangeDays > 0 ? today.AddDays(-(_rangeDays - 1)) : (DateTime?)null;
+        var doneTasks = rangeStart == null
+            ? doneAll
+            : doneAll.Where(t => t.DoneAt.HasValue && t.DoneAt.Value >= rangeStart.Value).ToList();
         var doneCount = doneTasks.Count;
         var overdueCount = vm.Overdue.Count();
         var pendingCount = vm.Pending.Count();
 
-        // 最近 7 天（含今天），旧 → 新；按完成时刻落在 [当天 0 点, 次日 0 点) 计数
-        var week = new List<ReviewDay>(7);
-        for (var offset = 6; offset >= 0; offset--)
+        // 柱状图：近 7 / 30 天逐日；选「全部」时也只画最近 30 天（旧 → 新）
+        var barDays = _rangeDays == 0 ? 30 : _rangeDays;
+        var week = new List<ReviewDay>(barDays);
+        for (var offset = barDays - 1; offset >= 0; offset--)
         {
             var day = today.AddDays(-offset);
             var next = day.AddDays(1);
-            var count = doneTasks.Count(t => t.DoneAt.HasValue && t.DoneAt.Value >= day && t.DoneAt.Value < next);
+            var count = doneAll.Count(t => t.DoneAt.HasValue && t.DoneAt.Value >= day && t.DoneAt.Value < next);
             week.Add(new ReviewDay(day, count));
         }
         var weekTotal = week.Sum(d => d.Count);
@@ -52,10 +62,13 @@ public static class ReviewPage
             Margin = new Thickness(Palette.F(16)),
         };
         root.Children.Add(Header(today, todayDone));
+        root.Children.Add(RangeChips(ctx));
         root.Children.Add(KpiRow(doneCount, overdueCount, pendingCount));
-        root.Children.Add(Panel("近 7 天完成", $"合计 {weekTotal} 项", new WeeklyBarChart(week)));
+        root.Children.Add(Panel($"近 {barDays} 天完成", $"合计 {weekTotal} 项", new WeeklyBarChart(week)));
         root.Children.Add(Panel("时间分布", doneCount > 0 ? $"共 {doneCount} 项已完成" : null,
             Breakdown(CategorySlices(doneTasks))));
+        root.Children.Add(Panel("项目统计", doneCount > 0 ? $"共 {doneCount} 项已完成" : null,
+            ProjectBreakdown(doneTasks)));
         root.Children.Add(Panel("任务明细", "最近完成", DetailTable(doneTasks)));
 
         var scroll = new ScrollViewer
@@ -149,6 +162,85 @@ public static class ReviewPage
         var text = Kit.Text("还没有已完成的任务", 11, Palette.Text3);
         text.Margin = new Thickness(0, Palette.F(8));
         return text;
+    }
+
+    // ── 时段选择 ────────────────────────────────────────────────────────
+
+    private static Control RangeChips(WorkbenchContext ctx)
+    {
+        var chips = new List<Control>();
+        foreach (var (days, label) in Ranges)
+        {
+            var d = days;
+            chips.Add(Kit.Chip(label, _rangeDays == d,
+                () => { _rangeDays = d; ctx.Refresh(); },
+                help: d == 0 ? "统计全部时间" : $"只统计最近 {d} 天"));
+        }
+        var bar = Kit.ChipBar(chips);
+        bar.HorizontalAlignment = HorizontalAlignment.Left;
+        return bar;
+    }
+
+    // ── 项目统计 ────────────────────────────────────────────────────────
+
+    /// <summary>按项目标签统计已完成量：名称 + 占比条 + 数量 + 百分比；没填项目的归到「未填项目」。</summary>
+    private static Control ProjectBreakdown(IReadOnlyList<TaskItem> doneTasks)
+    {
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var t in doneTasks)
+        {
+            var name = string.IsNullOrWhiteSpace(t.Project) ? "未填项目" : t.Project!.Trim();
+            counts[name] = counts.GetValueOrDefault(name) + 1;
+        }
+        if (counts.Count == 0)
+            return EmptyHint();
+
+        var total = counts.Values.Sum();
+        var max = counts.Values.Max();
+        var stack = new StackPanel { Spacing = Palette.F(6) };
+        foreach (var kv in counts.OrderByDescending(k => k.Value).ThenBy(k => k.Key, StringComparer.Ordinal))
+        {
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto") };
+
+            var name = Kit.Text(kv.Key, 11, Palette.Text2, maxLines: 1);
+            name.Width = Palette.F(96);
+            Place(row, name, 0, new Thickness(0, 0, Palette.F(10), 0));
+
+            // 占比条：已完成量 : 剩余量 用星号列宽表示，不需要知道实际像素宽度
+            var bar = new Grid { Height = Palette.F(6), VerticalAlignment = VerticalAlignment.Center };
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(kv.Value, GridUnitType.Star) });
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0, max - kv.Value), GridUnitType.Star) });
+            var fill = new Border
+            {
+                Background = Palette.B(Palette.Accent),
+                CornerRadius = new CornerRadius(Palette.F(3)),
+            };
+            Grid.SetColumn(fill, 0);
+            bar.Children.Add(fill);
+            if (max - kv.Value > 0)
+            {
+                var track = new Border
+                {
+                    Background = Palette.B(Palette.Line),
+                    CornerRadius = new CornerRadius(Palette.F(3)),
+                };
+                Grid.SetColumn(track, 1);
+                bar.Children.Add(track);
+            }
+            Place(row, bar, 1, new Thickness(0, 0, Palette.F(12), 0));
+
+            var count = Kit.Text(kv.Value.ToString(CultureInfo.InvariantCulture), 11, Palette.Text, FontWeight.Medium);
+            Place(row, count, 2, new Thickness(0, 0, Palette.F(6), 0));
+
+            var percent = Kit.Text(PercentText(kv.Value, total), 10, Palette.Text3);
+            percent.Width = Palette.F(38);
+            percent.TextAlignment = TextAlignment.Right;
+            percent.HorizontalAlignment = HorizontalAlignment.Right;
+            Place(row, percent, 3, new Thickness(0));
+
+            stack.Children.Add(row);
+        }
+        return stack;
     }
 
     // ── 时间分布 ────────────────────────────────────────────────────────
