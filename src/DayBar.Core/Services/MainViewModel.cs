@@ -25,6 +25,10 @@ public class MainViewModel
     public SyncService? Sync { get; set; }
 
     public string FilterCategory { get; set; } = "全部";
+
+    /// <summary>按项目标签筛选；与 <see cref="FilterCategory"/> 二选一，UI 里选中一边会清掉另一边。</summary>
+    public string FilterProject { get; set; } = "全部";
+
     public bool ShowDone { get; set; }
 
     /// <summary>本进程是否已经灌过示例任务：保证最多灌一次。</summary>
