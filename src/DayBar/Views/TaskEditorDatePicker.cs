@@ -154,6 +154,7 @@ internal sealed class TaskEditorDatePicker
         _hour = (_hour + d + 24) % 24;
         if (_hourText != null)
             _hourText.Text = _hour.ToString("00");
+        ApplyTime();
     }
 
     private void StepMinute(int d)
@@ -166,6 +167,23 @@ internal sealed class TaskEditorDatePicker
             _hourText.Text = _hour.ToString("00");
         if (_minuteText != null)
             _minuteText.Text = _minute.ToString("00");
+        ApplyTime();
+    }
+
+    /// <summary>
+    /// 把悬浮日历里调好的时/分立刻写回时间输入框。
+    /// 以前只有点某一天（Pick）时才落盘，用户只拨时/分就关掉浮层时改动会被丢掉。
+    /// </summary>
+    private void ApplyTime()
+    {
+        if (_time == null)
+            return;
+        var text = $"{_hour:00}:{_minute:00}";
+        if (string.Equals(_time.Text, text, StringComparison.Ordinal))
+            return;
+        _filling = true;
+        _time.Text = text;
+        _filling = false;
     }
 
     private static Control Arrows(Action up, Action down)
