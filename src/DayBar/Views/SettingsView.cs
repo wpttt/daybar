@@ -21,6 +21,7 @@ namespace DayBar.Views;
 /// （外观 / 常驻条 / 提醒与日历共享 / 云同步 / 冲突归档 / 数据与退出 / 关于）。
 /// 卡片 = Kit.Panel（card 填充 + 1px line 描边 + 圆角 12，内边距 14）；
 /// 按钮/开关/色块全部走 Kit 的 Border+Tapped 自绘，不吃 Fluent 主题态。
+/// 面板上只留能操作的东西和一行说明，其余解释一律收进 <see cref="Info"/> 的悬停提示。
 /// </summary>
 public static class SettingsView
 {
@@ -32,7 +33,7 @@ public static class SettingsView
         var vm = ctx.Vm;
         var root = new StackPanel { Spacing = Palette.F(14) };
         root.Children.Add(Kit.Text("设置", 22, Palette.Text, FontWeight.Bold));
-        root.Children.Add(Kit.Text("个性化外观与提醒，修改后自动保存。", 11.5, Palette.Text3));
+        root.Children.Add(Kit.Text("所有修改自动保存。", 11.5, Palette.Text3));
 
         root.Children.Add(AppearanceCard(vm));
         root.Children.Add(SidebarCard(vm));
@@ -100,7 +101,8 @@ public static class SettingsView
             colorRow.Children.Add(ColorSwatch(vm, i));
         body.Children.Add(colorRow);
 
-        return Card("外观", "外观会立即作用于工作台、菜单栏与设置页；只保存在这台电脑，不随账号同步。", body);
+        return Card("外观", "主题、字号和字体颜色，改完立即生效。", body,
+            info: "外观设置只存在这台电脑上，登录云同步也不会带走。");
     }
 
     /// <summary>字体颜色色块：26 圆 + 选中 3px accent 描边 / 未选中 1px line 描边。</summary>
@@ -199,24 +201,24 @@ public static class SettingsView
             blurVal.Text = $"{vm.Settings.SidebarBlur:0}";
         };
         WireSlider(vm, blur);
-        body.Children.Add(SliderRow("模糊度", blur, blurVal));
+        body.Children.Add(SliderRow("模糊度", blur, blurVal,
+            "建议 40～70。深色壁纸配亮底、浅色壁纸配暗底，文字最清楚。"));
 
         var tintRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(8) };
         tintRow.Children.Add(Label("底色"));
         tintRow.Children.Add(ThemeButton("跟随主题", vm.Settings.SidebarTintMode == 0, () => SetBarTint(vm, 0)));
-        tintRow.Children.Add(ThemeButton("亮底（浅色玻璃）", vm.Settings.SidebarTintMode == 1, () => SetBarTint(vm, 1)));
-        tintRow.Children.Add(ThemeButton("暗底（深色玻璃）", vm.Settings.SidebarTintMode == 2, () => SetBarTint(vm, 2)));
+        tintRow.Children.Add(ThemeButton("亮底", vm.Settings.SidebarTintMode == 1, () => SetBarTint(vm, 1)));
+        tintRow.Children.Add(ThemeButton("暗底", vm.Settings.SidebarTintMode == 2, () => SetBarTint(vm, 2)));
         body.Children.Add(tintRow);
 
-        body.Children.Add(SwitchRow("锁定常驻条位置", vm.Settings.SidebarLocked, on =>
+        body.Children.Add(SwitchRow("锁定位置", vm.Settings.SidebarLocked, on =>
         {
             vm.Settings.SidebarLocked = on;
             vm.SaveSettings();
-        }));
-        body.Children.Add(Kit.Text("解锁后可按住顶栏拖动、拖右下角改变大小；点常驻条左下角的小锁也能切换。常驻条压在桌面最底层，不会盖住其他窗口。", 10.5, Palette.Text3, wrap: true));
-        body.Children.Add(Kit.Text("模糊度建议 40～70；深色壁纸选亮底、浅色壁纸选暗底，文字对比度最好。", 10.5, Palette.Text3, wrap: true));
+        }, "解锁后可以拖顶栏移动、拖右下角改大小，点左下角的小锁也能切换。常驻条压在桌面最底层，不会盖住其他窗口。"));
 
-        return Card("常驻条", "贴在桌面上的任务条；行距、不透明度、模糊度与底色只影响常驻条，工作台主题不受影响。", body);
+        return Card("常驻条", "贴在桌面上的任务条。", body,
+            info: "这里的设置只影响常驻条，工作台主题不变。");
     }
 
     // ── 提醒与日历共享 ──────────────────────────────────────────────────
@@ -225,13 +227,12 @@ public static class SettingsView
     {
         var body = new StackPanel { Spacing = Palette.F(10) };
 
-        body.Children.Add(SwitchRow("任务到期时弹提醒", vm.Settings.RemindEnabled, on =>
+        body.Children.Add(SwitchRow("到期提醒", vm.Settings.RemindEnabled, on =>
         {
             vm.Settings.RemindEnabled = on;
             vm.SaveSettings();
-        }));
-        body.Children.Add(Kit.Text("无结束时间的任务提前 15 分钟提醒一次；有结束时间的提前 1 天 / 1 小时 / 15 分钟 / 到期各提醒一次，过期后每小时再提醒一次（共 5 次）。", 10.5, Palette.Text3, wrap: true));
-        body.Children.Add(SwitchRow("开机自动启动 DayBar", Startup.IsEnabled, on =>
+        }, "没有结束时间的任务提前 15 分钟提醒一次。有结束时间的提前 1 天、1 小时、15 分钟、到期各提醒一次，过期后每小时再提醒一次，共 5 次。"));
+        body.Children.Add(SwitchRow("开机自动启动", Startup.IsEnabled, on =>
         {
             // 写注册表失败时重建设置页，让开关回到真实状态。
             if (!Startup.SetEnabled(on))
@@ -240,17 +241,19 @@ public static class SettingsView
 
         var icsHint = Hint();
         var backupHint = Hint();
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(8) };
-        buttons.Children.Add(Kit.AsyncButton("导出日历 .ics", () => ExportIcsAsync(vm, anchor, icsHint), Kit.BtnKind.Normal, 11.5, 14, 5, 7));
-        buttons.Children.Add(Kit.Button("备份数据", () => Backup(vm, backupHint), Kit.BtnKind.Normal, 11.5, 14, 5, 7));
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(10) };
+        buttons.Children.Add(WithInfo(
+            Kit.AsyncButton("导出日历 .ics", () => ExportIcsAsync(vm, anchor, icsHint), Kit.BtnKind.Normal, 11.5, 14, 5, 7),
+            "Outlook：文件 → 打开 → 导入 .ics。想双向同步就订阅这个文件，之后重新导出覆盖即可。"));
+        buttons.Children.Add(WithInfo(
+            Kit.Button("备份数据", () => Backup(vm, backupHint), Kit.BtnKind.Normal, 11.5, 14, 5, 7),
+            "备份写在数据目录里。恢复时先退出 DayBar，用备份文件覆盖 daybar.db 再打开。"));
         buttons.Children.Add(Kit.Button("打开数据目录", () => OpenDataDir(vm), Kit.BtnKind.Normal, 11.5, 14, 5, 7));
         body.Children.Add(buttons);
         body.Children.Add(icsHint);
         body.Children.Add(backupHint);
-        body.Children.Add(Kit.Text("Outlook 用法：文件 → 打开 → 导入 .ics；想双向同步就用「添加到日历」订阅该文件（导出一次，之后再用本页重新导出覆盖即可）。", 10.5, Palette.Text3, wrap: true));
-        body.Children.Add(Kit.Text($"数据目录：{vm.Store.DataDir}", 10.5, Palette.Text3, wrap: true));
 
-        return Card("提醒与日历共享", "本地提醒默认开启；和 Outlook / 手机日历共享时导出 .ics 导入或订阅即可。", body);
+        return Card("提醒与日历共享", "到期提醒、开机自启和日历导出。", body);
     }
 
     private static async Task ExportIcsAsync(MainViewModel vm, Control anchor, TextBlock hint)
@@ -275,7 +278,7 @@ public static class SettingsView
             stream.SetLength(0);
             using var writer = new StreamWriter(stream, new UTF8Encoding(false));
             writer.Write(Ics.Build(vm.Tasks));
-            SetHint(hint, "已导出：双击该 .ics 可导入 Outlook，或让系统日历订阅它。", true);
+            SetHint(hint, "已导出：" + file.Path.LocalPath, true);
         }
         catch (Exception ex)
         {
@@ -338,10 +341,8 @@ public static class SettingsView
         }
         body.Children.Add(buttons);
 
-        if (!cloud.IsLoggedIn)
-            body.Children.Add(Kit.Text("多台电脑同步：登录你自己部署的 DayBar 服务器；凭据只保存在本机。", 10.5, Palette.Text3, wrap: true));
-
-        return Card("云同步", "任务与提醒开关在多台电脑间同步；外观只保存在这台电脑。不登录则完全本地使用，数据不上传。", body);
+        return Card("云同步", "多台电脑之间同步任务。", body,
+            info: "登录你自己部署的 DayBar 服务器，凭据只存在本机。不登录就完全本地使用，数据不上传。");
     }
 
     private static async Task LoginAsync(MainViewModel vm, SyncService cloud, Control anchor)
@@ -366,16 +367,16 @@ public static class SettingsView
         foreach (var r in rows)
             body.Children.Add(ConflictRow(r));
         if (total > rows.Count)
-            body.Children.Add(Kit.Text($"仅显示最近 {rows.Count} 条；「导出冲突详情」可查看全部 {total} 条。", 10.5, Palette.Text3, wrap: true));
+            body.Children.Add(Kit.Text($"只显示最近 {rows.Count} 条，导出可查看全部 {total} 条。", 10.5, Palette.Text3, wrap: true));
 
         var hint = Hint();
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(8) };
-        buttons.Children.Add(Kit.Button("导出冲突详情", () => ExportConflicts(vm, cloud, hint), Kit.BtnKind.Normal, 11.5, 14, 5, 7));
+        buttons.Children.Add(Kit.Button("导出", () => ExportConflicts(vm, cloud, hint), Kit.BtnKind.Normal, 11.5, 14, 5, 7));
         buttons.Children.Add(Kit.Button("清空归档", () => ClearConflicts(vm, cloud), Kit.BtnKind.Normal, 11.5, 14, 5, 7));
         body.Children.Add(buttons);
         body.Children.Add(hint);
 
-        return Card("冲突归档", $"冲突时以服务器版本为准，你的本地修改进归档（共 {total} 条）。", body);
+        return Card("冲突归档", $"冲突时以服务器为准，本地改动留在这里，共 {total} 条。", body);
     }
 
     private static Control ConflictRow(SyncConflictRow r)
@@ -451,10 +452,9 @@ public static class SettingsView
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(8) };
         buttons.Children.Add(Kit.Button("退出 DayBar", () => vm.Quit?.Invoke(), Kit.BtnKind.Danger, 11.5, 14, 5, 7));
         body.Children.Add(buttons);
-        body.Children.Add(Kit.Text("恢复：退出 DayBar 后用备份文件覆盖数据目录里的 daybar.db，再重新打开即可。", 10.5, Palette.Text3, wrap: true));
-        body.Children.Add(Kit.Text("隐私：默认纯本地存储、无上后台上传；登录云同步后任务经你自己的服务器传输（请用 HTTPS）。数据库与备份未加密，能读取这些文件的人也能读取任务内容。", 10.5, Palette.Text3, wrap: true));
 
-        return Card("数据与退出", "本地 SQLite 数据库，离线可用；退出后常驻条也会关闭。", body);
+        return Card("数据与退出", "退出后常驻条也会关闭。", body,
+            info: "数据存在本机的 SQLite 库里，离线可用。登录云同步后任务经你自己的服务器传输，请用 HTTPS。数据库和备份没有加密，能读到文件的人就能读到任务内容。");
     }
 
     // ── 关于 ────────────────────────────────────────────────────────────
@@ -469,23 +469,61 @@ public static class SettingsView
         body.Children.Add(KvRow("版本", $"DayBar {version} (Windows)"));
         body.Children.Add(KvRow("运行环境", $"Windows · .NET {Environment.Version}"));
         body.Children.Add(KvRow("数据目录", vm.Store.DataDir));
-        body.Children.Add(Kit.Text("外观设置只保存在这台电脑，不随账号同步；登录云同步后，只有任务与提醒开关会经你自己的服务器同步。", 10.5, Palette.Text3, wrap: true));
 
-        return Card("关于", "本地优先的任务与日程工具。", body);
+        return Card("关于", null, body);
     }
 
     // ── 积木 ────────────────────────────────────────────────────────────
 
-    /// <summary>macOS SettingsCard：标题 14 semibold + 副标题 11 text3 + 内容，内边距 14，圆角 12。</summary>
-    private static Control Card(string title, string subtitle, Control content)
+    /// <summary>macOS SettingsCard：标题 14 semibold（可带一个悬停说明的小图标）+ 副标题 11 text3 + 内容。</summary>
+    private static Control Card(string title, string? subtitle, Control content, string? info = null)
     {
         var sp = new StackPanel { Spacing = Palette.F(8) };
-        sp.Children.Add(Kit.Text(title, 14, Palette.Text, FontWeight.SemiBold));
-        sp.Children.Add(Kit.Text(subtitle, 11, Palette.Text3, wrap: true));
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(4) };
+        head.Children.Add(Kit.Text(title, 14, Palette.Text, FontWeight.SemiBold));
+        if (!string.IsNullOrEmpty(info))
+            head.Children.Add(Info(info!));
+        sp.Children.Add(head);
+        if (!string.IsNullOrEmpty(subtitle))
+            sp.Children.Add(Kit.Text(subtitle!, 11, Palette.Text3, wrap: true));
         sp.Children.Add(content);
         var panel = Kit.Panel(sp, 14, 12);
         panel.HorizontalAlignment = HorizontalAlignment.Stretch;
         return panel;
+    }
+
+    /// <summary>小 i 图标：解释性文字收进悬停提示，面板上只留操作项。</summary>
+    private static Control Info(string text)
+    {
+        var tip = new TextBlock
+        {
+            Text = text,
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = Palette.F(300),
+            FontSize = Palette.F(11.5),
+        };
+        var b = new Border
+        {
+            Child = Ui.Icon("提示", Palette.Text3, 10, 1.5),
+            Padding = new Thickness(Palette.F(3)),
+            Background = Brushes.Transparent,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        ToolTip.SetTip(b, tip);
+        return b;
+    }
+
+    private static Control WithInfo(Control control, string info)
+    {
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = Palette.F(2),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        row.Children.Add(control);
+        row.Children.Add(Info(info));
+        return row;
     }
 
     /// <summary>表单标签列：11pt text3，宽 72（macOS 的 frame(width:72)）。</summary>
@@ -496,30 +534,43 @@ public static class SettingsView
         return t;
     }
 
-    /// <summary>macOS sliderRow：标签 + 260 宽滑块 + 56 宽 accent 数值读数。</summary>
-    private static Control SliderRow(string label, Slider slider, TextBlock display)
+    /// <summary>macOS sliderRow：标签 + 说明图标位 + 260 宽滑块 + 56 宽 accent 数值读数。</summary>
+    private static Control SliderRow(string label, Slider slider, TextBlock display, string? info = null)
     {
         slider.Width = Palette.F(260);
         slider.VerticalAlignment = VerticalAlignment.Center;
         display.Width = Palette.F(56);
         display.HorizontalAlignment = HorizontalAlignment.Left;
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(12) };
-        row.Children.Add(Label(label));
-        row.Children.Add(slider);
-        row.Children.Add(display);
-        return row;
+        // 说明图标占固定一列：没有说明的行留空，滑块仍然对齐。
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto,Auto") };
+        grid.Children.Add(Label(label));
+        if (!string.IsNullOrEmpty(info))
+            grid.Children.Add(Info(info!));
+        Grid.SetColumn(slider, 2);
+        grid.Children.Add(slider);
+        Grid.SetColumn(display, 3);
+        grid.Children.Add(display);
+        return grid;
     }
 
-    /// <summary>macOS Toggle(.switch)：左侧 12pt text2 文案，右侧开关。</summary>
-    private static Control SwitchRow(string label, bool on, Action<bool> toggle)
+    /// <summary>macOS Toggle(.switch)：左侧 12pt text2 文案（可带说明图标），右侧开关。</summary>
+    private static Control SwitchRow(string label, bool on, Action<bool> toggle, string? info = null)
     {
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
         var text = Kit.Text(label, 12, Palette.Text2);
         Grid.SetColumn(text, 0);
+        grid.Children.Add(text);
+        if (!string.IsNullOrEmpty(info))
+        {
+            var tip = Info(info!);
+            tip.HorizontalAlignment = HorizontalAlignment.Left;
+            tip.Margin = new Thickness(Palette.F(4), 0, 0, 0);
+            Grid.SetColumn(tip, 1);
+            grid.Children.Add(tip);
+        }
         var sw = Kit.Switch(on, toggle);
         sw.HorizontalAlignment = HorizontalAlignment.Right;
-        Grid.SetColumn(sw, 1);
-        grid.Children.Add(text);
+        Grid.SetColumn(sw, 2);
         grid.Children.Add(sw);
         return grid;
     }
