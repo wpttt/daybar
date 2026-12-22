@@ -57,6 +57,7 @@ internal sealed class TaskEditorDatePicker
     private TextBlock? _hourText;
     private TextBlock? _minuteText;
     private bool _filling;
+    private string? _appliedTime;
 
     public TaskEditorDatePicker(TextBox date, TextBox? time, string? defTime)
     {
@@ -128,6 +129,22 @@ internal sealed class TaskEditorDatePicker
         date.TextChanged += (_, _) => { if (!_filling) Pop.IsOpen = false; };
         // TextBox 会吞掉 PointerPressed，用隧道事件保证点击输入框即弹出悬浮日历。
         date.AddHandler(InputElement.PointerReleasedEvent, (_, _) => Open(), RoutingStrategies.Tunnel);
+        // 时间框与日期框行为完全一致：点它同样弹出同一个悬浮日历（仍锚在日期框下方，
+        // 不会因为点了哪个框而跳位置），手输时间时也一样收起浮层。
+        if (time != null)
+        {
+            time.TextChanged += (_, _) =>
+            {
+                if (_filling)
+                    return;
+                // 拨时/分由 ApplyTime 写回输入框（TextChanged 会异步触发，此时 _filling 已复位），
+                // 不能因此收起浮层；只有用户手输时间才收起。
+                if (string.Equals(time.Text, _appliedTime, StringComparison.Ordinal))
+                    return;
+                Pop.IsOpen = false;
+            };
+            time.AddHandler(InputElement.PointerReleasedEvent, (_, _) => Open(), RoutingStrategies.Tunnel);
+        }
     }
 
     private Control BuildTimeRow()
@@ -181,6 +198,7 @@ internal sealed class TaskEditorDatePicker
         var text = $"{_hour:00}:{_minute:00}";
         if (string.Equals(_time.Text, text, StringComparison.Ordinal))
             return;
+        _appliedTime = text;
         _filling = true;
         _time.Text = text;
         _filling = false;
