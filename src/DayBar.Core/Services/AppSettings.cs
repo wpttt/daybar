@@ -6,7 +6,8 @@ namespace DayBar.Services;
 
 public class AppSettings
 {
-    public double FontScale { get; set; } = 1.0;
+    /// <summary>工作台默认字号倍率（1.10×）；已保存过 fontScale 的老用户沿用自己设置的值。</summary>
+    public double FontScale { get; set; } = 1.10;
     public double SidebarOpacity { get; set; } = 0.72;
     public bool SidebarLocked { get; set; } = true;
     public int TextColorIndex { get; set; } = 0;

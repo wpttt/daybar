@@ -140,14 +140,16 @@ public static class Ui
     /// <summary>线条图标（统一 24×24 视图框，所有图标共用同一坐标系，保证大小与基线一致）。</summary>
     public static Control Icon(string kind, Color color, double size = 15, double thickness = 1.6)
     {
-        // 齿轮用系统自带图标字体：一个干净的实心齿轮，比自己拼线条更简洁
+        // 齿轮用系统自带图标字体：一个干净的实心齿轮，比自己拼线条更简洁。
+        // 字号倍率 1.34 = 与线条图标的外框（size × 1.32）等大，笔画随之变粗，
+        // 否则 1.16 时齿轮明显比侧栏其他图标细一号。
         if (kind == "设置")
         {
             return new TextBlock
             {
                 Text = "\uE713",
                 FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
-                FontSize = Palette.F(size) * 1.16,
+                FontSize = Palette.F(size) * 1.34,
                 Foreground = new SolidColorBrush(color),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -178,7 +180,7 @@ public static class Ui
         }
         var data = kind switch
         {
-            "日历" => "M4 5 H20 V20 H4 Z M4 10 H20 M8 2.5 V7 M16 2.5 V7",
+            "日历" => "M6.5 5 H17.5 A2.5 2.5 0 0 1 20 7.5 V17.5 A2.5 2.5 0 0 1 17.5 20 H6.5 A2.5 2.5 0 0 1 4 17.5 V7.5 A2.5 2.5 0 0 1 6.5 5 Z M4 10 H20 M8 2.5 V7 M16 2.5 V7",
             "甘特" => "M3 6.5 H11 M3 12 H19 M3 17.5 H14",
             "回顾" => "M3.5 20 H20.5 M7 20 V12 M12 20 V6 M17 20 V15",
             "饼图" => "M12 3 A9 9 0 1 0 21 12 H12 Z",
@@ -207,6 +209,7 @@ public static class Ui
             "日历展开" => "M6 5 H18 V20 H6 Z M6 9.5 H18",
             "子任务" => "M5 7 H15 M5 12 H15 M5 17 H11",
             "关" => "M6.5 6.5 L17.5 17.5 M17.5 6.5 L6.5 17.5",
+            "提示" => "M12 3 A9 9 0 0 1 12 21 A9 9 0 0 1 12 3 Z M12 11 V16 M12 7.6 V8",
             _ => "M4 6 H20",
         };
         var px = Palette.F(size) * 1.32;
