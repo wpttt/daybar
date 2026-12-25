@@ -33,7 +33,10 @@ public static class SecretStore
     /// 跑一次 <c>dotnet test</c> 就把 App 的登录 token 顶掉了，
     /// 表现为设置页突然「登录已过期」——其实数据好好地躺在云端。
     ///
-    /// 只有测试工程会把它打开（见 tests/DayBar.Tests/TestSetup.cs）。
+    /// **只在 macOS 上打开**（见 tests/DayBar.Tests/TestSetup.cs）：
+    /// Windows 用的是 DPAPI（按用户 + 应用熵），不占全局槽位，没有污染问题；
+    /// 而且 SecretStoreTests 要断言 dpapi: 前缀与「密文不含明文」，
+    /// 在 Windows 上关掉保护会让那几条用例变红。
     /// </summary>
     internal static bool DisableProtection { get; set; }
 
