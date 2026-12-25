@@ -3,8 +3,9 @@
 桌面上的待办日历条。任务按日历排开，贴在屏幕右侧随时能看，也能按日历回看、做阶段性总结。
 数据存在本机，离线可用；要在多台电脑之间同步，自己部署一个 Cloudflare Worker 就行。
 
-![工作台](docs/mockups/live/v411-calendar.png)
-![常驻条](docs/mockups/live/v411-sidebar.png)
+<p align="center">
+  <img src="docs/mockups/live/v411-calendar.png" alt="工作台">
+</p>
 
 截图为演示数据。
 
@@ -29,7 +30,7 @@
 
 | 平台 | 安装包 | 说明 |
 |---|---|---|
-| Windows | `release/DayBar-4.1.5-win64-Setup.exe` | 约 30 MB，自带 .NET 运行库，支持静默安装 `-s` |
+| Windows | `release/DayBar-4.1.5-win64-Setup.exe` | 约 25 MB，自带 .NET 运行库，支持静默安装 `-s` |
 | macOS | `dist/DayBar-4.1.5.dmg` | 拖进「应用程序」，再到「编辑小组件」里把 DayBar 加到桌面 |
 
 Windows 安装包没有签名，SmartScreen 会提示未知发布者，选「更多信息 → 仍要运行」即可。
