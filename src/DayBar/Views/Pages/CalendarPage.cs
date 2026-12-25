@@ -271,10 +271,8 @@ public static class CalendarPage
             Child = num,
         });
 
-        var dots = DotsFor(ctx, day);
-        if (dots.Children.Count > 0)
-            content.Children.Add(dots);
-
+        // 条在上、点在下：跨天任务条的位置不再被当天圆点行顶开，
+        // 与 macOS 端（PR #20）保持一致。
         var bars = BarsFor(ctx, day);
         for (int i = 0; i < bars.Count && i < 2; i++)
             content.Children.Add(BarControl(ctx, bars[i], day, isWeekStart));
@@ -290,6 +288,10 @@ public static class CalendarPage
                 Margin = new Thickness(Palette.F(4), 0, 0, 0),
             });
         }
+
+        var dots = DotsFor(ctx, day);
+        if (dots.Children.Count > 0)
+            content.Children.Add(dots);
 
         var bg = isToday
             ? Palette.A(Palette.Accent, 0.06)
