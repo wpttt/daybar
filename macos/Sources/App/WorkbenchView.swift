@@ -273,6 +273,7 @@ struct SyncBadge: View {
     }
 
     private var icon: String {
+        if status.authExpired { return "person.crop.circle.badge.exclamationmark" }
         switch status.state {
         case "idle": return "checkmark.icloud"
         case "syncing": return "arrow.triangle.2.circlepath"
@@ -283,6 +284,7 @@ struct SyncBadge: View {
     }
 
     private var label: String {
+        if status.authExpired { return "登录已过期" }
         switch status.state {
         case "idle": return "已同步"
         case "syncing": return "同步中"

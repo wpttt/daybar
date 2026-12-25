@@ -9,6 +9,9 @@ import Combine
 //
 // ⚠️ Windows 端的「常驻条」设置（不透明度/模糊度/行间距/锁定）在 macOS **不适用**——
 // 常驻形态是 WidgetKit 桌面小组件 + 菜单栏，没有贴边悬浮窗，所以这里不再提供。
+//
+// 面板上只留能操作的东西和一行说明，其余解释收进小 i 图标的悬停提示
+// （与 Windows 端 4.1.5 的改法一致）：面板不再被大段说明文字占满。
 
 struct SettingsView: View {
     @ObservedObject var client: DayBarClient
@@ -38,7 +41,7 @@ struct SettingsView: View {
                 Text("设置")
                     .font(Palette.font(22, weight: .bold))
                     .foregroundStyle(Palette.text)
-                Text("个性化外观与提醒，修改后自动保存。")
+                Text("所有修改自动保存。")
                     .font(Palette.font(11.5))
                     .foregroundStyle(Palette.text3)
 
@@ -101,7 +104,9 @@ struct SettingsView: View {
     }
 
     private var appearanceCard: some View {
-        SettingsCard("外观", "外观会立即作用于工作台、菜单栏与设置页；只保存在这台电脑，不随账号同步。") {
+        SettingsCard("外观",
+                     subtitle: "主题、字号和字体颜色，改完立即生效。",
+                     info: "外观设置只存在这台电脑上，登录云同步也不会带走。") {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Text("主题")
@@ -113,7 +118,8 @@ struct SettingsView: View {
                     themeButton("深色", active: themeMode == "dark") { themeMode = "dark" }
                 }
                 sliderRow("字体大小", value: $fontScale, range: ThemeRuntime.fontScaleRange,
-                          display: String(format: "%.2f×", fontScale))
+                          display: String(format: "%.2f×", fontScale),
+                          info: "0.85×–1.5×，拖动即生效；界面与常驻条一起放大。")
                 HStack(spacing: 10) {
                     Text("字体颜色")
                         .font(Palette.font(11))
@@ -146,17 +152,17 @@ struct SettingsView: View {
     // MARK: 提醒与日历共享
 
     private var reminderCard: some View {
-        SettingsCard("提醒与日历共享", "本地提醒默认开启；和 Outlook / 手机日历共享时导出 .ics 导入或订阅即可。") {
+        SettingsCard("提醒与日历共享",
+                     subtitle: "到期提醒、日历导出和数据备份。",
+                     info: "提醒在本机弹出；和 Outlook / 手机日历共享时导出 .ics 导入或订阅即可。") {
             VStack(alignment: .leading, spacing: 10) {
-                Toggle("任务到期时弹提醒", isOn: $remindEnabled)
-                    .toggleStyle(.switch)
-                    .font(Palette.font(12))
-                    .foregroundStyle(Palette.text2)
-
-                Text("无结束时间的任务提前 15 分钟提醒一次；有结束时间的提前 1 天 / 1 小时 / 15 分钟 / 到期各提醒一次，过期后每小时再提醒一次（共 5 次）。")
-                    .font(Palette.font(10.5))
-                    .foregroundStyle(Palette.text3)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 6) {
+                    Toggle("到期提醒", isOn: $remindEnabled)
+                        .toggleStyle(.switch)
+                        .font(Palette.font(12))
+                        .foregroundStyle(Palette.text2)
+                    InfoTip(text: "没有结束时间的任务提前 15 分钟提醒一次。有结束时间的提前 1 天、1 小时、15 分钟、到期各提醒一次，过期后每小时再提醒一次，共 5 次。")
+                }
 
                 // 系统通知没授权的话，提醒一条都不会响——必须让用户看见。
                 if !notifyAuthorized {
@@ -178,19 +184,15 @@ struct SettingsView: View {
                     )
                 }
 
-                HStack(spacing: 8) {
-                    plainButton("发送测试通知") {
+                HStack(spacing: 10) {
+                    withInfo(plainButton("发送测试通知") {
                         NotificationPresenter.postTest()
                         Task {
                             try? await Task.sleep(nanoseconds: 600_000_000)
                             await refreshNotifyAuthorization()
                         }
-                    }
-                    Spacer(minLength: 0)
-                }
-
-                HStack(spacing: 8) {
-                    plainButton("导出日历 .ics") {
+                    }, "先确认系统通知已授权，否则到期时不会响。")
+                    withInfo(plainButton("导出日历 .ics") {
                         Task {
                             icsHint = "正在导出…"
                             if let path = await client.exportICS() {
@@ -199,8 +201,8 @@ struct SettingsView: View {
                                 icsHint = "导出失败，请确认后台服务已启动。"
                             }
                         }
-                    }
-                    plainButton("备份数据") {
+                    }, "Outlook：文件 → 打开 → 导入 .ics。想双向同步就订阅这个文件，之后重新导出覆盖即可。")
+                    withInfo(plainButton("备份数据") {
                         Task {
                             backupHint = "正在备份…"
                             if let path = await client.backup() {
@@ -209,10 +211,10 @@ struct SettingsView: View {
                                 backupHint = "备份失败，请确认后台服务已启动。"
                             }
                         }
-                    }
-                    plainButton("打开数据目录") {
+                    }, "备份写在数据目录里。恢复时先退出 DayBar，用备份文件覆盖 daybar.db 再打开。")
+                    withInfo(plainButton("打开数据目录") {
                         Task { await client.openDataDir() }
-                    }
+                    }, dataDirPath)
                     Spacer(minLength: 0)
                 }
 
@@ -228,9 +230,6 @@ struct SettingsView: View {
                         .foregroundStyle(backupHint.hasPrefix("已备份") ? Palette.green : Palette.text3)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Text("数据目录：~/Library/Application Support/DayBar")
-                    .font(Palette.font(10.5))
-                    .foregroundStyle(Palette.text3)
             }
         }
     }
@@ -238,7 +237,9 @@ struct SettingsView: View {
     // MARK: 云同步
 
     private var syncCard: some View {
-        SettingsCard("云同步", "任务与提醒开关在多台电脑间同步；外观只保存在这台电脑。不登录则完全本地使用，数据不上传。") {
+        SettingsCard("云同步",
+                     subtitle: "多台电脑之间同步任务。",
+                     info: "登录你自己部署的 DayBar 服务器，凭据只存在本机。不登录就完全本地使用，数据不上传。") {
             VStack(alignment: .leading, spacing: 10) {
                 kvRow("状态", statusLabel, tint: statusTint)
                 kvRow("服务器", client.syncStatus.serverUrl ?? "—")
@@ -247,7 +248,7 @@ struct SettingsView: View {
                 if client.syncStatus.lastSyncAt != nil {
                     kvRow("上次同步", lastSyncText)
                 }
-                if let err = client.syncStatus.lastError, !err.isEmpty {
+                if let err = statusErrorText {
                     Text(err)
                         .font(Palette.font(10.5))
                         .foregroundStyle(Palette.red)
@@ -255,7 +256,11 @@ struct SettingsView: View {
                 }
 
                 HStack(spacing: 8) {
-                    if isLoggedIn {
+                    if authExpired {
+                        // 登录过期：给「重新登录」。让用户去点「立即同步」只会再失败一次，
+                        // 而「退出登录」会把账号行也清掉，下次还得从头填。
+                        plainButton("重新登录", primary: true) { showLogin = true }
+                    } else if isLoggedIn {
                         plainButton("立即同步") {
                             Task { await client.forceSync() }
                         }
@@ -270,13 +275,6 @@ struct SettingsView: View {
                     }
                     Spacer(minLength: 0)
                 }
-
-                if !isLoggedIn {
-                    Text("多台电脑同步：登录你自己部署的 DayBar 服务器；凭据只保存在本机。")
-                        .font(Palette.font(10.5))
-                        .foregroundStyle(Palette.text3)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
             }
         }
     }
@@ -284,7 +282,9 @@ struct SettingsView: View {
     // MARK: 冲突归档
 
     private var conflictCard: some View {
-        SettingsCard("冲突归档", "冲突时以服务器版本为准，你的本地修改进归档（共 \(client.conflicts.count) 条）。") {
+        SettingsCard("冲突归档",
+                     subtitle: "冲突时以服务器为准，本地改动留在这里，共 \(client.conflicts.count) 条。",
+                     info: "归档里的内容不会自动合并；确认不需要了可以清空。") {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(client.conflicts) { c in
                     HStack(alignment: .top, spacing: 8) {
@@ -313,13 +313,23 @@ struct SettingsView: View {
 
     // MARK: 同步状态映射
 
+    /// 登录已过期：token 被服务器拒了，必须重新登录才能继续同步。
+    ///
+    /// 这跟一般错误不一样：一般错误等一会儿自己会好，
+    /// 界面只写「出错」会让人以为是程序坏了。
+    private var authExpired: Bool { client.syncStatus.authExpired }
+
+    /// 是否处于「已登录且会话可用」状态。
+    ///
+    /// 以同步状态为准，不要只看账号名：token 过期时账号行还在
+    /// （好让界面显示是谁），但会话已经不能用了——这时必须给「登录」按钮，
+    /// 否则用户看到「登录已过期」却没法重新登录。
     private var isLoggedIn: Bool {
-        let s = client.syncStatus
-        if let account = s.account, !account.isEmpty { return true }
-        return s.state != "disabled"
+        client.syncStatus.state != "disabled"
     }
 
     private var statusLabel: String {
+        if authExpired { return "登录已过期" }
         switch client.syncStatus.state {
         case "idle": return "已同步"
         case "syncing": return "同步中"
@@ -330,6 +340,7 @@ struct SettingsView: View {
     }
 
     private var statusTint: Color {
+        if authExpired { return Palette.orange }
         switch client.syncStatus.state {
         case "idle": return Palette.green
         case "syncing": return Palette.accent
@@ -339,9 +350,21 @@ struct SettingsView: View {
         }
     }
 
+    /// 状态下面那行红字：登录过期说人话，其余显示后台给的原文。
+    private var statusErrorText: String? {
+        if authExpired { return "登录已过期，请重新登录后继续同步。" }
+        guard let err = client.syncStatus.lastError, !err.isEmpty else { return nil }
+        return err
+    }
+
     private var lastSyncText: String {
         guard let d = Epoch.date(client.syncStatus.lastSyncAt) else { return "—" }
         return d.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    /// 数据目录（原来单独一行文字，现在收进「打开数据目录」的悬停提示）。
+    private var dataDirPath: String {
+        "数据目录：~/Library/Application Support/DayBar"
     }
 
     private func conflictTime(_ c: ConflictDTO) -> String {
@@ -366,12 +389,18 @@ struct SettingsView: View {
         .buttonStyle(.plain)
     }
 
-    private func sliderRow(_ label: String, value: Binding<Double>, range: ClosedRange<Double>, display: String) -> some View {
+    private func sliderRow(_ label: String, value: Binding<Double>, range: ClosedRange<Double>,
+                           display: String, info: String? = nil) -> some View {
         HStack(spacing: 12) {
-            Text(label)
-                .font(Palette.font(11))
-                .foregroundStyle(Palette.text3)
-                .frame(width: 72, alignment: .leading)
+            HStack(spacing: 4) {
+                Text(label)
+                    .font(Palette.font(11))
+                    .foregroundStyle(Palette.text3)
+                if let info {
+                    InfoTip(text: info)
+                }
+            }
+            .frame(width: 72, alignment: .leading)
             Slider(value: value, in: range)
                 .frame(width: 260)
             Text(display)
@@ -408,6 +437,15 @@ struct SettingsView: View {
                    cornerRadius: 7) {
             action()
         }
+    }
+
+    /// 控件 + 说明小图标：解释性文字收进悬停提示，面板上只留能操作的东西。
+    private func withInfo<C: View>(_ control: C, _ info: String) -> some View {
+        HStack(spacing: 3) {
+            control
+            InfoTip(text: info)
+        }
+        .fixedSize()
     }
 
     // MARK: 设置回写
@@ -483,28 +521,52 @@ struct SettingsView: View {
     }
 }
 
+// MARK: - 说明小图标
+
+/// 小 i 图标：解释性文字收进悬停提示，面板上只留操作项。
+struct InfoTip: View {
+    let text: String
+
+    var body: some View {
+        Image(systemName: "info.circle")
+            .font(Palette.font(10))
+            .foregroundStyle(Palette.text3)
+            .help(text)
+    }
+}
+
 // MARK: - 设置卡片
 
 private struct SettingsCard<Content: View>: View {
     private let title: String
-    private let subtitle: String
+    private let subtitle: String?
+    private let info: String?
     private let content: Content
 
-    init(_ title: String, _ subtitle: String, @ViewBuilder content: () -> Content) {
+    init(_ title: String, subtitle: String? = nil, info: String? = nil,
+         @ViewBuilder content: () -> Content) {
         self.title = title
         self.subtitle = subtitle
+        self.info = info
         self.content = content()
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(Palette.font(14, weight: .semibold))
-                .foregroundStyle(Palette.text)
-            Text(subtitle)
-                .font(Palette.font(11))
-                .foregroundStyle(Palette.text3)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(Palette.font(14, weight: .semibold))
+                    .foregroundStyle(Palette.text)
+                if let info {
+                    InfoTip(text: info)
+                }
+            }
+            if let subtitle {
+                Text(subtitle)
+                    .font(Palette.font(11))
+                    .foregroundStyle(Palette.text3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             content
         }
         .padding(14)
