@@ -54,7 +54,17 @@ public static class LocalDate
 public static class CalendarQuery
 {
     /// <summary>任务在日历上的区间（按自然日取整）。</summary>
-    public sealed record Span(TaskItem Task, DateTime From, DateTime To, bool IsMultiDay);
+    public sealed record Span(TaskItem Task, DateTime From, DateTime To, bool IsMultiDay)
+    {
+        /// <summary>
+        /// 泳道号（只有跨天任务才有意义）。
+        ///
+        /// 同一条跨天任务在它经过的每一天都必须拿到同一个道号，
+        /// 否则横条在格与格之间会上下跳——视觉上就是「一条任务被拆成了几段」。
+        /// 分配规则见 <see cref="CalendarQuery.Build"/>。
+        /// </summary>
+        public int Lane { get; init; }
+    }
 
     /// <summary>某一天上的一项：跨天任务在它经过的每一天各出现一次。</summary>
     public sealed record Item(TaskItem Task, DateTime From, DateTime To, bool IsMultiDay);
@@ -79,6 +89,13 @@ public static class CalendarQuery
         public int Pending { get; init; }
         /// <summary>已逾期的任务数。</summary>
         public int Overdue { get; init; }
+        /// <summary>
+        /// 窗口里一共用了几条泳道（道号从 0 起，所以这里是「最大道号 + 1」）。
+        ///
+        /// 客户端按它决定横条区留多高——每格留一样高，
+        /// 横条才能落在整张月历的同一条基线上。
+        /// </summary>
+        public int LaneCount { get; init; }
     }
 
     /// <summary>
@@ -118,6 +135,8 @@ public static class CalendarQuery
     {
         var list = tasks.ToList();
         var spans = Spans(list);
+        // 先分泳道，再按天聚合——每格里的条才知道自己该占第几道。
+        var laneCount = AssignLanes(spans);
 
         var days = new Dictionary<DateTime, Day>();
         foreach (var span in spans)
@@ -146,6 +165,7 @@ public static class CalendarQuery
             Days = days.Values.OrderBy(d => d.Date).ToList(),
             Pending = list.Count(t => !t.IsDone),
             Overdue = list.Count(t => t.IsOverdue),
+            LaneCount = laneCount,
         };
 
         foreach (var day in result.Days)
@@ -156,14 +176,55 @@ public static class CalendarQuery
                 .ThenBy(i => i.Task.Priority)
                 .ThenBy(i => i.Task.Title, StringComparer.Ordinal)
                 .ToList();
-            // 网格里横条的顺序：起点在前 → 优先级 → 标题。
+            // 网格里横条的顺序：泳道在前（同一条任务在每一天都占同一道）。
             day.Bars = day.Bars
-                .OrderBy(b => b.From)
+                .OrderBy(b => b.Lane)
+                .ThenBy(b => b.From)
                 .ThenBy(b => b.Task.Priority)
                 .ThenBy(b => b.Task.Title, StringComparer.Ordinal)
                 .ToList();
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// 给跨天任务分配泳道号，就地改写 spans 里的 Lane，返回一共用了几条道。
+    ///
+    /// 为什么需要它：横条是**逐格**画的——跨天任务在它经过的每一天各画一段，
+    /// 拼起来才是一根连续的条。只要同一条任务在每一天都拿到同一个道号，
+    /// 这根条就是直的；否则它会在格与格之间上下跳，看着像被拆成了好几段。
+    ///
+    /// 分配规则（区间图的贪心着色）：按「起点 → 优先级 → 标题」的顺序处理，
+    /// 每条任务放进第一条「上一条任务的结束日 &lt; 本条任务的起点」的道。
+    ///   · 不重叠的任务可以共用一道（不会凭空多出一条空行）；
+    ///   · 重叠的任务必然分到不同的道（不会画在一起）。
+    /// </summary>
+    private static int AssignLanes(List<Span> spans)
+    {
+        // laneEnds[i] = 第 i 道上最后一条任务的结束日。
+        var laneEnds = new List<DateTime>();
+        var ordered = spans
+            .Select((span, index) => (span, index))
+            .Where(x => x.span.IsMultiDay)
+            .OrderBy(x => x.span.From)
+            .ThenBy(x => x.span.To)
+            .ThenBy(x => x.span.Task.Priority)
+            .ThenBy(x => x.span.Task.Title, StringComparer.Ordinal)
+            .ThenBy(x => x.index)
+            .ToList();
+
+        foreach (var (span, index) in ordered)
+        {
+            var lane = 0;
+            while (lane < laneEnds.Count && laneEnds[lane] >= span.From)
+                lane++;
+            if (lane == laneEnds.Count)
+                laneEnds.Add(span.To);
+            else
+                laneEnds[lane] = span.To;
+            spans[index] = span with { Lane = lane };
+        }
+        return laneEnds.Count;
     }
 }

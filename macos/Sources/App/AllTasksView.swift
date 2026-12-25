@@ -24,9 +24,30 @@ struct AllTasksView: View {
     /// 已展开子任务的任务 id。按 task.id 记，任务列表重新加载后展开状态不丢。
     @State private var expandedIds: Set<Int64> = []
 
-    /// 分类筛选项：「全部」+ agent 给出的分类列表。
+    /// 筛选排的「不限」哨兵值。
+    ///
+    /// 与 Core 的 `TaskQuery.Sorted` 约定一致：分类/项目传「全部」表示不限。
+    /// **显示文字和哨兵值必须分开**：界面上写「全部类别」「全部项目」，
+    /// 但传给 agent 的还得是「全部」——之前项目那排直接拿「全部项目」当值传，
+    /// Core 当成真项目名去筛，点一下就把列表筛空了。
+    static let allValue = "全部"
+
+    /// 一个筛选项：值（传给 agent 的筛选条件）与显示用的文字。
+    private struct FilterChip: Identifiable {
+        let value: String
+        let label: String
+        var id: String { value }
+    }
+
+    /// 分类筛选项：不限 + agent 给出的分类列表。
     /// 分类表只有一份来源（Core 的 DayBarMeta，经 meta.get 下发）。
-    static var categoryOptions: [String] { ["全部"] + DayBarMeta.shared.categories }
+    ///
+    /// 「不限」这一项显示成「全部类别」，跟下面项目那排的「全部项目」配成一对，
+    /// 两行各管各的，一看就懂。
+    private static var categoryOptions: [FilterChip] {
+        [FilterChip(value: allValue, label: "全部类别")]
+            + DayBarMeta.shared.categories.map { FilterChip(value: $0, label: $0) }
+    }
 
     init(client: DayBarClient,
          filterCategory: Binding<String>,
@@ -43,7 +64,7 @@ struct AllTasksView: View {
     var body: some View {
         VStack(spacing: 0) {
             toolbar
-            if !projectOptions.isEmpty {
+            if hasProjects {
                 projectFilter
             }
             Rectangle().fill(Palette.line).frame(height: 1)
@@ -89,37 +110,46 @@ struct AllTasksView: View {
         .padding(.vertical, 8)
     }
 
-    /// 项目筛选项：从全部任务里取出用过的项目名（去空白、去重、按名字排序）。
+    /// 项目筛选项：不限 + 全部任务里用过的项目名（去空白、去重、按名字排序）。
     ///
     /// 与分类是**二选一**：一条任务只属于一个项目，项目本身已经说明了分类，
-    /// 所以选中一边时另一边自动回到「全部」（见下面的两个按钮）。
-    private var projectOptions: [String] {
+    /// 所以选中一边时另一边自动回到「不限」（见下面的两个按钮）。
+    private var projectOptions: [FilterChip] {
         var seen = Set<String>()
-        var result: [String] = []
+        var result: [FilterChip] = []
         for t in client.tasks {
             guard let p = t.project?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !p.isEmpty, seen.insert(p).inserted else { continue }
-            result.append(p)
+            result.append(FilterChip(value: p, label: p))
         }
-        return result.sorted()
+        return [FilterChip(value: Self.allValue, label: "全部项目")]
+            + result.sorted { $0.value < $1.value }
+    }
+
+    /// 有任务填过项目时才显示项目筛选排；没有项目可筛就不占地方。
+    private var hasProjects: Bool {
+        client.tasks.contains {
+            !($0.project ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
     }
 
     /// 项目筛选排。
     ///
-    /// 只在有任务填过项目时出现；没有项目可筛就不占地方。
+    /// 左对齐（跟上面的分类筛选排一样）：这一排是 VStack 里的直接子元素，
+    /// 而 VStack 默认横向居中，不显式撑满的话整排 chip 会飘到中间去。
     private var projectFilter: some View {
         HStack(spacing: 3) {
-            ForEach(["全部项目"] + projectOptions, id: \.self) { name in
-                let active = filterProject == name
+            ForEach(projectOptions) { chip in
+                let active = filterProject == chip.value
                 Button {
                     // 选了某个项目就清掉分类筛选（反过来也一样）：两边互斥。
-                    filterProject = name
-                    if name != "全部项目" { filterCategory = "全部" }
+                    filterProject = chip.value
+                    if chip.value != Self.allValue { filterCategory = Self.allValue }
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "folder")
                             .font(Palette.font(9))
-                        Text(name)
+                        Text(chip.label)
                             .font(Palette.font(11.5, weight: active ? .semibold : .regular))
                             .foregroundStyle(active ? Palette.text : Palette.text2)
                     }
@@ -133,7 +163,7 @@ struct AllTasksView: View {
                 }
                 .buttonStyle(.plain)
                 .focusEffectDisabled()
-                .help(name == "全部项目" ? "显示全部项目" : "只看「\(name)」项目")
+                .help(chip.value == Self.allValue ? "显示全部项目" : "只看「\(chip.label)」项目")
             }
         }
         .padding(2)
@@ -141,6 +171,8 @@ struct AllTasksView: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(Palette.grayLight)
         )
+        // 撑满一行并靠左：这一排是 VStack 的子元素，默认会被横向居中。
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
     }
@@ -149,21 +181,21 @@ struct AllTasksView: View {
     ///
     /// 原来用系统 segmented Picker，只有文字；新用户看到列表里的蓝点/绿点/红点
     /// 不知道对应哪个分类。现在每个按钮前面带一个同色的圆点，
-    /// 「全部」用中性灰点，跟下面列表里的圆点一一对应。
+    /// 「全部类别」用中性灰点，跟下面列表里的圆点一一对应。
     private var categoryFilter: some View {
         HStack(spacing: 3) {
-            ForEach(Self.categoryOptions, id: \.self) { name in
-                let active = filterCategory == name
+            ForEach(Self.categoryOptions) { chip in
+                let active = filterCategory == chip.value
                 Button {
-                    filterCategory = name
+                    filterCategory = chip.value
                     // 选了某个分类就清掉项目筛选（反过来也一样）：两边互斥。
-                    if name != "全部" { filterProject = "全部" }
+                    if chip.value != Self.allValue { filterProject = Self.allValue }
                 } label: {
                     HStack(spacing: 5) {
                         Circle()
-                            .fill(name == "全部" ? Palette.text3 : Palette.category(name))
+                            .fill(chip.value == Self.allValue ? Palette.text3 : Palette.category(chip.value))
                             .frame(width: 8, height: 8)
-                        Text(name)
+                        Text(chip.label)
                             .font(Palette.font(11.5, weight: active ? .semibold : .regular))
                             .foregroundStyle(active ? Palette.text : Palette.text2)
                     }
@@ -177,7 +209,7 @@ struct AllTasksView: View {
                 }
                 .buttonStyle(.plain)
                 .focusEffectDisabled()
-                .help(name == "全部" ? "显示全部分类" : "只看「\(name)」分类")
+                .help(chip.value == Self.allValue ? "显示全部分类" : "只看「\(chip.label)」分类")
             }
         }
         .padding(2)
@@ -238,8 +270,8 @@ struct AllTasksView: View {
         // 有没有已完成的任务：由 agent 算好的计数直接看，不用再扫一遍全部任务。
         let hasDone = client.stats.doneCount > 0
         if !showDone && hasDone { return "没有待办任务，休息一下" }
-        if filterProject != "全部" { return "「\(filterProject)」项目下没有任务" }
-        if filterCategory != "全部" { return "「\(filterCategory)」分类下没有任务" }
+        if filterProject != Self.allValue { return "「\(filterProject)」项目下没有任务" }
+        if filterCategory != Self.allValue { return "「\(filterCategory)」分类下没有任务" }
         return "没有符合条件的任务"
     }
 

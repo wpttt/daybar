@@ -141,6 +141,8 @@ JSON 属性名是显式 camelCase（`IpcJson.Options` 的 `PropertyNamingPolicy 
   **分类与项目是二选一**：一条任务只属于一个项目，项目本身已经说明了分类，
   两边同时生效结果必然为空——所以客户端选中一边时要清掉另一边。
   缺省 = 不按项目筛（老客户端不受影响）。
+  ⚠️ **只有 `"全部"` 这一个字表示「不限」**，别的字符串一律当项目名去比，
+  传错（比如把界面上的「全部项目」当成值传出去）会筛出空列表。
 - `includeDone`：是否包含已完成的任务。
 - 排序规则（Core 的 `TaskQuery.Sorted`）：未完成 → 优先级高 → 有截止时间 → 截止时间由近到远 → id。
 
@@ -185,16 +187,22 @@ JSON 属性名是显式 camelCase（`IpcJson.Options` 的 `PropertyNamingPolicy 
 {
   "month": "2026-12",
   "summary": { "pending": 7, "overdue": 0 },
+  "laneCount": 2,
   "days": [ {
     "dayKey": 1733875200000,
     "items": [ { "task": TaskDTO, "from": 1733875200000, "to": 1733875200000, "isMultiDay": false } ],
-    "bars":  [ { "task": TaskDTO, "from": 1733875200000, "to": 1733904000000 } ]
+    "bars":  [ { "task": TaskDTO, "from": 1733875200000, "to": 1733904000000, "lane": 0 } ]
   } ]
 }
 ```
 
 - 窗口 = 月初前 6 天 ~ 月初后 41 天（盖得住 6 周 × 7 天的网格）。
 - `dayKey` / `from` / `to` 都是**本地自然日零点**的 epoch 毫秒，客户端按它当键查表。
+- `lane`：**泳道号**（只有横条有）。同一条跨天任务在它经过的每一天都拿到同一个道号，
+  客户端据此把横条排在固定的一行上，逐格拼起来才是连续的一条；
+  某天没有更靠前的道，那一道就空着。规则在 Core 的 `CalendarQuery`。
+- `laneCount`：这个月的横条一共用了几条道（道号从 0 起）。
+  客户端按它决定每格留多高的横条区——每格一样高，整张月历的横条才落在同一条基线上。
 
 ### 4.6 `tasks.gantt` → `GanttDTO`
 

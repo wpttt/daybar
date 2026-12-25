@@ -196,6 +196,7 @@ internal sealed class AgentCore
         {
             Month = monthStart.ToString("yyyy-MM"),
             Summary = new CalendarSummaryDTO { Pending = result.Pending, Overdue = result.Overdue },
+            LaneCount = result.LaneCount,
         };
         foreach (var day in result.Days)
         {
@@ -217,6 +218,7 @@ internal sealed class AgentCore
                     Task = ToDto(bar.Task),
                     From = LocalDate.DayKey(bar.From),
                     To = LocalDate.DayKey(bar.To),
+                    Lane = bar.Lane,
                 });
             }
             dto.Days.Add(dd);

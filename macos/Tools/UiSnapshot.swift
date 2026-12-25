@@ -105,8 +105,8 @@ struct UiSnapshotTool {
 
         // 全部任务
         render(AllTasksView(client: client,
-                            filterCategory: .constant("全部"),
-                            filterProject: .constant("全部"),
+                            filterCategory: .constant(AllTasksView.allValue),
+                            filterProject: .constant(AllTasksView.allValue),
                             showDone: .constant(true),
                             onEditTask: { _ in }),
                size: CGSize(width: 760, height: 460),
@@ -118,16 +118,22 @@ struct UiSnapshotTool {
         // ⚠️ 视图里的 .task 在离屏渲染时不会跑（render() 用 RunLoop 等布局，
         // RunLoop 不调度 MainActor），所以筛选结果必须在这里先拉好——
         // 否则拍到的是上一次 reloadAll 留下的「全部任务」。
-        await client.reloadSorted(category: "全部", project: "预算", includeDone: true)
+        //
+        // 项目名从实际数据里取，别写死：演示数据的项目名会变。
+        let someProject = client.tasks.compactMap { t -> String? in
+            let p = t.project?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return p.isEmpty ? nil : p
+        }.first ?? AllTasksView.allValue
+        await client.reloadSorted(category: AllTasksView.allValue, project: someProject, includeDone: true)
         render(AllTasksView(client: client,
-                            filterCategory: .constant("全部"),
-                            filterProject: .constant("预算"),
+                            filterCategory: .constant(AllTasksView.allValue),
+                            filterProject: .constant(someProject),
                             showDone: .constant(true),
                             onEditTask: { _ in }),
                size: CGSize(width: 760, height: 460),
                name: "alltasks-project",
                outDir: outDir)
-        await client.reloadSorted(category: "全部", project: "全部", includeDone: true)
+        await client.reloadSorted(category: AllTasksView.allValue, project: AllTasksView.allValue, includeDone: true)
 
         // 回顾与总结（时段选择 + 项目统计）
         render(ReviewView(client: client),

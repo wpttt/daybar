@@ -195,6 +195,9 @@ struct CalendarDTO: Codable {
     var summary: CalendarSummaryDTO = CalendarSummaryDTO()
     /// 有任务的日子。
     var days: [CalendarDayDTO] = []
+    /// 横条一共用了几条泳道（道号从 0 起）——每格留一样高的横条区，
+    /// 横条才能落在整张月历的同一条基线上。
+    var laneCount: Int = 0
 }
 
 /// 日历顶部的统计。
@@ -229,6 +232,9 @@ struct CalendarBarDTO: Codable, Identifiable {
     var task: TaskDTO
     var from: Int64 = 0
     var to: Int64 = 0
+    /// 泳道号：同一条跨天任务在它经过的每一天都拿到同一个道号，
+    /// 客户端据此把横条排在固定的一行上，跨格拼起来是直的。
+    var lane: Int = 0
 
     /// 同一天里一个任务只出现一段横条，用任务 id 当标识就够。
     var id: Int64 { task.id }
