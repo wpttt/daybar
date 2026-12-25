@@ -55,8 +55,8 @@ JSON 属性名是显式 camelCase（`IpcJson.Options` 的 `PropertyNamingPolicy 
 |---|---|---|
 | `tasks.list` | — | `TaskDTO[]` |
 | `tasks.grouped` | `{doneLimit?: int = 20, includeDone?: bool = true}` | `TaskGroupsDTO` |
-| `tasks.sorted` | `{category?: string = "全部", includeDone?: bool = true}` | `TaskListDTO` |
-| `tasks.stats` | — | `TaskStatsDTO` |
+| `tasks.sorted` | `{category?: string = "全部", project?: string = "全部", includeDone?: bool = true}` | `TaskListDTO` |
+| `tasks.stats` | `{days?: int}` | `TaskStatsDTO` |
 | `tasks.calendar` | `{month: "yyyy-MM"}` | `CalendarDTO` |
 | `tasks.gantt` | `{from: long, to: long}` | `GanttDTO` |
 | `tasks.add` | `{task: TaskDTO}` | 新任务 `id` |
@@ -137,12 +137,16 @@ JSON 属性名是显式 camelCase（`IpcJson.Options` 的 `PropertyNamingPolicy 
 ```
 
 - `category`：`"全部"` 或某个分类名。
+- `project`：`"全部"` 或某个项目名（项目名比对前先去掉两端空白）。
+  **分类与项目是二选一**：一条任务只属于一个项目，项目本身已经说明了分类，
+  两边同时生效结果必然为空——所以客户端选中一边时要清掉另一边。
+  缺省 = 不按项目筛（老客户端不受影响）。
 - `includeDone`：是否包含已完成的任务。
 - 排序规则（Core 的 `TaskQuery.Sorted`）：未完成 → 优先级高 → 有截止时间 → 截止时间由近到远 → id。
 
 ### 4.4 `tasks.stats` → `TaskStatsDTO`
 
-汇总统计：复盘页的 KPI / 近 7 天完成 / 分类占比 / 最近完成，
+汇总统计：复盘页的 KPI / 完成柱状图 / 分类占比 / 项目统计 / 最近完成，
 以及「已完成」页的列表、菜单栏的待办计数。
 
 ```json
@@ -152,16 +156,25 @@ JSON 属性名是显式 camelCase（`IpcJson.Options` 的 `PropertyNamingPolicy 
   "pendingCount": 7,
   "week": [ { "dayKey": 1733875200000, "count": 0 } ],
   "categories": [ { "name": "工作", "count": 5 } ],
+  "projects": [ { "name": "预算", "count": 3 }, { "name": "未填项目", "count": 1 } ],
   "done": [TaskDTO],
-  "recentDone": [TaskDTO]
+  "recentDone": [TaskDTO],
+  "rangeDays": 7
 }
 ```
 
-- `week`：最近 7 天（含今天），**从最早的一天排起**，最后一项是今天。
+- `days`（可选参数）：统计时段（天）。**缺省** = 不限时段、柱状图仍是 7 天（老行为）；
+  `0` = 全部时间（柱状图取最近 30 天）；`7` / `30` = 近 N 天（含今天）。
+  时段内的完成数、分类占比、项目统计、任务明细都按它过滤；
+  逾期与待办是**当前状态**，不随时段变。
+- `week`：柱状图逐日的完成数，**从最早的一天排起**，最后一项是今天。
   `dayKey` 是该自然日零点的 epoch 毫秒（客户端按它还原成 Date 来显示星期几）。
 - `categories`：固定分类在前（只列有数的），其余按名字（Ordinal）排在后面。
-- `done`：全部已完成的任务，按完成时刻倒序（没有完成时刻的老数据排最后）。
+- `projects`：按项目分组，**按数量倒序、同数按名字（Ordinal）**；
+  没填项目的任务归到「未填项目」。
+- `done`：已完成的任务，按完成时刻倒序（没有完成时刻的老数据排最后）。
 - `recentDone`：最近完成的 8 条（只含有完成时刻的）。
+- `rangeDays`：本次统计用的时段（0 = 全部时间）。
 - 规则在 Core 的 `TaskStats`。
 
 ### 4.5 `tasks.calendar` → `CalendarDTO`
@@ -221,6 +234,17 @@ id, uid, title, isDone, doneAt?
 其余 DTO（`SettingsDTO` / `SyncStatusDTO` / `ConflictDTO` / `QuickParseDTO` /
 `ReminderEventDTO` / `MetaDTO`）见 `src/DayBar.Agent/Ipc.cs`，
 对应 Swift 侧同名结构在 `macos/Sources/Shared/Models.swift`。
+
+### `SyncStatusDTO`
+
+```
+state, serverUrl?, account?, lastSyncAt?, lastError?, pendingOps?, authExpired
+```
+
+- `state`：`disabled` / `idle` / `syncing` / `offline` / `error`。
+- `authExpired`：最近一次失败是不是「登录已过期」（需要用户重新登录）。
+  它和一般错误要分开：一般错误等一会儿自己会好，登录过期必须重新登录，
+  界面只写「出错」会让人以为是程序坏了。客户端据此显示「重新登录」入口。
 
 ## 6. 小组件文件契约（不随 IPC 变）
 

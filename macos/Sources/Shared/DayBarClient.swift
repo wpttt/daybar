@@ -204,6 +204,11 @@ final class DayBarClient: ObservableObject {
 
     /// agent 的 socket 路径（agent 未沙盒化，与主程序共享真实家目录）
     static var socketPath: String {
+        // 离屏快照工具（macos/Tools）用 DAYBAR_SOCKET 指到另一个 agent，
+        // 这样可以对隔离的数据目录取证，不必动正在跑的那个。
+        if let override = ProcessInfo.processInfo.environment["DAYBAR_SOCKET"], !override.isEmpty {
+            return override
+        }
         let base = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/DayBar")
         return base.appendingPathComponent("agent.sock").path
