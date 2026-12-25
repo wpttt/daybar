@@ -93,7 +93,7 @@ public partial class App : Application
                 if (Environment.GetEnvironmentVariable("DAYBAR_SIDEBAR_CAL") == "1")
                     vm.Settings.SidebarCalendarMode = true;
 
-                // 4.0 云同步：启动即恢复会话（token 有效则进后台循环）；事件调度回 UI 线程。
+                // 4.0 云同步：服务先建好，会话恢复延后到窗口出现后，避免网络/存储等待挡住首屏。
                 SyncService? sync = null;
                 try
                 {
@@ -107,12 +107,11 @@ public partial class App : Application
                     });
                     sync.Events.ConflictOccurred += (entity, id, reason) =>
                         Dispatcher.UIThread.Post(() => Log.Info($"sync conflict: {entity}/{id} ({reason})"));
-                    sync.ResumeSession();
                 }
                 catch (Exception ex) { Log.Err("Sync", ex); }
 
                 var main = new MainWindow(vm);
-                var bar = new SidebarWindow(vm);
+                SidebarWindow? bar = null;
 
                 // 「跟随系统」时，系统外观一变就重新落地调色板与 Fluent 控件外观。
                 try
@@ -189,37 +188,59 @@ public partial class App : Application
                 { reminder = new ReminderService(vm, main.OpenTaskFromOutside); }
                 catch (Exception ex) { Log.Err("Reminder", ex); }
 
-                // 系统托盘：常驻条「关闭桌面常驻」后仍可从托盘图标重新启用。
-                try
-                {
-                    var trayMenu = new NativeMenu();
-                    var openItem = new NativeMenuItem("打开工作台");
-                    openItem.Click += (_, _) => RevealMain("日历");
-                    var showBar = new NativeMenuItem("启用桌面常驻");
-                    showBar.Click += (_, _) => bar.BarShow();
-                    var quickItem = new NativeMenuItem("快速录入");
-                    quickItem.Click += (_, _) => OpenQuickAdd();
-                    var quitItem = new NativeMenuItem("退出 DayBar");
-                    quitItem.Click += (_, _) => vm.Quit?.Invoke();
-                    trayMenu.Add(openItem);
-                    trayMenu.Add(quickItem);
-                    trayMenu.Add(showBar);
-                    trayMenu.Add(new NativeMenuItemSeparator());
-                    trayMenu.Add(quitItem);
-                    var tray = new TrayIcon
-                    {
-                        Icon = Logo.Icon,
-                        ToolTipText = "DayBar 桌面日历",
-                        Menu = trayMenu,
-                    };
-                    tray.Clicked += (_, _) => RevealMain(null);
-                    TrayIcon.SetIcons(this, new TrayIcons { tray });
-                }
-                catch (Exception ex) { Log.Err("Tray", ex); }
-
                 desktop.MainWindow = main;
                 main.Show();
-                bar.Show();
+
+                // 首帧先只显示空壳；内容、常驻条、同步和托盘按 Background 队列依次补齐。
+                // 这样窗口出现前不必等整页构建、Logo 解码和 SidebarWindow 构造。
+                Dispatcher.UIThread.Post(() =>
+                {
+                    try
+                    { main.RenderNow(); }
+                    catch (Exception ex) { Log.Err("Content", ex); }
+                }, DispatcherPriority.Background);
+                Dispatcher.UIThread.Post(() =>
+                {
+                    try
+                    {
+                        bar = new SidebarWindow(vm);
+                        bar.Show();
+                    }
+                    catch (Exception ex) { Log.Err("Sidebar", ex); }
+                    try
+                    { sync?.ResumeSession(); }
+                    catch (Exception ex) { Log.Err("Sync", ex); }
+                }, DispatcherPriority.Background);
+                Dispatcher.UIThread.Post(() =>
+                {
+                    // 系统托盘：常驻条「关闭桌面常驻」后仍可从托盘图标重新启用。
+                    try
+                    {
+                        var trayMenu = new NativeMenu();
+                        var openItem = new NativeMenuItem("打开工作台");
+                        openItem.Click += (_, _) => RevealMain("日历");
+                        var showBar = new NativeMenuItem("启用桌面常驻");
+                        showBar.Click += (_, _) => bar?.BarShow();
+                        var quickItem = new NativeMenuItem("快速录入");
+                        quickItem.Click += (_, _) => OpenQuickAdd();
+                        var quitItem = new NativeMenuItem("退出 DayBar");
+                        quitItem.Click += (_, _) => vm.Quit?.Invoke();
+                        trayMenu.Add(openItem);
+                        trayMenu.Add(quickItem);
+                        trayMenu.Add(showBar);
+                        trayMenu.Add(new NativeMenuItemSeparator());
+                        trayMenu.Add(quitItem);
+                        var tray = new TrayIcon
+                        {
+                            Icon = Logo.Icon,
+                            ToolTipText = "DayBar 桌面日历",
+                            Menu = trayMenu,
+                        };
+                        tray.Clicked += (_, _) => RevealMain(null);
+                        TrayIcon.SetIcons(this, new TrayIcons { tray });
+                    }
+                    catch (Exception ex) { Log.Err("Tray", ex); }
+                }, DispatcherPriority.Background);
 
                 if (Environment.GetEnvironmentVariable("DAYBAR_QUICKADD") == "1")
                     Avalonia.Threading.Dispatcher.UIThread.Post(OpenQuickAdd);
