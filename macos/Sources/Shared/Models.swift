@@ -259,13 +259,18 @@ struct GanttRowDTO: Codable {
 // MARK: - 同步状态
 
 struct SyncStatusDTO: Codable {
-    /// disabled / idle / syncing / error / conflict
+    /// disabled / idle / syncing / offline / error
     var state: String
     var serverUrl: String?
     var account: String?
     var lastSyncAt: Int64?
     var lastError: String?
     var pendingOps: Int?
+    /// 最近一次失败是不是「登录已过期」（需要用户重新登录）。
+    ///
+    /// 单独标出来是为了和一般错误区分开：一般错误等一会儿自己会好，
+    /// 登录过期必须重新登录，界面只写「出错」会让人以为是程序坏了。
+    var authExpired: Bool = false
 }
 
 struct ConflictDTO: Codable, Identifiable {

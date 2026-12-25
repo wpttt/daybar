@@ -332,14 +332,17 @@ public class MainWindow : Window
     private Control BuildSyncBadge()
     {
         var status = _vm.Sync?.Status ?? SyncStatus.Disabled;
-        var (icon, text) = status switch
-        {
-            SyncStatus.Idle => ("云勾", "已同步"),
-            SyncStatus.Syncing => ("同步", "同步中"),
-            SyncStatus.Offline => ("云离线", "离线"),
-            SyncStatus.Error => ("警告", "同步出错"),
-            _ => ("云", "未登录"),
-        };
+        // 登录已过期单独说：它要用户重新登录，不是「同步出错」。
+        var (icon, text) = _vm.Sync?.AuthExpired == true
+            ? ("警告", "登录已过期")
+            : status switch
+            {
+                SyncStatus.Idle => ("云勾", "已同步"),
+                SyncStatus.Syncing => ("同步", "同步中"),
+                SyncStatus.Offline => ("云离线", "离线"),
+                SyncStatus.Error => ("警告", "同步出错"),
+                _ => ("云", "未登录"),
+            };
         var row = new StackPanel
         {
             Orientation = Orientation.Horizontal,

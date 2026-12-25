@@ -94,6 +94,8 @@ internal sealed class SyncStatusDTO
     [JsonPropertyName("lastSyncAt")] public long? LastSyncAt { get; set; }
     [JsonPropertyName("lastError")] public string? LastError { get; set; }
     [JsonPropertyName("pendingOps")] public int? PendingOps { get; set; }
+    /// <summary>最近一次失败是不是「登录已过期」（需要用户重新登录）。</summary>
+    [JsonPropertyName("authExpired")] public bool AuthExpired { get; set; }
 }
 
 /// <summary>与 Swift 侧 ConflictDTO 对应。</summary>

@@ -42,6 +42,8 @@ public class SyncService : IDisposable
     private CancellationTokenSource? _cts;
     private Task? _loop;
     private readonly object _gate = new();
+    /// <summary>同步循环的代数：旧循环收尾时若发现代数变了，就别去动新一代的状态。</summary>
+    private int _generation;
     private string _token = "";
     private string _serverUrl = "";
     private DateTime _tokenExpires = DateTime.MinValue;
@@ -60,6 +62,14 @@ public class SyncService : IDisposable
 
     /// <summary>最近一次同步失败的原因（成功时清空）。</summary>
     public string? LastError { get; private set; }
+
+    /// <summary>
+    /// 最近一次失败是不是「登录已过期」（需要用户重新登录）。
+    ///
+    /// 单独标出来是因为它和一般错误不一样：一般错误等一会儿自己会好，
+    /// 登录过期必须用户重新登录，界面只说「出错」会让人以为是程序坏了。
+    /// </summary>
+    public bool AuthExpired { get; private set; }
 
     /// <summary>待推送的本地操作数（outbox 积压量）。</summary>
     public int PendingOps() => _sync.OutboxCount();
@@ -80,7 +90,14 @@ public class SyncService : IDisposable
 
     /* ---------------- 账号与会话 ---------------- */
 
-    public bool IsLoggedIn => _sync.LoadAccount() is not null;
+    /// <summary>
+    /// 是否处于「已登录且会话可用」状态。
+    ///
+    /// 只看账号行是不够的：token 过期时账号行还在（邮箱还在，好让界面显示是谁），
+    /// 但会话已经不能用了 —— 这时候界面必须给「登录」按钮，而不是
+    /// 「立即同步 / 退出登录」——否则用户看到「登录已过期」却没法重新登录。
+    /// </summary>
+    public bool IsLoggedIn => _sync.LoadAccount() is not null && !string.IsNullOrEmpty(_token);
 
     /// <summary>注册（邮箱、密码、可选昵称与邀请码）。成功即视为登录并启动同步。</summary>
     public async Task<AuthResult> RegisterAsync(string serverUrl, string email, string password, string? displayName, string? inviteCode, CancellationToken ct = default)
@@ -167,6 +184,13 @@ public class SyncService : IDisposable
             Token = token,
             ExpiresAt = exp,
         });
+
+        // 重新登录 = 旧的那条「登录已过期」提示作废。
+        // 不清的话，设置页会一边显示新会话的状态、一边挂着上一次的红色报错。
+        LastError = null;
+        AuthExpired = false;
+        // 新 token 立刻生效：把后台循环叫醒，别等它自己退避到下一轮。
+        RequestSoon();
     }
 
     public async Task LogoutAsync()
@@ -197,12 +221,23 @@ public class SyncService : IDisposable
         _token = account.Token;
         _serverUrl = meta.ServerUrl ?? "";
         _tokenExpires = DateTimeOffset.FromUnixTimeSeconds(account.ExpiresAt).LocalDateTime;
-        if (string.IsNullOrEmpty(_serverUrl) || account.ExpiresAt <= DateTimeOffset.Now.ToUnixTimeSeconds())
+        if (string.IsNullOrEmpty(_serverUrl))
         {
-            // token 过期/服务器信息缺失：需要用户重新登录，不进循环以免反复 401。
+            // 服务器信息缺失：没法同步，也不该反复去请求（会一直 401）。
             _token = "";
             _tokenExpires = DateTime.MinValue;
             _events.RaiseStatus(SyncStatus.Disabled);
+            return;
+        }
+        if (account.ExpiresAt <= DateTimeOffset.Now.ToUnixTimeSeconds())
+        {
+            // token 已过期：需要用户重新登录。不进循环，免得反复 401；
+            // 但状态要说清楚是「登录过期」，不是「出错」—— 否则用户以为程序坏了。
+            _token = "";
+            _tokenExpires = DateTime.MinValue;
+            LastError = "登录已过期";
+            AuthExpired = true;
+            _events.RaiseStatus(SyncStatus.Error);
             return;
         }
         StartLoop();
@@ -228,9 +263,10 @@ public class SyncService : IDisposable
             if (_running || !BackgroundSyncEnabled)
                 return;
             _running = true;
+            var gen = ++_generation;
             _cts = new CancellationTokenSource();
             var ct = _cts.Token;
-            _loop = Task.Run(() => SyncLoop(ct));
+            _loop = Task.Run(() => SyncLoop(ct, gen));
         }
     }
 
@@ -267,38 +303,65 @@ public class SyncService : IDisposable
         await Task.WhenAny(loop, Task.Delay(TimeSpan.FromSeconds(3)));
     }
 
-    private async Task SyncLoop(CancellationToken ct)
+    private async Task SyncLoop(CancellationToken ct, int gen)
     {
-        _events.RaiseStatus(SyncStatus.Idle);
-        var backoff = PullIntervalMs;
-        while (!ct.IsCancellationRequested && !string.IsNullOrEmpty(_token))
+        try
         {
-            _syncRequested = false;
-            var ok = false;
-            try
+            _events.RaiseStatus(SyncStatus.Idle);
+            var backoff = PullIntervalMs;
+            while (!ct.IsCancellationRequested && !string.IsNullOrEmpty(_token))
             {
-                await SyncNowAsync(ct);
-                ok = true;
-                LastSyncAt = DateTime.Now;
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (AuthExpiredException)
-            {
-                break; // 状态已由 SyncNowAsync 置 Error，等待用户重新登录
-            }
-            catch (Exception ex)
-            {
-                Log.Err("SyncLoop", ex); // Offline/Error 已由 SyncNowAsync 按异常类型设置
-            }
+                _syncRequested = false;
+                var ok = false;
+                try
+                {
+                    await SyncNowAsync(ct);
+                    ok = true;
+                    LastSyncAt = DateTime.Now;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (AuthExpiredException)
+                {
+                    // 登录过期：**不退出循环**，退避后重试。
+                    //
+                    // 以前这里直接 break，循环一死就再也起不来：
+                    // 状态永远停在「出错 / 登录已过期」，用户重新登录也救不回来
+                    // （旧循环退出时没把「正在运行」标记清掉，StartLoop 直接返回）。
+                    // 表现就是「任务其实已经同步上去了，设置页却一直报登录过期」。
+                    //
+                    // 现在留在循环里：用户重新登录换了 token，下一轮自动恢复；
+                    // 还没登录的话，退避到 5 分钟一次，不会把服务器打爆。
+                }
+                catch (Exception ex)
+                {
+                    Log.Err("SyncLoop", ex); // Offline/Error 已由 SyncNowAsync 按异常类型设置
+                }
 
-            var wait = ok ? PullIntervalMs : backoff;
-            if (!ok)
-                backoff = Math.Min(backoff * 2, MaxBackoffMs);
-            if (!await WaitAsync(wait, ct))
-                break;
+                var wait = ok ? PullIntervalMs : backoff;
+                if (!ok)
+                    backoff = Math.Min(backoff * 2, MaxBackoffMs);
+                if (!await WaitAsync(wait, ct))
+                    break;
+            }
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                // 只清理自己这一代：中途若已被重新启动过（代数变了），
+                // 别把新循环的状态抹掉。
+                if (gen == _generation)
+                {
+                    // 循环退出后必须把「正在运行」清掉：不清的话 StartLoop 会认为
+                    // 「还在跑」而直接返回，之后再也没法重新启动同步。
+                    _running = false;
+                    _loop = null;
+                    _cts = null;
+                }
+            }
         }
     }
 
@@ -320,17 +383,33 @@ public class SyncService : IDisposable
     /// <summary>本地写入后请求尽快同步（等待循环的 1 秒粒度天然合并抖动）。</summary>
     public void RequestSoon() => _syncRequested = true;
 
+    /// <summary>
+    /// 「立即同步」：把后台循环叫醒；循环已经退出（取消过 / 重新登录过）就重新拉起。
+    ///
+    /// 和 <see cref="RequestSoon"/> 的区别：那个只是「下次循环捎带一下」，
+    /// 这个必须保证**现在**就有一轮同步在跑——用户点了按钮就该看到反应。
+    /// </summary>
+    public void RequestNow()
+    {
+        _syncRequested = true;
+        StartLoop();
+    }
+
     /// <summary>单周期：push（逐批确认）→ pull（应用变更并推进游标）；首次同步先拉后推。</summary>
     public async Task SyncNowAsync(CancellationToken ct = default)
     {
         if (string.IsNullOrEmpty(_token) || string.IsNullOrEmpty(_serverUrl))
             throw new InvalidOperationException("未登录或未配置服务器。");
-        if (_tokenExpires <= DateTime.Now)
-            throw new AuthExpiredException();
 
         await _syncGate.WaitAsync(ct);
         try
         {
+            // token 在本机看来已过期：和服务器回 401 一视同仁（状态 + 提示）。
+            // 这个检查以前放在 try 外面，抛出去时状态纹丝不动——
+            // 界面只看到一个没有解释的「出错」。
+            if (_tokenExpires <= DateTime.Now)
+                throw new AuthExpiredException();
+
             _events.RaiseStatus(SyncStatus.Syncing);
             // 首次同步（cursor==0）：先拉 → 引导登记 → 推。本地旧数据若直推（base=0）会撞服务器
             // 已存在实体被判冲突归档；先拉可让已在服务器的实体拿到当前版本再推（服务器胜出），
@@ -347,11 +426,13 @@ public class SyncService : IDisposable
                 await PullApplyAsync(ct);
             }
             LastError = null;
+            AuthExpired = false;
             _events.RaiseStatus(SyncStatus.Idle);
         }
         catch (AuthExpiredException ex)
         {
             LastError = ex.Message;
+            AuthExpired = true;
             _events.RaiseStatus(SyncStatus.Error);
             throw;
         }

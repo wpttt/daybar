@@ -442,6 +442,7 @@ internal sealed class AgentCore
             LastSyncAt = IpcJson.Ms(_sync.LastSyncAt),
             LastError = _sync.LastError,
             PendingOps = _sync.PendingOps(),
+            AuthExpired = _sync.AuthExpired,
         };
     }
 
@@ -488,7 +489,8 @@ internal sealed class AgentCore
 
     private IpcResponse SyncNow()
     {
-        _sync.RequestSoon();
+        // 「立即同步」：循环还活着就把它叫醒；已经退出（比如取消过）就重新拉起。
+        _sync.RequestNow();
         return Ok(true);
     }
 
