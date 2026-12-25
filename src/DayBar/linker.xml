@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Windows NativeAOT 裁剪时的保留清单。
+  Windows NativeAOT 裁剪保留清单（目前为空）。
 
   同步协议的 JSON 已改为源生成（DayBar.Core/Services/SyncJsonContext.cs），
-  不再需要保留 System.Text.Json 的反射解析器或 DayBar.Core 的 DTO 类型。
+  不需要保留 System.Text.Json 的反射解析器或 DayBar.Core 的 DTO 类型。
 
   Velopack 的 VelopackApp 钩子是静态引用，裁剪器会按可达性保留；
   不要再整体保留 Velopack：其中 Windows.Shortcuts / ShellLink 不被 DayBar 使用，
   整体保留会把它的 COM 类构造函数带进 NativeAOT 编译，触发 IL3053 警告。
 
-  DayBar 应用自身仍整体保留：XAML 编译产物之外仍可能有按名解析的类型。
+  DayBar 自身也不再整体保留：App.axaml 已被 Avalonia XAML 编译器改写为
+  App.Initialize() 里对 !XamlIlPopulateTrampoline 的静态调用，源码中仅有的
+  反射用法（Logo 资源、版本号）只依赖静态类型，没有按名解析的类型。
+  如果以后引入反射绑定、Activator 或按名字加载 XAML，再在这里补回最小保留项。
   注意：item 名必须是 TrimmerRootDescriptor；描述文件里要写 <type preserve="all">。
 -->
 <linker>
-  <assembly fullname="DayBar">
-    <type fullname="*" preserve="all" />
-  </assembly>
 </linker>

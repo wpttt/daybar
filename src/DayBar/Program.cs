@@ -26,5 +26,11 @@ internal static class Program
     public static AppBuilder BuildAvaloniaApp() =>
         AppBuilder.Configure<App>()
             .UsePlatformDetect()
+            // 不走 ANGLE：发布产物据此剔除 av_libglesv2.dll（5.4MB）。优先系统 OpenGL（WGL）GPU 渲染，
+            // 驱动不支持 OpenGL 4.0/3.2 的机器退回软件渲染；两种模式都不需要 ANGLE。
+            .With(new Win32PlatformOptions
+            {
+                RenderingMode = new[] { Win32RenderingMode.Wgl, Win32RenderingMode.Software },
+            })
             .LogToTrace();
 }
