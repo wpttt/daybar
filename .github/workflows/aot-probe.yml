@@ -1,0 +1,113 @@
+name: AOT Probe
+
+# 一次性实验：在同一个 runner 上对比 当前裁剪发布 / NativeAOT 默认 / NativeAOT Size 优化。
+# 只在 build/win-aot-probe 分支推送或手动触发时运行，不影响正式发布与 PR 检查。
+on:
+  workflow_dispatch:
+  push:
+    branches: [build/win-aot-probe]
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  AVALONIA_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  aot-probe:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Show dotnet info
+        run: dotnet --info
+
+      - name: Prepare directories
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path artifacts/aot-probe/logs | Out-Null
+
+      - name: Publish baseline (current settings)
+        id: baseline
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          dotnet restore src/DayBar/DayBar.csproj --locked-mode *> artifacts/aot-probe/logs/baseline-restore.log
+          if ($LASTEXITCODE -ne 0) { Get-Content artifacts/aot-probe/logs/baseline-restore.log -Tail 60; exit $LASTEXITCODE }
+          dotnet publish src/DayBar/DayBar.csproj -c Release --no-restore -o artifacts/aot-probe/baseline *> artifacts/aot-probe/logs/baseline-publish.log
+          if ($LASTEXITCODE -ne 0) { Get-Content artifacts/aot-probe/logs/baseline-publish.log -Tail 60; exit $LASTEXITCODE }
+          Get-Content artifacts/aot-probe/logs/baseline-publish.log -Tail 5
+
+      - name: Seed data with baseline
+        if: steps.baseline.outcome == 'success'
+        shell: pwsh
+        run: |
+          $root = Join-Path (Get-Location) 'artifacts/aot-probe'
+          $data = Join-Path $root 'data'
+          Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue
+          $env:DAYBAR_DATA_DIR = $data
+          $p = Start-Process -FilePath (Join-Path $root 'baseline/DayBar.exe') -PassThru
+          Start-Sleep -Seconds 8
+          if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit(5000) | Out-Null }
+          Remove-Item Env:DAYBAR_DATA_DIR
+          Get-ChildItem -LiteralPath $data -Recurse -File -ErrorAction SilentlyContinue | Select-Object FullName, Length
+
+      - name: Publish AOT default
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue src/DayBar/obj, src/DayBar/bin, src/DayBar.Core/obj, src/DayBar.Core/bin
+          dotnet publish src/DayBar/DayBar.csproj -c Release -r win-x64 -p:PublishAot=true -o artifacts/aot-probe/aot *> artifacts/aot-probe/logs/aot-publish.log
+          if ($LASTEXITCODE -ne 0) { Get-Content artifacts/aot-probe/logs/aot-publish.log -Tail 80; exit $LASTEXITCODE }
+          Get-Content artifacts/aot-probe/logs/aot-publish.log -Tail 5
+
+      - name: Publish AOT size
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue src/DayBar/obj, src/DayBar/bin, src/DayBar.Core/obj, src/DayBar.Core/bin
+          dotnet publish src/DayBar/DayBar.csproj -c Release -r win-x64 -p:PublishAot=true -p:IlcOptimizationPreference=Size -p:EventSourceSupport=false -p:StackTraceSupport=false -o artifacts/aot-probe/aot-size *> artifacts/aot-probe/logs/aot-size-publish.log
+          if ($LASTEXITCODE -ne 0) { Get-Content artifacts/aot-probe/logs/aot-size-publish.log -Tail 80; exit $LASTEXITCODE }
+          Get-Content artifacts/aot-probe/logs/aot-size-publish.log -Tail 5
+
+      - name: Measure startup
+        if: always()
+        shell: pwsh
+        run: |
+          $root = Join-Path (Get-Location) 'artifacts/aot-probe'
+          $data = Join-Path $root 'data'
+          New-Item -ItemType Directory -Force -Path (Join-Path $root 'results') | Out-Null
+          foreach ($v in @('baseline', 'aot', 'aot-size')) {
+            $exe = Join-Path $root "$v/DayBar.exe"
+            if (-not (Test-Path -LiteralPath $exe)) { Write-Host "SKIP $v (no exe)"; continue }
+            Write-Host "=== measuring $v ==="
+            & ./tools/aot-probe/measure-startup.ps1 -Exe $exe -DataDir $data -Label $v -Warmup 2 -Runs 5 -SettleMs 2500 -OutJson (Join-Path $root "results/$v.json")
+          }
+
+      - name: Summarize
+        if: always()
+        shell: pwsh
+        run: ./tools/aot-probe/summarize.ps1 -Root artifacts/aot-probe -SummaryJson artifacts/aot-probe/results/summary.json -MarkdownOut artifacts/aot-probe/results/summary.md
+
+      - name: Write job summary
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path artifacts/aot-probe/results/summary.md) {
+            Get-Content -Raw artifacts/aot-probe/results/summary.md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DayBar-aot-probe
+          path: |
+            artifacts/aot-probe/results/**
+            artifacts/aot-probe/logs/**
+          retention-days: 7
