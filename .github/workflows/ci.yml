@@ -96,6 +96,25 @@ jobs:
             macos/Sources/Widget/*.swift
       - name: Build the .app bundle
         run: ./macos/build.sh artifacts/macos
+      - name: Verify the SDK stamp requests the modern appearance
+        run: |
+          set -euo pipefail
+          # macOS 画哪一套外观，看的是二进制 LC_BUILD_VERSION 里记的 SDK 版本，
+          # 与运行中的系统版本无关：标记 >= 26 才有 macOS 26 (Tahoe) 起的
+          # Liquid Glass 新外观，< 26 一律老外观（哪怕系统是 macOS 27）。
+          stamp="$(otool -l artifacts/macos/DayBar.app/Contents/MacOS/DayBar \
+            | awk '/LC_BUILD_VERSION/{seen=1} seen && $1=="sdk"{print $2; exit}')"
+          echo "产物 SDK 标记：${stamp}"
+          awk -v s="${stamp}" 'BEGIN{exit !(s+0 >= 26)}' \
+            || { echo "标记 ${stamp} < 26，macOS 26/27 的用户拿到的还是老外观"; exit 1; }
+          # 但编译时必须用老 SDK：新 SDK（26.5）编译出的包引用了 macOS 14/15/16
+          # 上根本不存在的 SwiftUI / stdlib 符号，装到老系统上直接起不来，
+          # 那种包不能发给老用户。
+          grep -q '^compiled_sdk=' artifacts/macos/build-info.txt \
+            || { echo "缺少 build-info.txt"; exit 1; }
+          awk -F= '/^compiled_sdk=/{ found=1; if ($2+0 >= 26) { print "编译 SDK 过高：" $2; bad=1 } }
+                   END { exit (found && !bad) ? 0 : 1 }' artifacts/macos/build-info.txt
+          echo "编译 SDK 够老，可以发给 macOS 14~25 的用户"
       - name: Verify the widget extension is registered
         run: |
           # 免签名的 appex 也必须能被 PlugInKit 接受，否则小组件在桌面上出不来
