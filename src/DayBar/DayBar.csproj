@@ -27,6 +27,8 @@
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <!-- DayBar.Core 的 pdb 不随引用复制到发布目录（NativeAOT 产物里只有 exe 和原生依赖）。 -->
+    <AllowedReferenceRelatedFileExtensions>none</AllowedReferenceRelatedFileExtensions>
     <AssemblyName>DayBar</AssemblyName>
     <RootNamespace>DayBar</RootNamespace>
     <ApplicationIcon>Assets\logo.ico</ApplicationIcon>
@@ -52,9 +54,16 @@
     <PackageReference Include="Avalonia" Version="11.3.23" />
     <PackageReference Include="Avalonia.Desktop" Version="11.3.23" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.23" />
-    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.23" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
     <PackageReference Include="Velopack" Version="1.2.161" />
   </ItemGroup>
+
+  <!--
+    Program.cs 固定使用 WGL/软件渲染，不再加载 ANGLE；发布后剔除它带来的原生库（5.4MB）。
+    Avalonia.Angle.Windows.Natives 是 Avalonia.Win32 的传递依赖，项目文件里没有直接的 PackageReference 可摘。
+  -->
+  <Target Name="RemoveUnusedAngleNativeAsset" AfterTargets="Publish">
+    <Delete Files="$(PublishDir)av_libglesv2.dll" Condition="Exists('$(PublishDir)av_libglesv2.dll')" />
+  </Target>
 
 </Project>

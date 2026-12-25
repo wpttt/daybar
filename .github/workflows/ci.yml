@@ -52,6 +52,10 @@ jobs:
               throw "NativeAOT publish must not contain managed runtime file: $file"
             }
           }
+          # Program.cs 固定 WGL/软件渲染，ANGLE 原生库应在发布时被剔除
+          if (Test-Path "artifacts/publish/win-x64/av_libglesv2.dll") {
+            throw "ANGLE native library must not be published (WGL/Software rendering only)"
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: DayBar-win-x64
