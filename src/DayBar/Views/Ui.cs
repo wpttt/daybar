@@ -182,6 +182,45 @@ public static class Ui
                 VerticalAlignment = VerticalAlignment.Center,
             };
         }
+
+        // 「信息」：圆环 + 居中实心圆点（对应 macOS info.circle，说明图标用它更清晰）。
+        if (kind == "信息")
+        {
+            var boxPx = Palette.F(size) * 1.32;
+            var ringUnit = 24.0 / Math.Max(1, boxPx);
+            var ring = new Path
+            {
+                Data = Geometry.Parse("M12 3 A9 9 0 0 1 12 21 A9 9 0 0 1 12 3 Z"),
+                Stroke = new SolidColorBrush(color),
+                StrokeThickness = thickness * ringUnit * 1.28,
+                StrokeJoin = PenLineJoin.Round,
+                StrokeLineCap = PenLineCap.Round,
+                Fill = null,
+                Stretch = Stretch.None,
+                Width = 24,
+                Height = 24,
+            };
+            var dot = new Ellipse
+            {
+                Width = Palette.F(size) * 0.75,
+                Height = Palette.F(size) * 0.75,
+                Fill = new SolidColorBrush(color),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            return new Viewbox
+            {
+                Width = boxPx,
+                Height = boxPx,
+                Stretch = Stretch.Uniform,
+                Child = new Grid
+                {
+                    Children = { ring, dot },
+                },
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+        }
         var data = kind switch
         {
             "日历" => "M6.5 5 H17.5 A2.5 2.5 0 0 1 20 7.5 V17.5 A2.5 2.5 0 0 1 17.5 20 H6.5 A2.5 2.5 0 0 1 4 17.5 V7.5 A2.5 2.5 0 0 1 6.5 5 Z M4 10 H20 M8 2.5 V7 M16 2.5 V7",

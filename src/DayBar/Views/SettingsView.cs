@@ -66,7 +66,7 @@ public static class SettingsView
 
     private static Control AppearanceCard(MainViewModel vm)
     {
-        var body = new StackPanel { Spacing = Palette.F(12) };
+        var body = new StackPanel { Spacing = Palette.F(10) };
 
         var mode = vm.Settings.ThemeMode;
         var themeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(8) };
@@ -144,7 +144,7 @@ public static class SettingsView
 
     private static Control SidebarCard(MainViewModel vm)
     {
-        var body = new StackPanel { Spacing = Palette.F(12) };
+        var body = new StackPanel { Spacing = Palette.F(10) };
 
         var gapVal = Kit.Text($"{vm.Settings.SidebarRowGap:0}", 12, Palette.Accent, FontWeight.SemiBold);
         var gap = new Slider
@@ -513,7 +513,7 @@ public static class SettingsView
         };
         var b = new Border
         {
-            Child = Ui.Icon("提示", Palette.Text3, 10, 1.5),
+            Child = Ui.Icon("信息", Palette.Text3, 10, 1.5),
             Padding = new Thickness(Palette.F(3)),
             Background = Brushes.Transparent,
             VerticalAlignment = VerticalAlignment.Center,
@@ -543,21 +543,34 @@ public static class SettingsView
         return t;
     }
 
-    /// <summary>macOS sliderRow：标签 + 说明图标位 + 260 宽滑块 + 56 宽 accent 数值读数。</summary>
+    /// <summary>macOS sliderRow：标签（+说明图标）固定 72 宽，再接 260 宽滑块 + 56 宽 accent 读数。</summary>
     private static Control SliderRow(string label, Slider slider, TextBlock display, string? info = null)
     {
         slider.Width = Palette.F(260);
         slider.VerticalAlignment = VerticalAlignment.Center;
         display.Width = Palette.F(56);
         display.HorizontalAlignment = HorizontalAlignment.Left;
-        // 说明图标占固定一列：没有说明的行留空，滑块仍然对齐。
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto,Auto") };
-        grid.Children.Add(Label(label));
+        // 标签与说明图标合成固定 72 宽的一格，避免图标被挤到标签同一列造成重叠。
+        var labelBox = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = Palette.F(4),
+            Width = Palette.F(72),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        labelBox.Children.Add(Kit.Text(label, 11, Palette.Text3));
         if (!string.IsNullOrEmpty(info))
-            grid.Children.Add(Info(info!));
-        Grid.SetColumn(slider, 2);
+        {
+            var icon = Info(info!);
+            icon.VerticalAlignment = VerticalAlignment.Center;
+            labelBox.Children.Add(icon);
+        }
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto"), ColumnSpacing = Palette.F(12) };
+        Grid.SetColumn(labelBox, 0);
+        grid.Children.Add(labelBox);
+        Grid.SetColumn(slider, 1);
         grid.Children.Add(slider);
-        Grid.SetColumn(display, 3);
+        Grid.SetColumn(display, 2);
         grid.Children.Add(display);
         return grid;
     }

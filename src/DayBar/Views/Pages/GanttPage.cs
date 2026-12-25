@@ -134,6 +134,11 @@ public static class GanttPage
         grid.Children.Add(topBar);
         grid.Children.Add(canvas);
 
-        return Kit.Panel(grid, pad: 0, radius: 12);
+        // 与任务/已完成/日历页一致：整页就是纯背景 Border，不套卡片（卡片会多出一圈圆角）。
+        return new Border
+        {
+            Background = Palette.B(Palette.Bg),
+            Child = grid,
+        };
     }
 }
