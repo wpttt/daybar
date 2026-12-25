@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using DayBar.Models;
 
 namespace DayBar.Services;
@@ -40,11 +41,6 @@ public class ServerSubtaskDto
 
 public static class SyncJson
 {
-    private static readonly JsonSerializerOptions Options = new()
-    {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    };
-
     /// <summary>
     /// 账号级设置键（跨设备同步）。只放「换了设备也应该一致」的偏好。
     /// 外观类键一律不在此列：它们属于设备级设置，见 <see cref="LocalOnlySettings"/>。
@@ -71,15 +67,22 @@ public static class SyncJson
     /// <summary>生成同步 UUID（hex 32，与服务端 crypto 风格一致）。</summary>
     public static string NewUid() => Guid.NewGuid().ToString("N");
 
-    public static string Serialize<T>(T value) => JsonSerializer.Serialize(value, Options);
+    public static string Serialize<T>(T value) => JsonSerializer.Serialize(value, TypeInfo<T>());
 
     public static T? Deserialize<T>(string json) where T : class
-        => string.IsNullOrEmpty(json) ? null : JsonSerializer.Deserialize<T>(json, Options);
+        => string.IsNullOrEmpty(json) ? null : JsonSerializer.Deserialize(json, TypeInfo<T>());
 
     public static T? FromElement<T>(JsonElement? element) where T : class
         => element is null || element.Value.ValueKind == JsonValueKind.Null
             ? null
-            : element.Value.Deserialize<T>(Options);
+            : JsonSerializer.Deserialize(element.Value, TypeInfo<T>());
+
+    /// <summary>把已注册类型的值转成 JsonElement（构建推送请求体用）。</summary>
+    public static JsonElement ToElement<T>(T value) => JsonSerializer.SerializeToElement(value, TypeInfo<T>());
+
+    private static JsonTypeInfo<T> TypeInfo<T>()
+        => SyncJsonContext.Default.GetTypeInfo(typeof(T)) as JsonTypeInfo<T>
+            ?? throw new NotSupportedException($"同步 JSON 未注册类型：{typeof(T).Name}");
 
     /// <summary>本地模型 → 服务器 DTO（日期用 "o" 往返格式字符串）。可选覆盖子任务列表（快照以数据库为准时使用）。</summary>
     public static ServerTaskDto ToDto(TaskItem t, List<Subtask>? overrideSubtasks = null)
