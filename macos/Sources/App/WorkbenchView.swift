@@ -12,8 +12,8 @@ struct WorkbenchView: View {
     /// 带时分秒的话「今天下午」比「今天 0 点」大，当天任务一条都匹配不上。
     @State private var selectedDate = Calendar.current.startOfDay(for: Date())
     @State private var rangeStart = Date()
-    @State private var filterCategory = "全部"
-    @State private var filterProject = "全部"
+    @State private var filterCategory = AllTasksView.allValue
+    @State private var filterProject = AllTasksView.allValue
     @State private var showDone = false
 
     @State private var editorTarget: EditorTarget?
