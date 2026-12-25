@@ -35,15 +35,21 @@ jobs:
       - name: Check known vulnerabilities
         shell: pwsh
         run: ./tools/check_vulnerabilities.ps1 -Solution DayBar.sln
-      - name: Publish self-contained win-x64
-        run: dotnet publish src/DayBar/DayBar.csproj -c Release --no-restore -o artifacts/publish/win-x64
-      - name: Verify self-contained runtime files
+      - name: Publish NativeAOT win-x64
+        run: dotnet publish src/DayBar/DayBar.csproj -c Release --no-restore -p:TreatWarningsAsErrors=true -o artifacts/publish/win-x64
+      - name: Verify NativeAOT output
         shell: pwsh
         run: |
-          $required = 'DayBar.exe', 'DayBar.dll', 'hostfxr.dll', 'hostpolicy.dll', 'coreclr.dll', 'e_sqlite3.dll'
+          $required = 'DayBar.exe', 'e_sqlite3.dll'
           foreach ($file in $required) {
             if (-not (Test-Path "artifacts/publish/win-x64/$file" -PathType Leaf)) {
               throw "Missing publish dependency: $file"
+            }
+          }
+          $managed = 'DayBar.dll', 'hostfxr.dll', 'hostpolicy.dll', 'coreclr.dll'
+          foreach ($file in $managed) {
+            if (Test-Path "artifacts/publish/win-x64/$file") {
+              throw "NativeAOT publish must not contain managed runtime file: $file"
             }
           }
       - uses: actions/upload-artifact@v4

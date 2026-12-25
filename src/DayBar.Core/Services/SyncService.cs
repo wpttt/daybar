@@ -103,15 +103,13 @@ public class SyncService : IDisposable
     public async Task<AuthResult> RegisterAsync(string serverUrl, string email, string password, string? displayName, string? inviteCode, CancellationToken ct = default)
     {
         var url = NormalizeBaseUrl(serverUrl);
-        var body = new Dictionary<string, object?>
+        var body = new AuthRequest
         {
-            ["email"] = email.Trim().ToLowerInvariant(),
-            ["password"] = password,
+            Email = email.Trim().ToLowerInvariant(),
+            Password = password,
+            DisplayName = string.IsNullOrEmpty(displayName) ? null : displayName.Trim(),
+            InviteCode = string.IsNullOrEmpty(inviteCode) ? null : inviteCode.Trim(),
         };
-        if (!string.IsNullOrEmpty(displayName))
-            body["display_name"] = displayName.Trim();
-        if (!string.IsNullOrEmpty(inviteCode))
-            body["invite_code"] = inviteCode.Trim();
 
         var res = await TryPostJsonAsync(url + "/auth/register", body, token: null, ct);
         if (res.Exception is not null)
@@ -128,10 +126,10 @@ public class SyncService : IDisposable
     public async Task<AuthResult> LoginAsync(string serverUrl, string email, string password, CancellationToken ct = default)
     {
         var url = NormalizeBaseUrl(serverUrl);
-        var body = new Dictionary<string, object?>
+        var body = new AuthRequest
         {
-            ["email"] = email.Trim().ToLowerInvariant(),
-            ["password"] = password,
+            Email = email.Trim().ToLowerInvariant(),
+            Password = password,
         };
         var res = await TryPostJsonAsync(url + "/auth/login", body, token: null, ct);
         if (res.Exception is not null)
@@ -614,18 +612,18 @@ public class SyncService : IDisposable
 
     private async Task<List<(OutboxOp op, PushOpResult result)>> PushBatchAsync(List<OutboxOp> ops, CancellationToken ct)
     {
-        var body = new Dictionary<string, object?>
+        var body = new PushRequest
         {
-            ["ops"] = ops.Select(o => new Dictionary<string, object?>
+            Ops = ops.Select(o => new PushOp
             {
-                ["op_id"] = o.OpId,
-                ["entity"] = o.Entity,
-                ["entity_id"] = o.EntityId,
-                ["kind"] = o.Kind,
-                ["base_version"] = o.BaseVersion,
-                ["payload"] = o.Payload is null ? null : (o.Entity == "setting"
-                    ? o.Payload                         // setting：payload 即值的字符串（非 JSON 对象）
-                    : JsonDocument.Parse(o.Payload).RootElement), // task：DTO 对象快照
+                OpId = o.OpId,
+                Entity = o.Entity,
+                EntityId = o.EntityId,
+                Kind = o.Kind,
+                BaseVersion = o.BaseVersion,
+                Payload = o.Payload is null ? null : (o.Entity == "setting"
+                    ? SyncJson.ToElement(o.Payload)          // setting：payload 即值的字符串（非 JSON 对象）
+                    : ParsePayload(o.Payload)),             // task：DTO 对象快照
             }).ToList(),
         };
         var res = await PostJsonAsync(_serverUrl + "/sync/push", body, _token, ct);
@@ -654,6 +652,12 @@ public class SyncService : IDisposable
             list.Add((ops[i], new PushOpResult(status ?? "", detail, version, serverSnapshot)));
         }
         return list;
+    }
+
+    private static JsonElement ParsePayload(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        return doc.RootElement.Clone();
     }
 
     private sealed class PushOpResult
@@ -782,7 +786,7 @@ public class SyncService : IDisposable
     /// <summary>登录/注册用：网络异常不抛出而是带出，供 UI 友好提示。</summary>
     private readonly record struct TryResult(HttpResponse? Response, Exception? Exception);
 
-    private async Task<TryResult> TryPostJsonAsync(string url, object? body, string? token, CancellationToken ct)
+    private async Task<TryResult> TryPostJsonAsync<T>(string url, T body, string? token, CancellationToken ct)
     {
         try
         { return new TryResult(await PostJsonAsync(url, body, token, ct), null); }
@@ -798,15 +802,12 @@ public class SyncService : IDisposable
         return await ReadJsonAsync(resp, ct);
     }
 
-    private async Task<HttpResponse> PostJsonAsync(string url, object? body, string? token, CancellationToken ct)
+    private async Task<HttpResponse> PostJsonAsync<T>(string url, T body, string? token, CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, url);
         if (token is not null)
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        if (body is not null)
-        {
-            req.Content = new StringContent(JsonSerializer.Serialize(body, SyncJsonOptions), Encoding.UTF8, "application/json");
-        }
+        req.Content = new StringContent(SyncJson.Serialize(body), Encoding.UTF8, "application/json");
         using var resp = await _http.SendAsync(req, ct);
         return await ReadJsonAsync(resp, ct);
     }
@@ -825,11 +826,6 @@ public class SyncService : IDisposable
         }
         return new HttpResponse { Ok = true, Status = (int)resp.StatusCode, Json = doc };
     }
-
-    private static readonly JsonSerializerOptions SyncJsonOptions = new()
-    {
-        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
-    };
 
     public void Dispose()
     {

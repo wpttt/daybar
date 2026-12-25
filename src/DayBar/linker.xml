@@ -1,39 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Windows 端裁剪（PublishTrimmed）时的保留清单，与 DayBar.Agent/linker.xml 同一套做法。
+  Windows NativeAOT 裁剪时的保留清单。
 
-  ⚠️ 为什么需要这个文件：
-  .NET SDK 一开 PublishTrimmed 就会把 System.Text.Json 的**反射解析器**
-  （DefaultJsonTypeInfoResolver）整个裁掉，于是运行时报
-  "Reflection-based serialization has been disabled for this application"——
-  而同步协议（DayBar.Core/Services/SyncJson.cs、SyncService.cs 的请求体）全是靠反射序列化 DTO 的。
+  同步协议的 JSON 已改为源生成（DayBar.Core/Services/SyncJsonContext.cs），
+  不再需要保留 System.Text.Json 的反射解析器或 DayBar.Core 的 DTO 类型。
 
-  保留四个程序集里全部类型：
-    · System.Text.Json —— 反射解析器本身；
-    · DayBar.Core      —— 同步 DTO（属性 getter 只被序列化器读，静态分析看不见）；
-    · DayBar           —— 应用自身（XAML 编译产物之外仍可能有按名解析的类型）；
-    · Velopack         —— Program.cs 里的 VelopackApp.Build().Run() 安装/更新钩子。
+  Velopack 的 VelopackApp 钩子是静态引用，裁剪器会按可达性保留；
+  不要再整体保留 Velopack：其中 Windows.Shortcuts / ShellLink 不被 DayBar 使用，
+  整体保留会把它的 COM 类构造函数带进 NativeAOT 编译，触发 IL3053 警告。
 
-  光保留程序集还不够：**DTO 的无参构造**也会被裁掉——ILLink 看不见反射调用，
-  没人显式 new 过的构造会被当成死代码删掉，于是运行时报
-  "Deserialization of types without a parameterless constructor"。
-  所以规则必须写在 <type fullname="*" preserve="all" /> 上。
-
-  ⚠️ 两个静默不生效的坑：
-    1. 描述文件的 item 名是 TrimmerRootDescriptor（不是 TrimmerDescriptor）；
-    2. 光写 <assembly ... preserve="all" /> 不保留构造函数。
+  DayBar 应用自身仍整体保留：XAML 编译产物之外仍可能有按名解析的类型。
+  注意：item 名必须是 TrimmerRootDescriptor；描述文件里要写 <type preserve="all">。
 -->
 <linker>
-  <assembly fullname="System.Text.Json">
-    <type fullname="*" preserve="all" />
-  </assembly>
-  <assembly fullname="DayBar.Core">
-    <type fullname="*" preserve="all" />
-  </assembly>
   <assembly fullname="DayBar">
-    <type fullname="*" preserve="all" />
-  </assembly>
-  <assembly fullname="Velopack">
     <type fullname="*" preserve="all" />
   </assembly>
 </linker>

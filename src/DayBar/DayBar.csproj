@@ -9,14 +9,20 @@
     <SelfContained>true</SelfContained>
     <PublishSingleFile>false</PublishSingleFile>
     <!--
-      裁剪：自包含发布从 104.8 MB 降到约 46 MB（实测）。
-      ⚠️ 同步协议全靠 System.Text.Json 的反射序列化（见 DayBar.Core/Services/SyncJson.cs），
-      一开裁剪 SDK 就会把反射解析器整个裁掉，运行时报
-      "Reflection-based serialization has been disabled for this application"。
-      所以必须同时打开 JsonSerializerIsReflectionEnabledByDefault，并用 linker.xml 保留 DTO。
+      发布正式使用 NativeAOT（实测启动约 545ms，较裁剪版 1512ms 明显更快，包体也略小）。
+      同步协议的 JSON 已改为源生成（DayBar.Core/Services/SyncJsonContext.cs），
+      不再需要反射解析器，也不再用 linker.xml 保留 System.Text.Json 与 DayBar.Core 的全部类型。
+      体积参数与 AOT 探针保持一致。
     -->
-    <PublishTrimmed>true</PublishTrimmed>
-    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+    <PublishAot>true</PublishAot>
+    <IlcOptimizationPreference>Size</IlcOptimizationPreference>
+    <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
+    <EventSourceSupport>false</EventSourceSupport>
+    <StackTraceSupport>false</StackTraceSupport>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+    <DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <ApplicationManifest>app.manifest</ApplicationManifest>
