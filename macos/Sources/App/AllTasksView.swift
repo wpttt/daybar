@@ -14,6 +14,8 @@ struct AllTasksView: View {
     @ObservedObject private var meta = DayBarMeta.shared
     /// 分类筛选：「全部」或「工作」/「学习」/「生活」/「个人」
     @Binding var filterCategory: String
+    /// 项目筛选：「全部」或某个项目名
+    @Binding var filterProject: String
     /// 是否显示已完成
     @Binding var showDone: Bool
     /// 点击任务行打开编辑器
@@ -28,10 +30,12 @@ struct AllTasksView: View {
 
     init(client: DayBarClient,
          filterCategory: Binding<String>,
+         filterProject: Binding<String>,
          showDone: Binding<Bool>,
          onEditTask: @escaping (TaskDTO) -> Void) {
         self._client = ObservedObject(wrappedValue: client)
         self._filterCategory = filterCategory
+        self._filterProject = filterProject
         self._showDone = showDone
         self.onEditTask = onEditTask
     }
@@ -39,6 +43,9 @@ struct AllTasksView: View {
     var body: some View {
         VStack(spacing: 0) {
             toolbar
+            if !projectOptions.isEmpty {
+                projectFilter
+            }
             Rectangle().fill(Palette.line).frame(height: 1)
             if visibleTasks.isEmpty {
                 emptyState
@@ -49,6 +56,7 @@ struct AllTasksView: View {
         .background(Palette.bg)
         // 排序结果由 agent 算（tasks.sorted），筛选条件变了要重新拉。
         .onChange(of: filterCategory) { _, _ in Task { await refreshSorted() } }
+        .onChange(of: filterProject) { _, _ in Task { await refreshSorted() } }
         .onChange(of: showDone) { _, _ in Task { await refreshSorted() } }
         .task {
             await refreshSorted()
@@ -56,7 +64,9 @@ struct AllTasksView: View {
     }
 
     private func refreshSorted() async {
-        await client.reloadSorted(category: filterCategory, includeDone: showDone)
+        await client.reloadSorted(category: filterCategory,
+                                  project: filterProject,
+                                  includeDone: showDone)
     }
 
     // MARK: 工具条
@@ -79,6 +89,62 @@ struct AllTasksView: View {
         .padding(.vertical, 8)
     }
 
+    /// 项目筛选项：从全部任务里取出用过的项目名（去空白、去重、按名字排序）。
+    ///
+    /// 与分类是**二选一**：一条任务只属于一个项目，项目本身已经说明了分类，
+    /// 所以选中一边时另一边自动回到「全部」（见下面的两个按钮）。
+    private var projectOptions: [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for t in client.tasks {
+            guard let p = t.project?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !p.isEmpty, seen.insert(p).inserted else { continue }
+            result.append(p)
+        }
+        return result.sorted()
+    }
+
+    /// 项目筛选排。
+    ///
+    /// 只在有任务填过项目时出现；没有项目可筛就不占地方。
+    private var projectFilter: some View {
+        HStack(spacing: 3) {
+            ForEach(["全部项目"] + projectOptions, id: \.self) { name in
+                let active = filterProject == name
+                Button {
+                    // 选了某个项目就清掉分类筛选（反过来也一样）：两边互斥。
+                    filterProject = name
+                    if name != "全部项目" { filterCategory = "全部" }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "folder")
+                            .font(Palette.font(9))
+                        Text(name)
+                            .font(Palette.font(11.5, weight: active ? .semibold : .regular))
+                            .foregroundStyle(active ? Palette.text : Palette.text2)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(active ? Palette.accent.opacity(0.14) : Color.clear)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .help(name == "全部项目" ? "显示全部项目" : "只看「\(name)」项目")
+            }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Palette.grayLight)
+        )
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+    }
+
     /// 分类筛选。
     ///
     /// 原来用系统 segmented Picker，只有文字；新用户看到列表里的蓝点/绿点/红点
@@ -90,6 +156,8 @@ struct AllTasksView: View {
                 let active = filterCategory == name
                 Button {
                     filterCategory = name
+                    // 选了某个分类就清掉项目筛选（反过来也一样）：两边互斥。
+                    if name != "全部" { filterProject = "全部" }
                 } label: {
                     HStack(spacing: 5) {
                         Circle()
@@ -170,6 +238,7 @@ struct AllTasksView: View {
         // 有没有已完成的任务：由 agent 算好的计数直接看，不用再扫一遍全部任务。
         let hasDone = client.stats.doneCount > 0
         if !showDone && hasDone { return "没有待办任务，休息一下" }
+        if filterProject != "全部" { return "「\(filterProject)」项目下没有任务" }
         if filterCategory != "全部" { return "「\(filterCategory)」分类下没有任务" }
         return "没有符合条件的任务"
     }

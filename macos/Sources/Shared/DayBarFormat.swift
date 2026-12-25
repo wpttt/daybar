@@ -43,6 +43,8 @@ enum DayBarFormat {
     static let fullDateTime = make("yyyy年M月d日 HH:mm")
     /// "yyyy-MM"（月份键：agent 的 tasks.calendar 用它定位月份）
     static let monthKey = make("yyyy-MM")
+    /// "d"（几号：回顾页柱状图列多时只标首尾）
+    static let dayNumber = make("d")
 
     // MARK: 与 agent 对齐的换算
 

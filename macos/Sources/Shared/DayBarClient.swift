@@ -150,13 +150,19 @@ final class DayBarClient: ObservableObject {
     /// 「全部任务」页的排序结果（由 agent 计算，见 tasks.sorted）。
     @Published private(set) var sortedTasks: [TaskDTO] = []
     /// 「全部任务」页当前的筛选条件：任务变化时要按同样的条件重新拉排序结果。
-    private(set) var sortedFilter = (category: "全部", includeDone: true)
-    /// 汇总统计（由 agent 计算，见 tasks.stats）：复盘页的 KPI / 近 7 天完成 /
-    /// 分类占比、「已完成」页的列表、菜单栏的待办计数。
+    private(set) var sortedFilter = (category: "全部", project: "全部", includeDone: true)
+    /// 汇总统计（由 agent 计算，见 tasks.stats）：「已完成」页的列表、菜单栏的待办计数。
     ///
     /// 以前这些统计是几个视图在 **body 里现算**的——每重绘一次就把全部任务
     /// 重扫一遍（复盘页光柱状图就是 7 遍全量遍历）。现在算一次、读现成的。
     @Published private(set) var stats = TaskStatsDTO()
+    /// 回顾页的统计（由 agent 按当前时段算好，见 tasks.stats 的 days 参数）。
+    ///
+    /// 与全量 `stats` 分开：回顾页要按「近 7 天 / 近 30 天 / 全部」切时段，
+    /// 而「已完成」页与菜单栏计数要的是全量数据。
+    @Published private(set) var reviewStats = TaskStatsDTO()
+    /// 回顾页当前的统计时段（天）：0 = 全部时间。
+    @Published private(set) var reviewRangeDays = 7
     /// 日历数据（由 agent 按天算好，见 tasks.calendar）。键是「本地自然日零点」的 epoch 毫秒。
     @Published private(set) var calendarDays: [Int64: CalendarDayDTO] = [:]
     /// 日历顶部的统计（待办数、逾期数）。
@@ -397,7 +403,9 @@ final class DayBarClient: ObservableObject {
             // 分组与排序是 agent 算的，任务变了要重新拉，
             // 否则菜单栏/全部任务页会显示旧的分界与顺序。
             await reloadGroups()
-            await reloadSorted(category: sortedFilter.category, includeDone: sortedFilter.includeDone)
+            await reloadSorted(category: sortedFilter.category,
+                              project: sortedFilter.project,
+                              includeDone: sortedFilter.includeDone)
             await reloadStats()
             // 日历与甘特同理：任务变了，跨天的区间和甘特条都要重算。
             if !calendarMonth.isEmpty {
@@ -496,7 +504,9 @@ final class DayBarClient: ObservableObject {
         if agentRestarted { return }
         await reloadTasks()
         await reloadGroups()
-        await reloadSorted(category: sortedFilter.category, includeDone: sortedFilter.includeDone)
+        await reloadSorted(category: sortedFilter.category,
+                          project: sortedFilter.project,
+                          includeDone: sortedFilter.includeDone)
         await reloadStats()
         // 日历预热本月：日历视图自己也会按它要显示的月份再拉一次，
         // 这里只是让首屏打开就有数据，不至于白闪一帧空月历。
@@ -563,14 +573,16 @@ final class DayBarClient: ObservableObject {
         } catch { lastError = error.localizedDescription }
     }
 
-    /// 拉取「全部任务」页的扁平列表（按分类筛选 + 可选含已完成 + 固定排序）。
+    /// 拉取「全部任务」页的扁平列表（按分类/项目筛选 + 可选含已完成 + 固定排序）。
     ///
     /// 排序规则在 Core 的 TaskQuery.Sorted 里，Swift 侧原来自己排一遍。
-    func reloadSorted(category: String, includeDone: Bool) async {
-        sortedFilter = (category, includeDone)
+    /// 分类与项目是**二选一**：选中一边时 UI 会把另一边清掉。
+    func reloadSorted(category: String, project: String, includeDone: Bool) async {
+        sortedFilter = (category, project, includeDone)
         do {
             let v = try await call("tasks.sorted", [
                 "category": .of(category),
+                "project": .of(project),
                 "includeDone": .of(includeDone),
             ])
             if let l = v.decode(TaskListDTO.self) {
@@ -579,7 +591,7 @@ final class DayBarClient: ObservableObject {
         } catch { lastError = error.localizedDescription }
     }
 
-    /// 拉取汇总统计（复盘页 / 已完成页 / 菜单栏计数）。
+    /// 拉取汇总统计（已完成页 / 菜单栏计数）+ 回顾页的时段统计。
     ///
     /// 规则在 Core 的 TaskStats 里。以前这段散在 Swift 的 ReviewView /
     /// WorkbenchView / MenuTaskList 里，而且都写在 body 里，每次重绘都重算一遍。
@@ -588,6 +600,20 @@ final class DayBarClient: ObservableObject {
             let v = try await call("tasks.stats")
             if let s = v.decode(TaskStatsDTO.self) {
                 stats = s
+            }
+        } catch { lastError = error.localizedDescription }
+        await reloadReviewStats(days: reviewRangeDays)
+    }
+
+    /// 拉取回顾页的时段统计。
+    ///
+    /// - Parameter days: 统计时段（天）。0 = 全部时间。
+    func reloadReviewStats(days: Int) async {
+        reviewRangeDays = days
+        do {
+            let v = try await call("tasks.stats", ["days": .of(days)])
+            if let s = v.decode(TaskStatsDTO.self) {
+                reviewStats = s
             }
         } catch { lastError = error.localizedDescription }
     }

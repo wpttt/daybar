@@ -30,7 +30,8 @@ public class TaskQueryTests
     }
 
     private static TaskItem Task(string title, int priority = 1, DateTime? due = null, bool hasDeadline = false,
-                                 DateTime? soft = null, bool done = false, string category = "工作")
+                                 DateTime? soft = null, bool done = false, string category = "工作",
+                                 string? project = null)
         => new()
         {
             Title = title,
@@ -41,6 +42,7 @@ public class TaskQueryTests
             IsDone = done,
             DoneAt = done ? DateTime.Now : null,
             Category = category,
+            Project = project,
         };
 
     [Fact]
@@ -193,5 +195,40 @@ public class TaskQueryTests
             .Select(t => t.GetProperty("title").GetString()!).ToList();
 
         Assert.Equal(new[] { "工作一件" }, noDone.ToArray());
+    }
+
+    [Fact]
+    public void Sorted_FiltersByProject_AndTrimsTheProjectName()
+    {
+        var (core, temp, vm) = BuildCore();
+        using var _t = temp;
+
+        vm.Add(Task("预算评审", project: "预算"));
+        vm.Add(Task("合同条款", project: " 合同 "));
+        vm.Add(Task("没有项目"));
+
+        var byProject = JsonDocument.Parse(core.Dispatch(new IpcRequest
+        {
+            Id = 1,
+            Cmd = "tasks.sorted",
+            Args = JsonSerializer.SerializeToElement(new { category = "全部", project = "合同", includeDone = true }),
+        }).Data!.Value.GetRawText())
+            .RootElement.GetProperty("tasks").EnumerateArray()
+            .Select(t => t.GetProperty("title").GetString()!).ToList();
+
+        // 项目名两端有空格也要匹配上（两边都比对去空格后的名字）。
+        Assert.Equal(new[] { "合同条款" }, byProject.ToArray());
+
+        // 不给项目参数 = 不按项目筛（老客户端不受影响）。
+        var noProject = JsonDocument.Parse(core.Dispatch(new IpcRequest
+        {
+            Id = 1,
+            Cmd = "tasks.sorted",
+            Args = JsonSerializer.SerializeToElement(new { category = "全部", includeDone = true }),
+        }).Data!.Value.GetRawText())
+            .RootElement.GetProperty("tasks").EnumerateArray()
+            .Select(t => t.GetProperty("title").GetString()!).ToList();
+
+        Assert.Equal(3, noProject.Count);
     }
 }

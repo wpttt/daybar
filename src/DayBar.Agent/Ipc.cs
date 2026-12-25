@@ -155,20 +155,24 @@ internal sealed class TaskListDTO
 /// <summary>tasks.stats 的返回：汇总统计（复盘页 / 已完成页 / 菜单栏计数）。</summary>
 internal sealed class TaskStatsDTO
 {
-    /// <summary>已完成任务总数。</summary>
+    /// <summary>已完成任务总数（统计时段内）。</summary>
     [JsonPropertyName("doneCount")] public int DoneCount { get; set; }
-    /// <summary>已逾期的任务数。</summary>
+    /// <summary>已逾期的任务数。当前状态，不随时段变。</summary>
     [JsonPropertyName("overdueCount")] public int OverdueCount { get; set; }
-    /// <summary>未完成任务总数。</summary>
+    /// <summary>未完成任务总数。当前状态，不随时段变。</summary>
     [JsonPropertyName("pendingCount")] public int PendingCount { get; set; }
-    /// <summary>最近 7 天（含今天）的完成数，从最早的一天排起。</summary>
+    /// <summary>柱状图：最近 N 天（含今天）的完成数，从最早的一天排起。</summary>
     [JsonPropertyName("week")] public List<StatsDayDTO> Week { get; set; } = new();
     /// <summary>已完成的分类分布（固定分类在前，其余按名字排序）。</summary>
     [JsonPropertyName("categories")] public List<StatsCategoryDTO> Categories { get; set; } = new();
-    /// <summary>全部已完成的任务（按完成时刻倒序）。</summary>
+    /// <summary>已完成的项目分布（按数量倒序；没填项目的归到「未填项目」）。</summary>
+    [JsonPropertyName("projects")] public List<StatsProjectDTO> Projects { get; set; } = new();
+    /// <summary>已完成的任务（按完成时刻倒序）。</summary>
     [JsonPropertyName("done")] public List<TaskDTO> Done { get; set; } = new();
     /// <summary>最近完成的若干条（只含有完成时刻的，按完成时刻倒序）。</summary>
     [JsonPropertyName("recentDone")] public List<TaskDTO> RecentDone { get; set; } = new();
+    /// <summary>本次统计用的时段（天）：0 = 全部时间。</summary>
+    [JsonPropertyName("rangeDays")] public int RangeDays { get; set; }
 }
 
 /// <summary>某一天的完成数。</summary>
@@ -186,6 +190,15 @@ internal sealed class StatsCategoryDTO
     /// <summary>分类名。</summary>
     [JsonPropertyName("name")] public string Name { get; set; } = "";
     /// <summary>该分类已完成的任务数。</summary>
+    [JsonPropertyName("count")] public int Count { get; set; }
+}
+
+/// <summary>某个项目的已完成数。</summary>
+internal sealed class StatsProjectDTO
+{
+    /// <summary>项目名（没填项目的任务是「未填项目」）。</summary>
+    [JsonPropertyName("name")] public string Name { get; set; } = "";
+    /// <summary>该项目已完成的任务数。</summary>
     [JsonPropertyName("count")] public int Count { get; set; }
 }
 

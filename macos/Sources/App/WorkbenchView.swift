@@ -13,6 +13,7 @@ struct WorkbenchView: View {
     @State private var selectedDate = Calendar.current.startOfDay(for: Date())
     @State private var rangeStart = Date()
     @State private var filterCategory = "全部"
+    @State private var filterProject = "全部"
     @State private var showDone = false
 
     @State private var editorTarget: EditorTarget?
@@ -165,6 +166,7 @@ struct WorkbenchView: View {
         case .all:
             AllTasksView(client: client,
                          filterCategory: $filterCategory,
+                         filterProject: $filterProject,
                          showDone: $showDone,
                          onEditTask: { editorTarget = .edit($0) })
         case .done:

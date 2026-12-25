@@ -4,26 +4,38 @@ import SwiftUI
 //
 // 所有统计都由 agent 算好（tasks.stats，规则在 Core 的 TaskStats 里）：
 //   · KPI：完成数 / 逾期数 / 待办数
-//   · 近 7 天完成柱状图（矩形自绘，Y 轴按峰值等比缩放）
+//   · 完成柱状图（矩形自绘，Y 轴按峰值等比缩放）
 //   · 时间分布环形图（Path.addArc 画弧段 + 图例）
+//   · 项目统计（按项目列已完成数与占比）
 //   · 最近完成的任务明细
 //
 // 以前这些全是**写在 body 里现算**的：光柱状图就是 7 遍全量遍历，
 // 分类占比、待办数、逾期数各再来一遍——每重绘一次就全表扫一次。
+//
+// 顶部可以切统计时段（近 7 天 / 近 30 天 / 全部）：
+// 时段内的完成数、分类占比、项目统计、任务明细都跟着变；
+// 逾期与待办是**当前状态**，不随时段变（与 Windows 端一致）。
 
 struct ReviewView: View {
     @ObservedObject var client: DayBarClient
+
+    /// 统计时段（天）：0 = 全部时间。存在 client 里，切页回来还保留。
+    private var rangeDays: Int { client.reviewRangeDays }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 header
+                rangeChips
                 kpiRow
-                ReviewPanel("近 7 天完成", subtitle: "合计 \(weekTotal) 项") {
+                ReviewPanel("近 \(barDays) 天完成", subtitle: "合计 \(weekTotal) 项") {
                     WeeklyBarChart(days: weekDays)
                 }
                 ReviewPanel("时间分布", subtitle: doneCount > 0 ? "共 \(doneCount) 项已完成" : nil) {
                     CategoryBreakdown(slices: categorySlices)
+                }
+                ReviewPanel("项目统计", subtitle: doneCount > 0 ? "共 \(doneCount) 项已完成" : nil) {
+                    ProjectBreakdown(projects: projectSlices)
                 }
                 ReviewPanel("任务明细", subtitle: "最近完成") {
                     detailTable
@@ -48,6 +60,41 @@ struct ReviewView: View {
         }
     }
 
+    // MARK: 时段选择
+
+    /// 三档时段：近 7 天 / 近 30 天 / 全部。
+    private var rangeChips: some View {
+        HStack(spacing: 3) {
+            ForEach(ReviewRange.all) { r in
+                let active = rangeDays == r.days
+                Button {
+                    Task { await client.reloadReviewStats(days: r.days) }
+                } label: {
+                    Text(r.label)
+                        .font(Palette.font(11.5, weight: active ? .semibold : .regular))
+                        .foregroundStyle(active ? Palette.text : Palette.text2)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(active ? Palette.accent.opacity(0.14) : Color.clear)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .help(r.days == 0 ? "统计全部时间" : "只统计最近 \(r.days) 天")
+            }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Palette.grayLight)
+        )
+    }
+
+    // MARK: KPI 卡片
+
     private var kpiRow: some View {
         HStack(spacing: 10) {
             KPICard(value: doneCount, label: "已完成", tint: Palette.green, icon: "checkmark.circle")
@@ -58,33 +105,41 @@ struct ReviewView: View {
 
     // MARK: 统计
     //
-    // 下面每一个都是从 client.stats 里直接读现成的值——body 里不再有任何
+    // 下面每一个都是从 client.reviewStats 里直接读现成的值——body 里不再有任何
     // O(任务数) 的计算。
 
-    private var doneCount: Int { client.stats.doneCount }
-    private var overdueCount: Int { client.stats.overdueCount }
-    private var pendingCount: Int { client.stats.pendingCount }
+    private var doneCount: Int { client.reviewStats.doneCount }
+    private var overdueCount: Int { client.reviewStats.overdueCount }
+    private var pendingCount: Int { client.reviewStats.pendingCount }
 
-    /// 最近 7 天（含今天）每天完成的数量。
+    /// 柱状图逐日的完成数（agent 按当前时段算好）。
     ///
     /// 按天分桶是 agent 做的（Core 的 TaskStats），这里只把「自然日零点」
     /// 还原成 Date 拿来显示星期几。
     private var weekDays: [DayCount] {
-        client.stats.week.map {
+        client.reviewStats.week.map {
             DayCount(day: DayBarFormat.date(ms: $0.dayKey), count: $0.count)
         }
     }
+
+    /// 柱状图覆盖多少天：近 7 天 → 7，近 30 天 → 30，全部 → 最近 30 天。
+    private var barDays: Int { max(1, weekDays.count) }
 
     private var weekTotal: Int { weekDays.reduce(0) { $0 + $1.count } }
     private var todayDone: Int { weekDays.last?.count ?? 0 }
 
     /// 按分类统计已完成任务；固定顺序 工作/学习/生活/个人，其余按名字排在后面。
     private var categorySlices: [CategorySlice] {
-        client.stats.categories.map { CategorySlice(name: $0.name, count: $0.count) }
+        client.reviewStats.categories.map { CategorySlice(name: $0.name, count: $0.count) }
+    }
+
+    /// 按项目统计已完成任务（没填项目的归到「未填项目」）。
+    private var projectSlices: [ProjectSlice] {
+        client.reviewStats.projects.map { ProjectSlice(name: $0.name, count: $0.count) }
     }
 
     /// 最近完成的 8 条（agent 已经排好序）。
-    private var recentDone: [TaskDTO] { client.stats.recentDone }
+    private var recentDone: [TaskDTO] { client.reviewStats.recentDone }
 
     // MARK: 明细表
 
@@ -128,6 +183,22 @@ struct ReviewView: View {
             }
         }
     }
+}
+
+// MARK: - 时段
+
+/// 回顾页的统计时段。days = 0 表示全部时间。
+private struct ReviewRange: Identifiable {
+    let days: Int
+    let label: String
+
+    var id: Int { days }
+
+    static let all: [ReviewRange] = [
+        ReviewRange(days: 7, label: "近 7 天"),
+        ReviewRange(days: 30, label: "近 30 天"),
+        ReviewRange(days: 0, label: "全部"),
+    ]
 }
 
 // MARK: - KPI 卡片
@@ -211,7 +282,7 @@ private struct ReviewPanel<Content: View>: View {
     }
 }
 
-// MARK: - 近 7 天柱状图
+// MARK: - 完成柱状图
 
 private struct DayCount: Identifiable {
     let day: Date
@@ -225,35 +296,47 @@ private struct WeeklyBarChart: View {
 
     private var peak: Int { max(1, days.map(\.count).max() ?? 0) }
 
+    /// 列多的时候（近 30 天）柱子收窄、数字与日期只留关键的，避免互相压住。
+    private var dense: Bool { days.count > 14 }
+
     var body: some View {
-        HStack(alignment: .bottom, spacing: 12) {
-            ForEach(days) { item in
-                column(for: item)
+        HStack(alignment: .bottom, spacing: dense ? 2 : 12) {
+            ForEach(Array(days.enumerated()), id: \.element.id) { index, item in
+                column(for: item, isFirst: index == 0)
             }
         }
         .frame(maxWidth: .infinity)
     }
 
-    private func column(for item: DayCount) -> some View {
+    private func column(for item: DayCount, isFirst: Bool) -> some View {
         let isToday = Calendar.current.isDateInToday(item.day)
         let ratio = CGFloat(item.count) / CGFloat(peak)
         let barHeight: CGFloat = item.count == 0 ? 2 : max(6, 78 * ratio)
         let barColor: Color = item.count == 0
             ? Palette.line
             : (isToday ? Palette.accent : Palette.accent.opacity(0.35))
+        let barWidth: CGFloat = dense ? 6 : 20
 
         return VStack(spacing: 4) {
-            Text("\(item.count)")
+            // 密集时只给有数据的日子标数字（其余留空占位，列高不变）。
+            Text((!dense || item.count > 0) ? "\(item.count)" : "")
                 .font(Palette.font(10, weight: isToday ? .semibold : .regular))
                 .foregroundStyle(isToday ? Palette.accent : Palette.text3)
             RoundedRectangle(cornerRadius: 3, style: .continuous)
                 .fill(barColor)
-                .frame(width: 20, height: barHeight)
-            Text(isToday ? "今天" : ReviewTime.weekdayName(item.day))
+                .frame(width: barWidth, height: barHeight)
+            // 密集时只标第一天与今天，中间留空。
+            Text(dateLabel(item.day, isToday: isToday, isFirst: isFirst))
                 .font(Palette.font(10))
                 .foregroundStyle(isToday ? Palette.accent : Palette.text3)
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private func dateLabel(_ day: Date, isToday: Bool, isFirst: Bool) -> String {
+        if isToday { return "今天" }
+        if !dense { return ReviewTime.weekdayName(day) }
+        return isFirst ? DayBarFormat.dayNumber.string(from: day) : ""
     }
 }
 
@@ -384,6 +467,71 @@ private struct CategoryBreakdown: View {
     private func percentText(_ slice: CategorySlice) -> String {
         guard total > 0 else { return "0%" }
         let pct = Double(slice.count) / Double(total) * 100
+        return "\(Int(pct.rounded()))%"
+    }
+}
+
+// MARK: - 项目统计
+
+private struct ProjectSlice: Identifiable {
+    let name: String
+    let count: Int
+    var id: String { name }
+}
+
+/// 按项目统计已完成量：名称 + 占比条 + 数量 + 百分比。
+/// 占比条以「最多的那个项目」为满格参照。
+private struct ProjectBreakdown: View {
+    let projects: [ProjectSlice]
+
+    private var total: Int { projects.reduce(0) { $0 + $1.count } }
+    private var peak: Int { max(1, projects.map(\.count).max() ?? 0) }
+
+    var body: some View {
+        if projects.isEmpty {
+            Text("还没有已完成的任务")
+                .font(Palette.font(11))
+                .foregroundStyle(Palette.text3)
+                .padding(.vertical, 8)
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(projects) { p in
+                    HStack(spacing: 10) {
+                        Text(p.name)
+                            .font(Palette.font(11))
+                            .foregroundStyle(Palette.text2)
+                            .frame(width: 96, alignment: .leading)
+                            .lineLimit(1)
+
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(Palette.grayLight)
+                                Capsule()
+                                    .fill(Palette.accent)
+                                    .frame(width: max(2, geo.size.width * CGFloat(p.count) / CGFloat(peak)))
+                            }
+                        }
+                        .frame(height: 6)
+
+                        Text("\(p.count)")
+                            .font(Palette.font(11, weight: .medium))
+                            .foregroundStyle(Palette.text)
+                            .frame(width: 34, alignment: .trailing)
+
+                        Text(percentText(p))
+                            .font(Palette.font(10))
+                            .foregroundStyle(Palette.text3)
+                            .frame(width: 38, alignment: .trailing)
+                    }
+                }
+            }
+        }
+    }
+
+    private func percentText(_ p: ProjectSlice) -> String {
+        guard total > 0 else { return "0%" }
+        let pct = Double(p.count) / Double(total) * 100
         return "\(Int(pct.rounded()))%"
     }
 }
