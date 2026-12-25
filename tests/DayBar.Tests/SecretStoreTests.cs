@@ -9,11 +9,24 @@ namespace DayBar.Tests;
 /// </summary>
 public sealed class SecretStoreTests
 {
+    /// <summary>
+    /// Windows 上必须开着保护：DPAPI 按用户 + 应用熵，不占全局槽位，
+    /// 没有「测试顶掉开发者真实 token」的问题；而下面几条用例要断言
+    /// dpapi: 前缀与「密文不含明文」，保护一旦被全局关掉它们就会红
+    /// （Windows CI 第一次跑就被这个坑绊倒过）。
+    /// </summary>
+    private static void AssertProtectionEnabled()
+    {
+        if (OperatingSystem.IsWindows())
+            Assert.False(SecretStore.DisableProtection);
+    }
+
     [Fact]
     public void Protect_Then_Unprotect_RoundTrips()
     {
         if (OperatingSystem.IsMacOS())
             return;
+        AssertProtectionEnabled();
         const string plain = "tok_1234567890abcdef";
 
         var stored = SecretStore.Protect("sync.token", plain);
@@ -42,6 +55,7 @@ public sealed class SecretStoreTests
     {
         if (OperatingSystem.IsMacOS())
             return;
+        AssertProtectionEnabled();
         using var temp = new TempDirectory();
         var store = new Store(temp.DirectoryPath);
         store.SaveSettings(new Dictionary<string, string>
@@ -74,6 +88,7 @@ public sealed class SecretStoreTests
     {
         if (OperatingSystem.IsMacOS())
             return;
+        AssertProtectionEnabled();
         using var temp = new TempDirectory();
         var store = new Store(temp.DirectoryPath);
         var sync = new SyncStore(store);

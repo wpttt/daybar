@@ -316,7 +316,11 @@ public static class SettingsView
     private static Control SyncCard(MainViewModel vm, SyncService cloud, Control anchor)
     {
         var body = new StackPanel { Spacing = Palette.F(10) };
-        body.Children.Add(KvRow("状态", StatusLabel(cloud.Status), StatusTint(cloud.Status)));
+        // 登录已过期单独说：token 被服务器拒了，必须重新登录才能继续同步，
+        // 只写「出错」会让人以为是程序坏了。
+        var statusLabel = cloud.AuthExpired ? "登录已过期" : StatusLabel(cloud.Status);
+        var statusTint = cloud.AuthExpired ? Palette.Orange : StatusTint(cloud.Status);
+        body.Children.Add(KvRow("状态", statusLabel, statusTint));
         body.Children.Add(KvRow("服务器", Blank(cloud.SavedServerUrl())));
         body.Children.Add(KvRow("账号", Blank(cloud.AccountEmail)));
         body.Children.Add(KvRow("待推送", $"{cloud.PendingOps()} 条"));
@@ -326,7 +330,12 @@ public static class SettingsView
             body.Children.Add(Kit.Text(cloud.LastError!, 10.5, Palette.Red, wrap: true));
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(8) };
-        if (cloud.IsLoggedIn)
+        if (cloud.AuthExpired)
+        {
+            // 给「重新登录」：让用户去点「立即同步」只会再失败一次。
+            buttons.Children.Add(Kit.AsyncButton("重新登录", () => LoginAsync(vm, cloud, anchor), Kit.BtnKind.Primary, 11.5, 14, 5, 7));
+        }
+        else if (cloud.IsLoggedIn)
         {
             buttons.Children.Add(Kit.AsyncButton("立即同步", () => cloud.SyncNowAsync(), Kit.BtnKind.Normal, 11.5, 14, 5, 7));
             buttons.Children.Add(Kit.AsyncButton("退出登录", async () =>

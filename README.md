@@ -30,7 +30,7 @@
 | 平台 | 安装包 | 说明 |
 |---|---|---|
 | Windows | `release/DayBar-4.1.5-win64-Setup.exe` | 约 30 MB，自带 .NET 运行库，支持静默安装 `-s` |
-| macOS | `dist/DayBar-4.1.3.dmg` | 拖进「应用程序」，再到「编辑小组件」里把 DayBar 加到桌面 |
+| macOS | `dist/DayBar-4.1.5.dmg` | 拖进「应用程序」，再到「编辑小组件」里把 DayBar 加到桌面 |
 
 Windows 安装包没有签名，SmartScreen 会提示未知发布者，选「更多信息 → 仍要运行」即可。
 目前没有配置更新源，升级要重新下载安装包，覆盖安装不会动数据。

@@ -68,18 +68,26 @@ public static class TaskQuery
     }
 
     /// <summary>
-    /// 「全部任务」页的扁平列表：按分类筛选 + 可选包含已完成 + 固定排序。
+    /// 「全部任务」页的扁平列表：按分类/项目筛选 + 可选包含已完成 + 固定排序。
     /// </summary>
     /// <param name="tasks">全部任务。</param>
     /// <param name="category">分类筛选；null 或「全部」表示不限。</param>
     /// <param name="includeDone">是否包含已完成的任务。</param>
-    public static List<TaskItem> Sorted(IEnumerable<TaskItem> tasks, string? category, bool includeDone)
+    /// <param name="project">项目筛选；null 或「全部」表示不限。
+    ///   与分类是**二选一**（一条任务只属于一个项目，项目本身已经说明了分类），
+    ///   所以两边同时生效时结果必然为空——UI 侧负责选中一边就清掉另一边。</param>
+    public static List<TaskItem> Sorted(IEnumerable<TaskItem> tasks, string? category, bool includeDone,
+                                        string? project = null)
     {
+        var wanted = string.IsNullOrEmpty(project) || project == "全部" ? null : project.Trim();
         var filtered = tasks.Where(t =>
         {
             if (!includeDone && t.IsDone)
                 return false;
             if (!string.IsNullOrEmpty(category) && category != "全部" && t.Category != category)
+                return false;
+            if (wanted is not null
+                && !string.Equals(t.Project?.Trim(), wanted, StringComparison.Ordinal))
                 return false;
             return true;
         });

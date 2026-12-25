@@ -106,10 +106,33 @@ struct UiSnapshotTool {
         // 全部任务
         render(AllTasksView(client: client,
                             filterCategory: .constant("全部"),
+                            filterProject: .constant("全部"),
                             showDone: .constant(true),
                             onEditTask: { _ in }),
                size: CGSize(width: 760, height: 460),
                name: "alltasks",
+               outDir: outDir)
+
+        // 全部任务（选中某个项目：项目筛选排）
+        //
+        // ⚠️ 视图里的 .task 在离屏渲染时不会跑（render() 用 RunLoop 等布局，
+        // RunLoop 不调度 MainActor），所以筛选结果必须在这里先拉好——
+        // 否则拍到的是上一次 reloadAll 留下的「全部任务」。
+        await client.reloadSorted(category: "全部", project: "预算", includeDone: true)
+        render(AllTasksView(client: client,
+                            filterCategory: .constant("全部"),
+                            filterProject: .constant("预算"),
+                            showDone: .constant(true),
+                            onEditTask: { _ in }),
+               size: CGSize(width: 760, height: 460),
+               name: "alltasks-project",
+               outDir: outDir)
+        await client.reloadSorted(category: "全部", project: "全部", includeDone: true)
+
+        // 回顾与总结（时段选择 + 项目统计）
+        render(ReviewView(client: client),
+               size: CGSize(width: 760, height: 720),
+               name: "review",
                outDir: outDir)
 
         // 菜单栏待办列表
@@ -130,7 +153,7 @@ struct UiSnapshotTool {
 
         // 设置页（提醒卡片：授权提示、规则说明、测试通知按钮）
         render(SettingsView(client: client),
-               size: CGSize(width: 720, height: 520),
+               size: CGSize(width: 720, height: 900),
                name: "settings",
                outDir: outDir)
     }

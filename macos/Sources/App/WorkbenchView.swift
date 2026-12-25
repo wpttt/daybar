@@ -13,6 +13,7 @@ struct WorkbenchView: View {
     @State private var selectedDate = Calendar.current.startOfDay(for: Date())
     @State private var rangeStart = Date()
     @State private var filterCategory = "全部"
+    @State private var filterProject = "全部"
     @State private var showDone = false
 
     @State private var editorTarget: EditorTarget?
@@ -165,6 +166,7 @@ struct WorkbenchView: View {
         case .all:
             AllTasksView(client: client,
                          filterCategory: $filterCategory,
+                         filterProject: $filterProject,
                          showDone: $showDone,
                          onEditTask: { editorTarget = .edit($0) })
         case .done:
@@ -271,6 +273,7 @@ struct SyncBadge: View {
     }
 
     private var icon: String {
+        if status.authExpired { return "person.crop.circle.badge.exclamationmark" }
         switch status.state {
         case "idle": return "checkmark.icloud"
         case "syncing": return "arrow.triangle.2.circlepath"
@@ -281,6 +284,7 @@ struct SyncBadge: View {
     }
 
     private var label: String {
+        if status.authExpired { return "登录已过期" }
         switch status.state {
         case "idle": return "已同步"
         case "syncing": return "同步中"
