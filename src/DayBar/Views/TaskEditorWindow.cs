@@ -192,7 +192,11 @@ public class TaskEditorWindow : Window
         head.Children.Add(Kit.Text("任务会进入日历，并在常驻条上实时显示。", 11, Palette.Text3));
 
         // ── 底部按钮（mac：删除 | Spacer | 取消 | 创建任务/保存修改，h20/v12）──
-        var foot = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto") };
+        var foot = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"),
+            ColumnSpacing = Palette.F(8),
+        };
         if (task != null)
         {
             var del = Kit.AsyncButton("删除", DeleteAsync, Kit.BtnKind.Danger);
@@ -200,7 +204,6 @@ public class TaskEditorWindow : Window
             foot.Children.Add(del);
         }
         var cancel = Kit.Button("取消", () => Close(false), Kit.BtnKind.Normal);
-        cancel.Margin = new Thickness(0, 0, Palette.F(8), 0);
         Grid.SetColumn(cancel, 2);
         foot.Children.Add(cancel);
         var ok = Kit.Button(task == null ? "创建任务" : "保存修改", Save, Kit.BtnKind.Primary);
