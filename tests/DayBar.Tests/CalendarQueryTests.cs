@@ -165,6 +165,80 @@ public class CalendarQueryTests
         Assert.Equal(1, summary.GetProperty("overdue").GetInt32());
     }
 
+    /// <summary>
+    /// 泳道：同一条跨天任务在它经过的每一天都要拿到同一个道号。
+    ///
+    /// 这条性质是「跨天的条能连成一条直线」的前提——横条是逐格画的，
+    /// 道号一变，它就在格与格之间上下跳，看着像被拆成了好几段。
+    /// </summary>
+    [Fact]
+    public void Calendar_MultiDayBar_KeepsTheSameLane_OnEveryDayItSpans()
+    {
+        var (core, temp, vm) = BuildCore();
+        using var _t = temp;
+
+        var monthStart = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+        // A：4 → 9（6 天）；B：6 → 11（5 天）——两者在 6~9 日重叠。
+        vm.Add(Task("A", hasDeadline: true, start: monthStart.AddDays(4), due: monthStart.AddDays(9)));
+        vm.Add(Task("B", hasDeadline: true, start: monthStart.AddDays(6), due: monthStart.AddDays(11)));
+
+        var data = Call(core, "tasks.calendar", new { month = DateTime.Today.ToString("yyyy-MM") });
+        var days = data.GetProperty("days").EnumerateArray().ToList();
+
+        // 每根条在它出现的每一天，道号都得一样。
+        var lanesByTitle = new Dictionary<string, HashSet<int>>();
+        foreach (var d in days)
+        {
+            foreach (var bar in d.GetProperty("bars").EnumerateArray())
+            {
+                var title = bar.GetProperty("task").GetProperty("title").GetString()!;
+                var lane = bar.GetProperty("lane").GetInt32();
+                if (!lanesByTitle.TryGetValue(title, out var set))
+                {
+                    set = new HashSet<int>();
+                    lanesByTitle[title] = set;
+                }
+                set.Add(lane);
+            }
+        }
+
+        // 两条都出现在格子里（各 5~6 天）。
+        Assert.Equal(2, lanesByTitle.Count);
+        foreach (var (title, lanes) in lanesByTitle)
+        {
+            Assert.True(lanes.Count == 1, $"{title} 的道号不固定：{string.Join(",", lanes)}");
+        }
+        // 重叠的两条分到不同的道。
+        Assert.NotEqual(lanesByTitle["A"].Single(), lanesByTitle["B"].Single());
+        // 用了几条道。
+        Assert.Equal(2, data.GetProperty("laneCount").GetInt32());
+    }
+
+    /// <summary>
+    /// 不重叠的跨天任务应该共用一条道——否则会凭空多出空行，
+    /// 把月格里的横条区撑得很高。
+    /// </summary>
+    [Fact]
+    public void Calendar_NonOverlappingBars_ShareTheSameLane()
+    {
+        var (core, temp, vm) = BuildCore();
+        using var _t = temp;
+
+        var monthStart = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+        vm.Add(Task("C", hasDeadline: true, start: monthStart.AddDays(2), due: monthStart.AddDays(4)));
+        vm.Add(Task("D", hasDeadline: true, start: monthStart.AddDays(10), due: monthStart.AddDays(12)));
+
+        var data = Call(core, "tasks.calendar", new { month = DateTime.Today.ToString("yyyy-MM") });
+        var lanes = data.GetProperty("days").EnumerateArray()
+            .SelectMany(d => d.GetProperty("bars").EnumerateArray())
+            .Select(b => b.GetProperty("lane").GetInt32())
+            .Distinct()
+            .ToList();
+
+        Assert.Single(lanes);
+        Assert.Equal(1, data.GetProperty("laneCount").GetInt32());
+    }
+
     [Fact]
     public void Gantt_Rows_UseDayOffsetsFromTheWindowStart()
     {

@@ -213,6 +213,8 @@ internal sealed class CalendarDTO
     [JsonPropertyName("summary")] public CalendarSummaryDTO Summary { get; set; } = new();
     /// <summary>有任务的日子（按日期升序）。</summary>
     [JsonPropertyName("days")] public List<CalendarDayDTO> Days { get; set; } = new();
+    /// <summary>这个月的横条一共用了几条泳道（道号从 0 起）。</summary>
+    [JsonPropertyName("laneCount")] public int LaneCount { get; set; }
 }
 
 /// <summary>日历顶部的统计。</summary>
@@ -255,6 +257,11 @@ internal sealed class CalendarBarDTO
     [JsonPropertyName("from")] public long From { get; set; }
     /// <summary>区间终点（本地自然日零点，epoch 毫秒）。</summary>
     [JsonPropertyName("to")] public long To { get; set; }
+    /// <summary>
+    /// 泳道号：同一条跨天任务在它经过的每一天都拿到同一个道号，
+    /// 客户端据此把横条排在固定的一行上，跨格拼起来是直的。
+    /// </summary>
+    [JsonPropertyName("lane")] public int Lane { get; set; }
 }
 
 /// <summary>tasks.gantt 的返回：时间窗里可见的任务条，按分类分组。</summary>

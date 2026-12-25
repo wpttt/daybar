@@ -167,6 +167,10 @@ final class DayBarClient: ObservableObject {
     @Published private(set) var calendarDays: [Int64: CalendarDayDTO] = [:]
     /// 日历顶部的统计（待办数、逾期数）。
     @Published private(set) var calendarSummary = CalendarSummaryDTO()
+    /// 这个月的横条一共用了几条泳道（道号从 0 起）。
+    ///
+    /// 每格的横条区留一样高，整张月历的横条才落在同一条基线上。
+    @Published private(set) var calendarLaneCount = 0
     /// 甘特图数据（由 agent 按时间窗算好，见 tasks.gantt）。
     @Published private(set) var ganttGroups: [GanttGroupDTO] = []
     /// 当前日历数据的月份（yyyy-MM）。
@@ -647,6 +651,7 @@ final class DayBarClient: ObservableObject {
                 for d in c.days { map[d.dayKey] = d }
                 calendarDays = map
                 calendarSummary = c.summary
+                calendarLaneCount = c.laneCount
             }
         } catch {
             lastError = error.localizedDescription
