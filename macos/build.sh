@@ -114,7 +114,68 @@ swiftc \
   -framework SwiftUI -framework WidgetKit -framework AppIntents \
   "${MACOS_DIR}/Sources/Widget"/*.swift
 
-# ── 5. 组装 Info.plist ───────────────────────────────────────────
+# ── 5. SDK 标记（新外观开关）─────────────────────────────────────
+# macOS 画哪一套外观，看的是二进制 LC_BUILD_VERSION 里记的 **SDK 版本**，
+# 不是「跑在哪个系统上」。sdk >= 26 → macOS 26 (Tahoe) 起的 Liquid Glass 新外观；
+# sdk < 26 → 一律老外观（哪怕系统是 macOS 27）。
+#
+# CI 在 macos-15 runner（Xcode 16 / SDK 15.5）上编译，这套符号最老，
+# 装到 macOS 14/15/16/25 都不会缺符号。但标记只有 15.5 →
+# macOS 26/27 的用户拿到的还是老外观。
+#
+# 这里把标记抬到 26.0：系统按标记画新外观，而二进制里引用的符号仍全是
+# SDK 15.5 时代的 → 老系统照样能启动（它们本来就没有新外观可画，会自动退回旧样式）。
+#
+# 为什么不用 Info.plist 开关：Apple 只给了「退出新外观」的
+# UIDesignRequiresCompatibility，没有「进入新外观」的开关，能改的只有标记本身。
+#
+# ⚠️ 标记只影响**外观**。用新 SDK 编译的包（CI 若换到 macos-latest，SDK 26.5）
+# 会引用 macOS 14/15/16 上根本不存在的 SwiftUI / stdlib 符号，装到那些系统上
+# 直接起不来 —— 那种包不能发给老用户。所以下面会把「编译时 SDK」记下来，
+# 由 CI 断言它确实够老（见 .github/workflows/ci.yml）。
+say "处理 SDK 标记（决定系统给不给新外观）"
+
+# 读 Mach-O 的 LC_BUILD_VERSION 里记的 SDK 版本
+sdk_of() {
+  otool -l "$1" | awk '/LC_BUILD_VERSION/{seen=1} seen && $1=="sdk"{print $2; exit}'
+}
+
+MAIN_BIN="${APP}/Contents/MacOS/DayBar"
+WIDGET_BIN="${WIDGET}/Contents/MacOS/DayBarWidget"
+
+COMPILED_SDK="$(sdk_of "${MAIN_BIN}")"
+[ -n "${COMPILED_SDK}" ] || die "读不出 LC_BUILD_VERSION 里的 SDK 版本"
+
+# 目标标记：新外观的门槛是 26。已经是 26+ 的（新 SDK 编译）保持原样，
+# 那种包本来就只支持 macOS 26+，抬不抬都一样。
+STAMP_SDK="${DAYBAR_STAMP_SDK:-26.0}"
+STAMPED_SDK="${COMPILED_SDK}"
+
+if awk -v a="${COMPILED_SDK}" -v b="${STAMP_SDK}" 'BEGIN{exit !(a+0 < b+0)}'; then
+  VTOOL="$(xcrun -f vtool 2>/dev/null || true)"
+  [ -n "${VTOOL}" ] || die "找不到 vtool（xcrun -f vtool），改不了 SDK 标记"
+  for bin in "${MAIN_BIN}" "${WIDGET_BIN}"; do
+    # vtool 会重写二进制，签名因此失效 —— 所以这一步必须在后面「签名」那步之前做。
+    "${VTOOL}" -set-build-version macos "${MIN_MACOS}" "${STAMP_SDK}" -replace \
+      -output "${bin}.new" "${bin}" 2>&1 | sed 's/^/  /'
+    mv "${bin}.new" "${bin}"
+    chmod +x "${bin}"
+  done
+  STAMPED_SDK="${STAMP_SDK}"
+fi
+
+# 改完必须读回来核对：标记没写进去 = 外观没生效，而且**不会报任何错**，
+# 症状就是「用户说界面还是老的」，从哪查都查不出来。
+for bin in "${MAIN_BIN}" "${WIDGET_BIN}"; do
+  got="$(sdk_of "${bin}")"
+  [ "${got}" = "${STAMPED_SDK}" ] || die "SDK 标记改写失败：期望 ${STAMPED_SDK}，实际 ${got}"
+done
+
+say "  编译时 SDK=${COMPILED_SDK} → 标记 ${STAMPED_SDK}"
+# 记在 .app 外面（不进包），供 CI 断言用
+printf 'compiled_sdk=%s\nstamped_sdk=%s\n' "${COMPILED_SDK}" "${STAMPED_SDK}" > "${OUT}/build-info.txt"
+
+# ── 6. 组装 Info.plist ───────────────────────────────────────────
 say "写入 Info.plist"
 cat > "${APP}/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -172,14 +233,14 @@ cat > "${WIDGET}/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# ── 6. 资源 ──────────────────────────────────────────────────────
+# ── 7. 资源 ──────────────────────────────────────────────────────
 say "拷贝资源"
 if [ -d "${MACOS_DIR}/Resources" ]; then
   # entitlements 只用于签名，不进 bundle
   find "${MACOS_DIR}/Resources" -type f ! -name '*.entitlements' -exec cp {} "${APP}/Contents/Resources/" \;
 fi
 
-# ── 7. 图标 ──────────────────────────────────────────────────────
+# ── 8. 图标 ──────────────────────────────────────────────────────
 say "生成 AppIcon.icns"
 ICONSET="${OUT}/AppIcon.iconset"
 rm -rf "${ICONSET}" && mkdir -p "${ICONSET}"
@@ -194,7 +255,7 @@ if [ -f "${SRC_PNG}" ]; then
   rm -rf "${ICONSET}"
 fi
 
-# ── 8. 签名 ──────────────────────────────────────────────────────
+# ── 9. 签名 ──────────────────────────────────────────────────────
 # 顺序很关键：先签嵌套代码，再签外层 app。
 #
 # 不能用 `codesign --deep "$APP"`：--deep 会用外层 app 的参数重新签嵌套代码，
@@ -246,7 +307,7 @@ LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServic
 # 现在改成根上不写窗口状态（见 AppMain 的 NSQuitAlwaysKeepsWindows），
 # 没有陈旧状态可恢复，也就不需要删。
 
-# ── 9. 校验 ──────────────────────────────────────────────────────
+# ── 10. 校验 ─────────────────────────────────────────────────────
 say "校验"
 codesign --verify --deep --strict --verbose=2 "${APP}" 2>&1 | sed 's/^/  /' \
   || die "签名校验没过"
