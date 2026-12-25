@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Animation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
@@ -432,6 +433,10 @@ public class SidebarWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Cursor = new Cursor(StandardCursorType.Hand),
             Tag = "lock",
+            Transitions = new Transitions
+            {
+                new BrushTransition { Property = Border.BackgroundProperty, Duration = TimeSpan.FromMilliseconds(120) },
+            },
         };
         ToolTip.SetTip(lockBtn, Locked ? "已锁定：点击解锁（解锁后可拖顶栏移动、拖右下角缩放）" : "未锁定：点击重新锁定");
         lockBtn.PointerEntered += (_, _) => lockBtn.Background = Palette.BA(Palette.Text3, 0.14);
@@ -838,6 +843,10 @@ public class SidebarWindow : Window
             Background = Brushes.Transparent,
             Cursor = new Cursor(StandardCursorType.Hand),
             // 透明底色也参与命中测试：Popup 内悬停后的第一次点击不会丢。
+            Transitions = new Transitions
+            {
+                new BrushTransition { Property = Border.BackgroundProperty, Duration = TimeSpan.FromMilliseconds(120) },
+            },
         };
         row.PointerEntered += (_, _) => row.Background = Palette.BA(Palette.Text3, 0.16);
         row.PointerExited += (_, _) => row.Background = Brushes.Transparent;

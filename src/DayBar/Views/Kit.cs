@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Animation;
 using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
 using Avalonia.Input;
@@ -128,6 +129,10 @@ public static class Kit
             Padding = new Thickness(Palette.F(padX), Palette.F(padY)),
             BorderThickness = new Thickness(0),
             Cursor = new Cursor(StandardCursorType.Hand),
+            Transitions = new Transitions
+            {
+                new BrushTransition { Property = Border.BackgroundProperty, Duration = TimeSpan.FromMilliseconds(120) },
+            },
         };
         b.PointerEntered += (_, _) => b.Background = hover;
         b.PointerExited += (_, _) => b.Background = normal;
@@ -177,6 +182,10 @@ public static class Kit
             BorderBrush = Palette.B(Palette.Line),
             Cursor = new Cursor(StandardCursorType.Hand),
             VerticalAlignment = VerticalAlignment.Center,
+            Transitions = new Transitions
+            {
+                new BrushTransition { Property = Border.BackgroundProperty, Duration = TimeSpan.FromMilliseconds(120) },
+            },
         };
         b.PointerEntered += (_, _) => b.Background = Palette.B(hover);
         b.PointerExited += (_, _) => b.Background = Palette.B(normal);

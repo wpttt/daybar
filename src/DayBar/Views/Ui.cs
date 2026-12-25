@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Animation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Shapes;
@@ -352,6 +353,10 @@ public static class Ui
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
             Cursor = new Cursor(StandardCursorType.Hand),
+            Transitions = new Transitions
+            {
+                new BrushTransition { Property = TemplatedControl.BackgroundProperty, Duration = TimeSpan.FromMilliseconds(120) },
+            },
         };
         b.PointerEntered += (_, _) => b.Background = Palette.BA(Palette.Text3, hover);
         b.PointerExited += (_, _) => b.Background = Brushes.Transparent;
