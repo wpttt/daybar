@@ -1,7 +1,8 @@
 name: AOT Probe
 
-# 一次性实验：在同一个 runner 上对比 当前裁剪发布 / NativeAOT 默认 / NativeAOT Size 优化。
-# 只在 build/win-aot-probe 分支推送或手动触发时运行，不影响正式发布与 PR 检查。
+# One-off experiment: compare current trimmed publish / NativeAOT default / NativeAOT Size /
+# NativeAOT Size + extra size knobs on the same runner, and measure real Velopack installer
+# size. Runs only on push to build/win-aot-probe or manual workflow_dispatch.
 on:
   workflow_dispatch:
   push:
@@ -18,7 +19,7 @@ env:
 jobs:
   aot-probe:
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -30,6 +31,16 @@ jobs:
       - name: Prepare directories
         shell: pwsh
         run: New-Item -ItemType Directory -Force -Path artifacts/aot-probe/logs | Out-Null
+
+      - name: Install vpk
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          dotnet tool install --global vpk *> artifacts/aot-probe/logs/vpk-install.log
+          if ($LASTEXITCODE -ne 0) { Get-Content artifacts/aot-probe/logs/vpk-install.log -Tail 40; exit $LASTEXITCODE }
+          $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
+          vpk --help *> artifacts/aot-probe/logs/vpk-help.log
+          Get-Content artifacts/aot-probe/logs/vpk-help.log -TotalCount 5
 
       - name: Publish baseline (current settings)
         id: baseline
@@ -56,25 +67,38 @@ jobs:
           Remove-Item Env:DAYBAR_DATA_DIR
           Get-ChildItem -LiteralPath $data -Recurse -File -ErrorAction SilentlyContinue | Select-Object FullName, Length
 
-      - name: Publish AOT default
+      - name: Publish AOT size2 (extra size knobs)
         if: always()
         continue-on-error: true
         shell: pwsh
         run: |
           Remove-Item -Recurse -Force -ErrorAction SilentlyContinue src/DayBar/obj, src/DayBar/bin, src/DayBar.Core/obj, src/DayBar.Core/bin
-          dotnet publish src/DayBar/DayBar.csproj -c Release -r win-x64 -p:PublishAot=true -o artifacts/aot-probe/aot *> artifacts/aot-probe/logs/aot-publish.log
-          if ($LASTEXITCODE -ne 0) { Get-Content artifacts/aot-probe/logs/aot-publish.log -Tail 80; exit $LASTEXITCODE }
-          Get-Content artifacts/aot-probe/logs/aot-publish.log -Tail 5
+          dotnet publish src/DayBar/DayBar.csproj -c Release -r win-x64 -p:PublishAot=true -p:IlcOptimizationPreference=Size -p:EventSourceSupport=false -p:StackTraceSupport=false -p:IlcFoldIdenticalMethodBodies=true -p:UseSystemResourceKeys=true -p:DebugType=none -p:DebugSymbols=false -o artifacts/aot-probe/aot-size2 *> artifacts/aot-probe/logs/aot-size2-publish.log
+          if ($LASTEXITCODE -ne 0) { Get-Content artifacts/aot-probe/logs/aot-size2-publish.log -Tail 80; exit $LASTEXITCODE }
+          Get-Content artifacts/aot-probe/logs/aot-size2-publish.log -Tail 5
 
-      - name: Publish AOT size
+      - name: Pack Velopack (baseline + aot-size2)
         if: always()
         continue-on-error: true
         shell: pwsh
         run: |
-          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue src/DayBar/obj, src/DayBar/bin, src/DayBar.Core/obj, src/DayBar.Core/bin
-          dotnet publish src/DayBar/DayBar.csproj -c Release -r win-x64 -p:PublishAot=true -p:IlcOptimizationPreference=Size -p:EventSourceSupport=false -p:StackTraceSupport=false -o artifacts/aot-probe/aot-size *> artifacts/aot-probe/logs/aot-size-publish.log
-          if ($LASTEXITCODE -ne 0) { Get-Content artifacts/aot-probe/logs/aot-size-publish.log -Tail 80; exit $LASTEXITCODE }
-          Get-Content artifacts/aot-probe/logs/aot-size-publish.log -Tail 5
+          $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
+          $root = Join-Path (Get-Location) 'artifacts/aot-probe'
+          foreach ($v in @('baseline', 'aot-size2')) {
+            $src = Join-Path $root $v
+            if (-not (Test-Path -LiteralPath (Join-Path $src 'DayBar.exe'))) { Write-Host "SKIP vpk $v"; continue }
+            $pack = Join-Path $root "pack-$v"
+            $out = Join-Path $root "vpk-$v"
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $pack, $out
+            New-Item -ItemType Directory -Force -Path $pack | Out-Null
+            Copy-Item -Path (Join-Path $src '*') -Destination $pack -Recurse -Force
+            Copy-Item -Path README.md -Destination $pack -Force
+            Copy-Item -Path (Join-Path (Get-Location) 'docs/使用说明.md') -Destination $pack -Force
+            vpk pack --packId DayBar --packVersion 4.99.0 --packDir $pack --mainExe DayBar.exe --channel win-x64 --runtime win-x64 --outputDir $out *> (Join-Path $root "logs/vpk-$v.log")
+            if ($LASTEXITCODE -ne 0) { Write-Host "vpk pack $v FAILED ($LASTEXITCODE)"; Get-Content (Join-Path $root "logs/vpk-$v.log") -Tail 30; continue }
+            Get-Content (Join-Path $root "logs/vpk-$v.log") -Tail 5
+            Get-ChildItem -LiteralPath $out -File | ForEach-Object { "{0} {1} bytes" -f $_.Name, $_.Length }
+          }
 
       - name: Measure startup
         if: always()
@@ -83,7 +107,7 @@ jobs:
           $root = Join-Path (Get-Location) 'artifacts/aot-probe'
           $data = Join-Path $root 'data'
           New-Item -ItemType Directory -Force -Path (Join-Path $root 'results') | Out-Null
-          foreach ($v in @('baseline', 'aot', 'aot-size')) {
+          foreach ($v in @('baseline', 'aot-size2')) {
             $exe = Join-Path $root "$v/DayBar.exe"
             if (-not (Test-Path -LiteralPath $exe)) { Write-Host "SKIP $v (no exe)"; continue }
             Write-Host "=== measuring $v ==="

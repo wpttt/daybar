@@ -28,8 +28,8 @@ function F {
 
 $variants = @(
     @{ Name = 'baseline'; Note = 'current trimmed publish (no AOT)' },
-    @{ Name = 'aot'; Note = 'PublishAot=true, default AOT settings' },
-    @{ Name = 'aot-size'; Note = 'PublishAot=true, Size + EventSource/StackTrace off' }
+    @{ Name = 'aot-size'; Note = 'PublishAot=true, Size + EventSource/StackTrace off' },
+    @{ Name = 'aot-size2'; Note = 'PublishAot=true, Size + EventSource/StackTrace off + FoldIdentical/SystemResourceKeys/DebugType=none' }
 )
 
 $entries = @()
@@ -51,6 +51,12 @@ foreach ($v in $variants) {
         topFiles = @()
         measure = $null
         smoke = 'not built'
+    }
+
+    $vpkDir = Join-Path $Root "vpk-$name"
+    if (Test-Path -LiteralPath $vpkDir) {
+        $setup = @(Get-ChildItem -LiteralPath $vpkDir -File -Filter '*Setup*.exe' -ErrorAction SilentlyContinue | Sort-Object Length -Descending | Select-Object -First 1)
+        if ($setup.Count -gt 0) { $entry.setupBytes = [int64]$setup[0].Length }
     }
 
     if (Test-Path -LiteralPath (Join-Path $dir 'DayBar.exe')) {
@@ -146,30 +152,32 @@ $summary | ConvertTo-Json -Depth 8 | Set-Content -Path $SummaryJson -Encoding UT
 $md = New-Object System.Collections.Generic.List[string]
 $md.Add('## DayBar NativeAOT probe')
 $md.Add('')
-$md.Add('| variant | built | publish MB (no PDB) | zip MB (no PDB) | exe MB | main window ms median (min-max) | WS MB | private MB | CPU ms @window | smoke |')
-$md.Add('|---|---:|---:|---:|---:|---:|---:|---:|---:|---|')
+$md.Add('| variant | built | publish MB (no PDB) | zip MB (no PDB) | Setup MB | exe MB | main window ms median (min-max) | WS MB | private MB | CPU ms @window | smoke |')
+$md.Add('|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|')
 foreach ($e in $entries) {
     $m = $e.measure
     $mainTxt = '-'
     if ($null -ne $m -and $null -ne $m.mainWindowMsMedian) {
         $mainTxt = "$(F $m.mainWindowMsMedian) ($(F $m.mainWindowMsMin) - $(F $m.mainWindowMsMax))"
     }
-    $pubTxt = '-'; $zipTxt = '-'; $exeTxt = '-'
+    $pubTxt = '-'; $zipTxt = '-'; $exeTxt = '-'; $setupTxt = '-'
     if ($e.built) {
         $pubTxt = F ($e.runtimeBytes / 1MB)
         $zipTxt = F ($e.runtimeZipBytes / 1MB)
         $exeTxt = F ($e.exeBytes / 1MB)
     }
+    if ($null -ne $e.setupBytes) { $setupTxt = F ($e.setupBytes / 1MB) }
     $wsTxt = '-'; $privTxt = '-'; $cpuTxt = '-'
     if ($null -ne $m) {
         $wsTxt = F $m.workingSetMBMedian
         $privTxt = F $m.privateMBMedian
         $cpuTxt = F $m.cpuMsAtWindowMedian
     }
-    $md.Add("| $($e.variant) | $(if ($e.built) { 'yes' } else { 'no' }) | $pubTxt | $zipTxt | $exeTxt | $mainTxt | $wsTxt | $privTxt | $cpuTxt | $($e.smoke) |")
+    $md.Add("| $($e.variant) | $(if ($e.built) { 'yes' } else { 'no' }) | $pubTxt | $zipTxt | $setupTxt | $exeTxt | $mainTxt | $wsTxt | $privTxt | $cpuTxt | $($e.smoke) |")
 }
 $md.Add('')
-$md.Add('- baseline = current trimmed publish; aot = PublishAot default; aot-size = Size + EventSourceSupport/StackTraceSupport off.')
+$md.Add('- baseline = current trimmed publish; aot-size = Size + EventSourceSupport/StackTraceSupport off; aot-size2 = aot-size + IlcFoldIdenticalMethodBodies/UseSystemResourceKeys/DebugType=none.')
+$md.Add('- Setup MB = real Velopack installer produced by vpk pack in this run (packId DayBar, version 4.99.0).')
 $md.Add('- Startup measured from Process.Start to the visible main window (title matched via Unicode char codes); warm data dir, 2 warmups + 5 measured runs per variant.')
 $md.Add('- Manual checks still needed on the downloaded aot runtime zip: tray icon, global hotkey, always-on-bottom blur, Chinese IME, sync, SQLite persistence, Velopack.')
 $md.Add('- Per-run JSON and publish logs are in the workflow artifacts (DayBar-aot-probe).')
