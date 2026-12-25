@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using Avalonia;
+using Avalonia.Animation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
@@ -272,6 +273,10 @@ internal sealed class TaskEditorDatePicker
                 CornerRadius = new CornerRadius(5),
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center,
+                Transitions = new Transitions
+                {
+                    new BrushTransition { Property = TemplatedControl.BackgroundProperty, Duration = TimeSpan.FromMilliseconds(120) },
+                },
             };
             if (n >= 1 && n <= count)
             {

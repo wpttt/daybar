@@ -1,6 +1,8 @@
 using System;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Animation;
+using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -28,6 +30,16 @@ public class MainWindow : Window
     private readonly Grid _shell;
     private readonly WorkbenchContext _ctx;
     private string _current = "日历";
+    private string? _renderedView;
+    private readonly Transitions _pageTransitions = new()
+    {
+        new DoubleTransition
+        {
+            Property = Visual.OpacityProperty,
+            Duration = TimeSpan.FromMilliseconds(160),
+            Easing = new CubicEaseOut(),
+        },
+    };
     private bool _allowClose;
     private bool _renderQueued;
     private bool _contentStarted;
@@ -154,6 +166,9 @@ public class MainWindow : Window
 
     private void Render()
     {
+        // 只有切换页面（含首屏出现）才淡入；同页刷新/设置变更不闪。
+        var viewChanged = _renderedView != _current;
+        _renderedView = _current;
         // 设置页重建前记下滚动位置，重建后恢复；否则调一个设置项就会跳回顶部。
         var settingsOffset = _current == "设置" && _settingsScroll != null ? _settingsScroll.Offset.Y : 0;
         Background = Palette.B(Palette.Bg);
@@ -167,6 +182,22 @@ public class MainWindow : Window
         _content.Content = BuildView(_current, settingsOffset);
         Grid.SetColumn(_content, 1);
         _shell.Children.Add(_content);
+        if (viewChanged)
+            FadeInContent();
+        else
+            _content.Opacity = 1;
+    }
+
+    /// <summary>页面/首屏内容 160ms 淡入；先摘掉过渡再置 0，下一帧挂回过渡置 1，避免同一帧内不产生动画。</summary>
+    private void FadeInContent()
+    {
+        _content.Transitions = null;
+        _content.Opacity = 0;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _content.Transitions = _pageTransitions;
+            _content.Opacity = 1;
+        }, DispatcherPriority.Render);
     }
 
     // ───────────────────────── 左侧导航 ─────────────────────────
