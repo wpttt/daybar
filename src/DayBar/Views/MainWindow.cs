@@ -30,6 +30,7 @@ public class MainWindow : Window
     private string _current = "日历";
     private bool _allowClose;
     private bool _renderQueued;
+    private bool _contentStarted;
     private ContentControl? _badgeHost;
     private ScrollViewer? _settingsScroll;
     private bool _resizing;
@@ -56,7 +57,6 @@ public class MainWindow : Window
         MinWidth = 980;
         MinHeight = 640;
         Background = Palette.B(Palette.Bg);
-        Icon = Logo.Icon;
         RenderOptions.SetTextRenderingMode(this, TextRenderingMode.SubpixelAntialias);
         FontFamily = Ui.Font;
         Position = new PixelPoint(360, 90);
@@ -80,7 +80,8 @@ public class MainWindow : Window
         _shell = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
         Content = _shell;
 
-        Render();
+        // 启动时只挂一个空壳，首屏内容等窗口显示后再建（见 RenderNow / App）。
+        // 这样 SidebarWindow、托盘和 Logo 图标解码都不会挡在主窗口出现之前。
         vm.Changed += () =>
         {
             // 甘特页自己处理数据刷新：重建会打断正在进行的拖拽平移。
@@ -106,9 +107,17 @@ public class MainWindow : Window
         catch (Exception ex) { Log.Err("SyncBadge", ex); }
     }
 
+    /// <summary>窗口显示后由 App 调用：补上图标并构建首屏内容。</summary>
+    public void RenderNow()
+    {
+        _contentStarted = true;
+        Icon = Logo.Icon;
+        Render();
+    }
+
     private void QueueRender()
     {
-        if (_renderQueued)
+        if (!_contentStarted || _renderQueued)
             return;
         _renderQueued = true;
         Dispatcher.UIThread.Post(() =>
@@ -128,7 +137,8 @@ public class MainWindow : Window
     public void GoTo(string name)
     {
         _current = Normalize(name) ?? _current;
-        Render();
+        if (_contentStarted)
+            Render();
     }
 
     private static string? Normalize(string? name) => name switch
