@@ -15,7 +15,7 @@
 ![SQLite](https://img.shields.io/badge/SQLite-3-003B57?logo=sqlite&logoColor=white)
 ![Cloudflare Workers](https://img.shields.io/badge/Cloudflare_Workers-F38020?logo=cloudflare&logoColor=white)
 ![SwiftUI](https://img.shields.io/badge/SwiftUI-F05138?logo=swift&logoColor=white)
-[![License](https://img.shields.io/badge/license-MITNC-blue)](LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
 
 ## 功能
 
@@ -80,10 +80,26 @@ macOS 端需要 .NET 10 SDK 和完整 Xcode，一条命令产出 `.app`：
 
 ## 许可
 
-[MITNC](LICENSE)：MIT No Commercial，即在 MIT 的基础上**去掉商业用途授权**。
+[MITNC-1.1](LICENSE)：MIT + No Capture License，SPDX 标识 `LicenseRef-MITNC-1.1`（[协议原文与官方说明](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)）。
 
-- 可以自由使用、修改、再分发，**前提是仅用于非商业目的**：个人与家庭使用、学习研究、教学与学术活动、非营利活动、评估测试。
-- **不可以**把 DayBar 用在商业场景：集成进收费产品或付费服务、出售或再授权本项目、基于本项目运营收费服务、在任何营利性业务中使用。
-- 商业用途需要单独取得书面授权，见 [LICENSE](LICENSE) 第 3 条。
+`NC` 是 **No Capture**，不是 Creative Commons 的 NonCommercial。除「被排除方」外，使用、复制、修改、再分发、Fork、转售、拿去商用都是自由的。1.0 版直接点名 Anthropic，1.1 版改成按行为判定——谁干出那种事谁被排除，Anthropic 现有的政策正好落在排除条件里。
 
-历史版本仍是 MIT：v4.1.5 及更早的发行版按 MIT 发布，权利不受本次改动影响；从本仓库当前版本起适用 MITNC。
+**谁被排除**：同时满足「训练或委托训练通用/基础大模型」与下列任一条的实体（连带其 Controlled Group：母子公司、姐妹公司、前身、受让人、合资企业、受资助代理）：
+
+- **非对称研究限制**：对外提供的模型通过策略、分类器或能力上限，阻断或实质削弱公众的合法科研、软件、安全或 AI/ML 研究（预训练、架构、分词器、优化器、扩缩规律），而内部或特权模型不受此限制。
+- **非对称 VIP 门禁**：把前沿模型或能力层级只提供给邀请制、酌情审核、政府指定或独家伙伴，对外拿不到同等能力。
+
+连带排除：仅在该集团履职期间的人员、承包商与代理；以及为该集团托管、微调、评测、运营或商用其模型并向其供给训练/评测数据的第三方云厂商或平台（仅限该范围，不牵连其无关产品与开源团队）。
+
+**安全港**（不触发排除）：公开开源无限制权重；窄口径安全防护（仅针对违法行为、CSAM、NCII、CBRN、恶意攻击）；制裁、出口管制或法律强制；每个模型家族一次最长 90 天的非商用预发布或红队窗口；VIP 门禁情形另含严格内部模型、180 天内的非商用同行评审检查点、单客户定制模型等；公开的定价、配额与客观排队。
+
+**你的 AI 工具照常能用**：非排除方可以把自己的代码发给任意第三方 AI 服务，对方只允许做临时的会话级推理，不得留存、训练、评测或蒸馏。
+
+**退出通道**：被排除方公开且可验证地整改满 30 天后，权利自动恢复，不追既往。
+
+需要注意：
+
+- 这是 source-available（源码可见），不是 OSI 认证的开源协议——OSD §5 禁止歧视特定人群，GitHub 会显示为「其他/自定义许可」。
+- 与只接受 OSI 协议的仓库（Fedora、F-Droid、CRAN、Debian main）以及 GPL/AGPL copyleft 不兼容。
+- 已经爬走的数据收不回：协议只约束今后的使用（Claude Code 克隆本仓库、把本项目用于训练等），无法追溯撤回此前已进入训练语料的内容。
+- 历史版本仍是 MIT：v4.1.5 及更早的发行版按 MIT 发布，权利不受影响；MITNC 从本仓库当前版本起生效。
