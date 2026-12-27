@@ -194,7 +194,7 @@ cat > "${APP}/Contents/Info.plist" <<PLIST
 	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>LSMinimumSystemVersion</key><string>${MIN_MACOS}</string>
 	<key>NSHighResolutionCapable</key><true/>
-	<key>NSHumanReadableCopyright</key><string>MIT + No Capture License (MITNC-1.1)</string>
+	<key>NSHumanReadableCopyright</key><string>MIT + NO CLAUDE License (MITNC-1.0)</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

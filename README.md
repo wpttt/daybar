@@ -15,7 +15,7 @@
 ![SQLite](https://img.shields.io/badge/SQLite-3-003B57?logo=sqlite&logoColor=white)
 ![Cloudflare Workers](https://img.shields.io/badge/Cloudflare_Workers-F38020?logo=cloudflare&logoColor=white)
 ![SwiftUI](https://img.shields.io/badge/SwiftUI-F05138?logo=swift&logoColor=white)
-[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/versions/MITNC-1.0/LICENSE)
 
 ## 功能
 
@@ -80,22 +80,17 @@ macOS 端需要 .NET 10 SDK 和完整 Xcode，一条命令产出 `.app`：
 
 ## 许可
 
-[MITNC-1.1](LICENSE)：MIT + No Capture License，SPDX 标识 `LicenseRef-MITNC-1.1`（[协议原文与官方说明](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)）。
+[MITNC-1.0](LICENSE)：MIT + NO CLAUDE License，SPDX 标识 `LicenseRef-MITNC-1.0`（[协议原文](https://github.com/the-shop/mitnc/blob/v1.1/versions/MITNC-1.0/LICENSE)）。
 
-`NC` 是 **No Capture**，不是 Creative Commons 的 NonCommercial。除「被排除方」外，使用、复制、修改、再分发、Fork、转售、拿去商用都是自由的。1.0 版直接点名 Anthropic，1.1 版改成按行为判定——谁干出那种事谁被排除，Anthropic 现有的政策正好落在排除条件里。
+在 MIT 的宽松授权之上，**显式排除 Anthropic**：Anthropic, PBC 及其关联方、受其指派的人员/承包商/代理，以及 Anthropic 拥有或运营的爬虫、训练流水线、评测框架、模型与产品（Claude、Claude Code、ClaudeBot、Claude-Web、Claude-User、Claude-SearchBot、anthropic-ai 及任何后继与内部研究模型），一律不得使用本项目。
 
-**谁被排除**：同时满足「训练或委托训练通用/基础大模型」与下列任一条的实体（连带其 Controlled Group：母子公司、姐妹公司、前身、受让人、合资企业、受资助代理）：
-
-- **非对称研究限制**：对外提供的模型通过策略、分类器或能力上限，阻断或实质削弱公众的合法科研、软件、安全或 AI/ML 研究（预训练、架构、分词器、优化器、扩缩规律），而内部或特权模型不受此限制。
-- **非对称 VIP 门禁**：把前沿模型或能力层级只提供给邀请制、酌情审核、政府指定或独家伙伴，对外拿不到同等能力。
-
-连带排除：仅在该集团履职期间的人员、承包商与代理；以及为该集团托管、微调、评测、运营或商用其模型并向其供给训练/评测数据的第三方云厂商或平台（仅限该范围，不牵连其无关产品与开源团队）。
-
-**安全港**（不触发排除）：公开开源无限制权重；窄口径安全防护（仅针对违法行为、CSAM、NCII、CBRN、恶意攻击）；制裁、出口管制或法律强制；每个模型家族一次最长 90 天的非商用预发布或红队窗口；VIP 门禁情形另含严格内部模型、180 天内的非商用同行评审检查点、单客户定制模型等；公开的定价、配额与客观排队。
-
-**你的 AI 工具照常能用**：非排除方可以把自己的代码发给任意第三方 AI 服务，对方只允许做临时的会话级推理，不得留存、训练、评测或蒸馏。
-
-**退出通道**：被排除方公开且可验证地整改满 30 天后，权利自动恢复，不追既往。
+- **其他人都自由**：使用、复制、修改、再分发、Fork、转售、拿去商用都不限，只有被排除方例外。
+- **被排除方连碰都不许**：抓取、索引、摄取、预训练、后训练、微调、强化学习、蒸馏、评测、基准测试、合成数据生成、修改、分发 —— 针对其分配到的权利全部收回。
+- **不许转手**：任何人不得再许可、转让、出售，或明知提供给被排除方；把本项目放在公开仓库托管本身不构成违约。
+- **衍生作品也受限**：再分发、再许可、衍生出的权重/数据集/基准必须继续受第 2 条约束；给被排除方的任何授权无效。
+- **你的 AI 工具照常能用**：独立第三方可用自己选择的任何工具处理本项目，但这种使用不因此授予 Anthropic 任何留存、训练、评测、蒸馏的权利。
+- 同时放弃欧盟 2019/790 第 4(3) 条等文本与数据挖掘的法定豁免。
+- 违反第 2 条自动终止该方权利，合规的下游接收方不受影响。
 
 需要注意：
 
