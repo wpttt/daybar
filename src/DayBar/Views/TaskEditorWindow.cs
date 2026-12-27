@@ -91,7 +91,7 @@ public class TaskEditorWindow : Window
 
         _title = new TextBox
         {
-            Watermark = "任务标题（必填）",
+            PlaceholderText = "任务标题（必填）",
             FontSize = Palette.F(13),
             FontFamily = Ui.Font,
             VerticalContentAlignment = VerticalAlignment.Center,
@@ -100,7 +100,7 @@ public class TaskEditorWindow : Window
         // 备注框：mac 是 64 高、Card 底 + 1px Line 描边的圆角 8 文本区。
         _notes = new TextBox
         {
-            Watermark = "备注（可选）",
+            PlaceholderText = "备注（可选）",
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
             Height = Palette.F(64),
@@ -115,7 +115,7 @@ public class TaskEditorWindow : Window
 
         _project = new TextBox
         {
-            Watermark = "项目标签（可选）",
+            PlaceholderText = "项目标签（可选）",
             FontSize = Palette.F(12),
             FontFamily = Ui.Font,
             VerticalContentAlignment = VerticalAlignment.Center,
@@ -150,7 +150,7 @@ public class TaskEditorWindow : Window
         };
         _subInput = new TextBox
         {
-            Watermark = "输入子任务后回车（或点 + 添加）",
+            PlaceholderText = "输入子任务后回车（或点 + 添加）",
             FontSize = Palette.F(12),
             FontFamily = Ui.Font,
             VerticalContentAlignment = VerticalAlignment.Center,
@@ -269,7 +269,7 @@ public class TaskEditorWindow : Window
     private static TextBox DateBox(string text, string watermark) => new()
     {
         Text = text,
-        Watermark = watermark,
+        PlaceholderText = watermark,
         Width = Palette.F(108),
         FontSize = Palette.F(12),
         FontFamily = Ui.Font,

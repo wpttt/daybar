@@ -69,7 +69,7 @@ public class MainWindow : Window
         MinWidth = 980;
         MinHeight = 640;
         Background = Palette.B(Palette.Bg);
-        RenderOptions.SetTextRenderingMode(this, TextRenderingMode.SubpixelAntialias);
+        TextOptions.SetTextRenderingMode(this, TextRenderingMode.SubpixelAntialias);
         FontFamily = Ui.Font;
         Position = new PixelPoint(360, 90);
 

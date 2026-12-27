@@ -53,22 +53,22 @@ public class LoginWindow : Window
         root.Children.Add(Ui.Txt("登录云同步", 16, Palette.Text, FontWeight.SemiBold));
         root.Children.Add(Ui.Txt("任务与账号级偏好将通过你的 DayBar 服务器在多台电脑间同步；本地始终保留完整数据。", 11, Palette.Text3));
 
-        _server = new TextBox { Watermark = "https://你的服务器地址", FontSize = Palette.F(12.5), FontFamily = Ui.Font };
+        _server = new TextBox { PlaceholderText = "https://你的服务器地址", FontSize = Palette.F(12.5), FontFamily = Ui.Font };
         var saved = sync.SavedServerUrl();
         if (!string.IsNullOrEmpty(saved))
             _server.Text = saved;
         root.Children.Add(Labeled("服务器地址", _server));
 
-        _email = new TextBox { Watermark = "you@example.com", FontSize = Palette.F(12.5), FontFamily = Ui.Font };
+        _email = new TextBox { PlaceholderText = "you@example.com", FontSize = Palette.F(12.5), FontFamily = Ui.Font };
         root.Children.Add(Labeled("邮箱", _email));
 
-        _password = new TextBox { Watermark = "至少 8 位", FontSize = Palette.F(12.5), FontFamily = Ui.Font, PasswordChar = '●' };
+        _password = new TextBox { PlaceholderText = "至少 8 位", FontSize = Palette.F(12.5), FontFamily = Ui.Font, PasswordChar = '●' };
         root.Children.Add(Labeled("密码（至少 8 位）", _password));
 
         _registerOnly = new StackPanel { Spacing = 10, IsVisible = false };
-        _name = new TextBox { Watermark = "昵称（可选）", FontSize = Palette.F(12.5), FontFamily = Ui.Font };
+        _name = new TextBox { PlaceholderText = "昵称（可选）", FontSize = Palette.F(12.5), FontFamily = Ui.Font };
         _registerOnly.Children.Add(Labeled("昵称（可选）", _name));
-        _invite = new TextBox { Watermark = "如服务器开启了邀请码", FontSize = Palette.F(12.5), FontFamily = Ui.Font };
+        _invite = new TextBox { PlaceholderText = "如服务器开启了邀请码", FontSize = Palette.F(12.5), FontFamily = Ui.Font };
         _registerOnly.Children.Add(Labeled("邀请码（可选）", _invite));
         root.Children.Add(_registerOnly);
 
