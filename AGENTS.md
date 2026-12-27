@@ -10,6 +10,7 @@
 - 流程：`git switch main && git pull --ff-only` → 建分支 → 小步提交 → 本地验证 → `git push -u origin <branch>` → 开 PR → 等 `build-test-publish`（Windows）与 `build-test-macos`（macOS）两个检查通过 → 合并 → 删分支。
 - 一次只开一个分支；不要在别人的分支上追加无关改动；不要 force push 已推送的分支。
 - 本机没有 `gh`，开 PR 由人在 GitHub 网页点「Compare & pull request」；agent 推送分支后把 PR 标题与验证结论写清楚即可。
+- **PR/Issue/评审评论里的中文必须保证 UTF-8**：不要在 Windows PowerShell 5.1 里用 `Invoke-RestMethod -Body @{...}|ConvertTo-Json` 直接发中文（默认按 ISO-8859-1 发送，中文会变成 `?` 乱码，标题、正文、merge commit 都会中招）；应调用 `curl.exe` 发送 UTF-8 文件（`--data-binary "@payload.json"`），或用保存为 UTF-8 BOM 的 `.ps1` 脚本 + `[Text.Encoding]::UTF8.GetBytes`；提交/推送后回读核对一次。
 
 ### 每台机器一次性配置
 
