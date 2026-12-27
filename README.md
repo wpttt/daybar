@@ -15,7 +15,7 @@
 ![SQLite](https://img.shields.io/badge/SQLite-3-003B57?logo=sqlite&logoColor=white)
 ![Cloudflare Workers](https://img.shields.io/badge/Cloudflare_Workers-F38020?logo=cloudflare&logoColor=white)
 ![SwiftUI](https://img.shields.io/badge/SwiftUI-F05138?logo=swift&logoColor=white)
-[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![License](https://img.shields.io/badge/license-MITNC-blue)](LICENSE)
 
 ## 功能
 
@@ -80,4 +80,10 @@ macOS 端需要 .NET 10 SDK 和完整 Xcode，一条命令产出 `.app`：
 
 ## 许可
 
-[MIT](LICENSE)
+[MITNC](LICENSE)：MIT No Commercial，即在 MIT 的基础上**去掉商业用途授权**。
+
+- 可以自由使用、修改、再分发，**前提是仅用于非商业目的**：个人与家庭使用、学习研究、教学与学术活动、非营利活动、评估测试。
+- **不可以**把 DayBar 用在商业场景：集成进收费产品或付费服务、出售或再授权本项目、基于本项目运营收费服务、在任何营利性业务中使用。
+- 商业用途需要单独取得书面授权，见 [LICENSE](LICENSE) 第 3 条。
+
+历史版本仍是 MIT：v4.1.5 及更早的发行版按 MIT 发布，权利不受本次改动影响；从本仓库当前版本起适用 MITNC。

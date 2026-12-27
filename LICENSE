@@ -1,16 +1,55 @@
-MIT License
+MIT No Commercial License (MITNC)
 
 Copyright (c) 2026 Wang Pt
 
+This license applies to DayBar from the revision that introduces it onward.
+Releases published before that revision (v4.1.5 and earlier) were distributed
+under the MIT License and remain under it.
+
+"MITNC" is not an SPDX license identifier, and this license is not approved by
+the Open Source Initiative. It is the MIT License with the commercial-use
+permission removed.
+
+1. Grant of Permission
+
 Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+of this software and associated documentation files (the "Software"), to use,
+copy, modify, merge, publish, distribute and sublicense copies of the
+Software, and to permit persons to whom the Software is furnished to do so,
+for Non-Commercial Purposes only, subject to the following conditions:
+
+2. Non-Commercial Purposes
+
+"Non-Commercial Purposes" means use that is not intended for, and does not
+produce, any commercial advantage or monetary compensation. Permitted uses
+include, without limitation:
+
+  - personal, private and home use;
+  - learning, research, education, and academic or non-profit activities;
+  - evaluation, testing and demonstration;
+  - modification and redistribution of the Software under this License.
+
+Commercial use is NOT permitted. Commercial use includes, without limitation:
+integrating the Software into a product or service provided for a fee or in
+exchange for any other consideration; selling or sublicensing the Software;
+operating a commercial service built on the Software; and using the Software in
+the course of any for-profit business activity. Deciding whether a given use
+is commercial is the user's responsibility; when in doubt, ask the copyright
+holder before relying on this license.
+
+3. Commercial Licensing
+
+Use of the Software for a Commercial Purpose requires a separate written
+license from the copyright holder. Requests may be made by opening an issue
+in this project's repository:
+https://github.com/wpttt/daybar/issues
+
+4. Copyright Notice
 
 The above copyright notice and this permission notice shall be included in all
 copies or substantial portions of the Software.
+
+5. Disclaimer of Warranty
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
