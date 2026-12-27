@@ -48,7 +48,7 @@ public class QuickAddWindow : Window
 
         _input = new TextBox
         {
-            Watermark = "例：明天 10:00 预算评审 90分钟 工作 高",
+            PlaceholderText = "例：明天 10:00 预算评审 90分钟 工作 高",
             FontSize = 14,
             FontFamily = Ui.Font,
             Height = 38,

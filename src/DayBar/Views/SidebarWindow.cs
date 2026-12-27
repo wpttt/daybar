@@ -64,7 +64,7 @@ public class SidebarWindow : Window
         _vm = vm;
 
         Title = "DayBar";
-        SystemDecorations = SystemDecorations.None;
+        WindowDecorations = WindowDecorations.None;
         Topmost = false;              // 不置顶：始终在底层
         ShowActivated = false;
         ShowInTaskbar = false;
@@ -72,7 +72,7 @@ public class SidebarWindow : Window
         Background = Brushes.Transparent;
         TransparencyLevelHint = new List<WindowTransparencyLevel> { WindowTransparencyLevel.Transparent };
         Icon = Logo.Icon;
-        RenderOptions.SetTextRenderingMode(this, TextRenderingMode.SubpixelAntialias);
+        TextOptions.SetTextRenderingMode(this, TextRenderingMode.SubpixelAntialias);
         FontFamily = Ui.Font;
 
         _top = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(0, 1, 0, 6) };
@@ -758,12 +758,14 @@ public class SidebarWindow : Window
     {
         try
         {
-            if (_menu.Host is not Visual host || !host.IsVisible)
+            // Avalonia 12 起 Popup.Host 不再公开；改用菜单 Child 所在的根 TopLevel（PopupRoot）取屏幕矩形。
+            if (_menu.Child is not Visual child || !child.IsVisible)
                 return false;
-            var origin = host.PointToScreen(new Point(0, 0));
-            var scale = Screens.ScreenFromPoint(p)?.Scaling ?? Screens.Primary?.Scaling ?? 1.0;
-            var w = host.Bounds.Width * scale;
-            var h = host.Bounds.Height * scale;
+            var root = TopLevel.GetTopLevel(child)!;
+            var origin = root.PointToScreen(new Point(0, 0));
+            var scale = root.RenderScaling;
+            var w = root.Bounds.Width * scale;
+            var h = root.Bounds.Height * scale;
             return p.X >= origin.X && p.Y >= origin.Y && p.X <= origin.X + w && p.Y <= origin.Y + h;
         }
         catch { return false; }

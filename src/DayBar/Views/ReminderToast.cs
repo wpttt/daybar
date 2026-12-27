@@ -17,7 +17,7 @@ public class ReminderToast : Window
         Width = 340;
         SizeToContent = SizeToContent.Height;
         CanResize = false;
-        SystemDecorations = SystemDecorations.None;
+        WindowDecorations = WindowDecorations.None;
         ShowInTaskbar = false;
         Topmost = true;
         Background = Brushes.Transparent;
