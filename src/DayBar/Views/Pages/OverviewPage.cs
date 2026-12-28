@@ -9,6 +9,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using DayBar.Models;
 using DayBar.Services;
 using DayBar.Views;
@@ -109,6 +110,16 @@ public static class OverviewPage
         {
             Content = root,
         };
+        scrollViewer.AddHandler(InputElement.PointerWheelChangedEvent, (_, e) =>
+        {
+            // 滚轮只在任务列表的可见内容区滚动列表；列表右侧留给滚动条的空白带、
+            // 面板间隙、面板内边距等一律滚动整页，避免"空隙里滚轮却滚了上面的列表"。
+            if (IsOverListContent(scrollViewer, e))
+                return;
+            var max = Math.Max(0, scrollViewer.Extent.Height - scrollViewer.Viewport.Height);
+            scrollViewer.Offset = new Vector(0, Math.Clamp(scrollViewer.Offset.Y - e.Delta.Y * 50, 0, max));
+            e.Handled = true;
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         scroll = scrollViewer;
         KeepScroll(scrollViewer);
 
@@ -120,6 +131,28 @@ public static class OverviewPage
     }
 
     private enum TaskKind { Done, Overdue, Pending }
+
+    /// <summary>指针是否在某个任务列表的可见内容区（表头 + 行，不含右侧滚动条留白与列表外区域）。</summary>
+    private static bool IsOverListContent(Control page, PointerWheelEventArgs e)
+    {
+        var p = e.GetPosition(page);
+        foreach (var list in page.GetVisualDescendants().OfType<AutoHideScrollViewer>())
+        {
+            if (ReferenceEquals(list, page) || list.Content is not Control content)
+                continue;
+            if (list.TranslatePoint(new Point(0, 0), page) is not { } listOrigin)
+                continue;
+            if (content.TranslatePoint(new Point(0, 0), page) is not { } contentOrigin)
+                continue;
+            var x0 = contentOrigin.X;
+            var x1 = contentOrigin.X + content.Bounds.Width;
+            var y0 = listOrigin.Y;
+            var y1 = listOrigin.Y + list.Bounds.Height;
+            if (p.X >= x0 && p.X <= x1 && p.Y >= y0 && p.Y <= y1)
+                return true;
+        }
+        return false;
+    }
 
     // ── header ──────────────────────────────────────────────────────────
 
