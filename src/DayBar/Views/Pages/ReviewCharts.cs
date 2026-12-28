@@ -182,6 +182,15 @@ public sealed class YearHeatmap : Control
         return Math.Clamp(avail / _weeks, Palette.F(CellMin), Palette.F(CellMax));
     }
 
+    /// <summary>热力图整块（左侧星期列 + 网格）在当前宽度下居中时的网格起点。</summary>
+    private double GridLeft(double width, double cell)
+    {
+        var gutter = Palette.F(LeftGutter);
+        var gap = Palette.F(CellGap);
+        var total = gutter + _weeks * cell + (_weeks - 1) * gap;
+        return Math.Max(gutter, (width - total) / 2 + gutter);
+    }
+
     private double Top(double cell) => ReviewDraw.Text("1月", 9, Palette.Text3).Height + Palette.F(TopGap);
 
     protected override Size MeasureOverride(Size availableSize)
@@ -200,7 +209,7 @@ public sealed class YearHeatmap : Control
 
         var cell = CellSize(w);
         var gap = Palette.F(CellGap);
-        var left = Palette.F(LeftGutter);
+        var left = GridLeft(w, cell);
         var top = Top(cell);
         var radius = Palette.F(2);
 
@@ -243,7 +252,7 @@ public sealed class YearHeatmap : Control
         {
             var label = ReviewDraw.Text(text, 8.5, Palette.Text3);
             var y = top + row * (cell + gap) + (cell - label.Height) / 2;
-            ctx.DrawText(label, new Point(0, y));
+            ctx.DrawText(label, new Point(left - Palette.F(LeftGutter), y));
         }
 
         DrawTip(ctx, w);
@@ -256,7 +265,7 @@ public sealed class YearHeatmap : Control
             return null;
         var cell = CellSize(w);
         var gap = Palette.F(CellGap);
-        var left = Palette.F(LeftGutter);
+        var left = GridLeft(w, cell);
         var top = Top(cell);
         if (p.X < left || p.Y < top)
             return null;

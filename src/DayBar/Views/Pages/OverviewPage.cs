@@ -96,7 +96,7 @@ public static class OverviewPage
         {
             Children =
             {
-                Panel("时间分布", doneCount > 0 ? $"共 {doneCount} 项已完成" : null, Breakdown(CategorySlices(stats.Done))),
+                Panel("分类统计", doneCount > 0 ? $"共 {doneCount} 项已完成" : null, Breakdown(CategorySlices(stats.Done))),
                 Panel("项目统计", doneCount > 0 ? $"共 {doneCount} 项已完成" : null, ProjectBreakdown(stats.Done)),
             },
         });
@@ -108,6 +108,7 @@ public static class OverviewPage
         var scrollViewer = new ScrollViewer
         {
             Content = root,
+            AllowAutoHide = true,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
@@ -264,7 +265,12 @@ public static class OverviewPage
             return text;
         }
 
-        var stack = new StackPanel { Spacing = 0 };
+        var stack = new StackPanel
+        {
+            Spacing = 0,
+            // 右侧留白：滚动条离时间列远一点，不和文字贴在一起。
+            Margin = new Thickness(0, 0, Palette.F(12), 0),
+        };
         stack.Children.Add(ListHeader(kind));
         foreach (var task in tasks)
         {
@@ -272,10 +278,14 @@ public static class OverviewPage
             stack.Children.Add(Kit.Hairline());
         }
 
+        // 默认只露出 8 行（表头 + 8 条任务），其余滚动查看。
+        var rowHeight = ReviewDraw.Text("任务", 12, Palette.Text).Height + Palette.F(12) + 1;
+        var headHeight = ReviewDraw.Text("任务", 10, Palette.Text3).Height + Palette.F(6);
         var scroll = new ScrollViewer
         {
             Content = stack,
-            MaxHeight = Palette.F(320),
+            MaxHeight = headHeight + rowHeight * 8,
+            AllowAutoHide = true,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };

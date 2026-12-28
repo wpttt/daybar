@@ -20,6 +20,10 @@ public class MainViewModel
     public Action? RevealMain { get; set; }
     /// <summary>唤起工作台并切到设置页；常驻条右键菜单用，避免依赖 MainWindow 实例。</summary>
     public Action? RevealSettings { get; set; }
+    /// <summary>唤起工作台并切到日历视图；常驻条右键菜单用。</summary>
+    public Action? RevealCalendar { get; set; }
+    /// <summary>打开快速录入窗；常驻条右键菜单用。</summary>
+    public Action? RevealQuickAdd { get; set; }
 
     /// <summary>4.0 云同步服务（App 启动时注入；未登录时停在 Disabled 不产生流量）。</summary>
     public SyncService? Sync { get; set; }

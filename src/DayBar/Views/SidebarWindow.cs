@@ -685,6 +685,8 @@ public class SidebarWindow : Window
         // 再包一层 EditFromMenu 会被 200ms 防抖吞掉（历史缺陷）。
         panel.Children.Add(MenuRow("新建任务", "加", () => _ = Edit(null)));
         panel.Children.Add(MenuRow("打开工作台", "全部", OpenMain));
+        panel.Children.Add(MenuRow("日历", "日历", OpenCalendar));
+        panel.Children.Add(MenuRow("快速录入", "加", OpenQuickAdd));
         panel.Children.Add(MenuRow("设置", "设置", OpenSettings));
         panel.Children.Add(new Border { Height = 1, Background = Palette.BA(Palette.Text3, 0.22), Margin = new Thickness(8, 4) });
         panel.Children.Add(MenuRow(Locked ? "解锁：拖动 / 缩放" : "锁定位置", Locked ? "锁开" : "锁", ToggleLock));
@@ -886,6 +888,20 @@ public class SidebarWindow : Window
         try
         { _vm.RevealSettings?.Invoke(); }
         catch (Exception ex) { Log.Err("OpenSettings", ex); }
+    }
+
+    private void OpenCalendar()
+    {
+        try
+        { _vm.RevealCalendar?.Invoke(); }
+        catch (Exception ex) { Log.Err("OpenCalendar", ex); }
+    }
+
+    private void OpenQuickAdd()
+    {
+        try
+        { _vm.RevealQuickAdd?.Invoke(); }
+        catch (Exception ex) { Log.Err("OpenQuickAdd", ex); }
     }
 
     /// <summary>打开编辑窗（常驻条是不激活窗口，弹窗先临时允许激活，关闭后恢复）。</summary>
