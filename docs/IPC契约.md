@@ -74,6 +74,8 @@ JSON 属性名是显式 camelCase（`IpcJson.Options` 的 `PropertyNamingPolicy 
 | `meta.get` | — | `MetaDTO` |
 | `quickParse` | `{text: string}` | `QuickParseDTO` |
 
+`quickParse`（4.2.0）：没有日期 / 时间的输入返回 `hasDeadline=false`（仅起始），起始取解析当天 09:00；不再生成「无期限」。
+
 ### 3.3 同步 / 冲突 / 杂项
 
 | 命令 | args | 返回 |
@@ -126,6 +128,7 @@ JSON 属性名是显式 camelCase（`IpcJson.Options` 的 `PropertyNamingPolicy 
 
 - `doneLimit`：`「已完成」`组最多取几条，`0` = 不限（默认 20）。
 - `includeDone`：是否包含 `「已完成」`组。菜单栏待办列表传 `false`。
+- 「待安排」= 没有截止时间的任务（`hasDeadline=false`，即「仅起始」），按 `startAt`（缺省 `createdAt`）排序；4.2.0 起不再按 `softDue` 分组。
 - 规则与小组件快照、Windows 常驻条**同一份**（Core 的 `TaskQuery.Grouped`）。
 
 ### 4.3 `tasks.sorted` → `TaskListDTO`
@@ -148,7 +151,7 @@ JSON 属性名是显式 camelCase（`IpcJson.Options` 的 `PropertyNamingPolicy 
 
 ### 4.4 `tasks.stats` → `TaskStatsDTO`
 
-汇总统计：复盘页的 KPI / 完成柱状图 / 分类占比 / 项目统计 / 最近完成，
+汇总统计：原「回顾与总结」（macOS 暂未改，仍用本命令）/ 已完成页的 KPI / 完成柱状图 / 分类占比 / 项目统计 / 最近完成，
 以及「已完成」页的列表、菜单栏的待办计数。
 
 ```json
@@ -178,6 +181,7 @@ JSON 属性名是显式 camelCase（`IpcJson.Options` 的 `PropertyNamingPolicy 
 - `recentDone`：最近完成的 8 条（只含有完成时刻的）。
 - `rangeDays`：本次统计用的时段（0 = 全部时间）。
 - 规则在 Core 的 `TaskStats`。
+- 4.2.0 说明：`tasks.stats` 仍按上述旧口径返回，供已完成页、菜单栏计数等继续使用；Windows 概览页改用的 `OverviewStats`（已完成 / 逾期 / 待办三列表明细 + 全年热力计数）尚未暴露为 IPC 命令。macOS 对齐概览页时按「只增不改」新增命令，不改本命令语义。
 
 ### 4.5 `tasks.calendar` → `CalendarDTO`
 
@@ -203,6 +207,7 @@ JSON 属性名是显式 camelCase（`IpcJson.Options` 的 `PropertyNamingPolicy 
   某天没有更靠前的道，那一道就空着。规则在 Core 的 `CalendarQuery`。
 - `laneCount`：这个月的横条一共用了几条道（道号从 0 起）。
   客户端按它决定每格留多高的横条区——每格一样高，整张月历的横条才落在同一条基线上。
+- 仅起始任务（`hasDeadline=false`）只在 `startAt` 所在当天出现（`isMultiDay=false`），不产生 `bars` 横条；没有 `startAt` 的任务不参与日历 / 年历。
 
 ### 4.6 `tasks.gantt` → `GanttDTO`
 
@@ -218,7 +223,7 @@ JSON 属性名是显式 camelCase（`IpcJson.Options` 的 `PropertyNamingPolicy 
 ```
 
 - `from` / `to` 是**相对时间窗左端的天偏移**，不是毫秒。
-- `isPoint`：只是一个小方点（没有截止时间的任务）。
+- `isPoint`：只是一个小方点（没有截止时间的「仅起始」任务，位置取 `startAt`，缺省时回退 `dueAt` 兼容旧数据）。
 
 ## 5. 既有 DTO
 
@@ -230,7 +235,9 @@ hasDeadline, startAt?, dueAt?, softDue?, isDone, doneAt?, createdAt?, subtasks[]
 ```
 
 - `uid` 是跨设备稳定的身份（同步用），`id` 只在本机有效。
-- `hasDeadline = false` 表示「最近完成即可」，不设截止。
+- `hasDeadline = true`：起始 + 截止；`startAt` 缺省为当天 09:00，`dueAt` 必填（旧数据可能为空）。
+- `hasDeadline = false`：**仅起始（每日 09:00 提醒）**；`startAt` 必填（缺省今天 09:00），`dueAt` 必须为 `null`（旧数据残留的值不再参与逾期 / 提醒），永不逾期；每天 09:00 提醒一次直到完成，从创建日起算，创建时刻晚于当天 09:00 则次日 09:00 开始；错过整天不补发；已完成不提醒。
+- `softDue` 字段**保留但已弃用**（向后兼容旧数据与老客户端）：Core 不再读写它来做分组 / 日历 / 甘特 / 提醒，新保存的任务写 `null`；客户端不应依赖或展示它。
 - `startAt` / `dueAt` / `softDue` / `doneAt` / `createdAt` 都是 epoch 毫秒或 `null`。
 
 ### `SubtaskDTO`
