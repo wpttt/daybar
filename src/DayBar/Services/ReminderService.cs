@@ -57,7 +57,7 @@ public sealed class ReminderService : IDisposable
             var task = _vm.Tasks.FirstOrDefault(t => t.Id == kv.Key);
             if (task == null || task.IsDone || task.RemindedStage != kv.Value.Stage)
                 continue;
-            var reference = task.HasDeadline && task.DueAt.HasValue ? task.DueAt : (task.SoftDue ?? task.StartAt);
+            var reference = task.HasDeadline && task.DueAt.HasValue ? task.DueAt : task.StartAt;
             Show(new ReminderEvent
             {
                 Task = task,

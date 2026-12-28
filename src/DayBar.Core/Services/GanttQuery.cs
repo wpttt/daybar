@@ -15,7 +15,7 @@ namespace DayBar.Services;
 /// 语义与旧 Swift 版逐条对齐：
 ///   · 填了截止时间的任务：起点 = 起始时间，没有就取「截止时间 − 24 小时」，
 ///     终点 = 截止时间；起止倒挂时终点取起点（画成一条）；
-///   · 没填截止时间的任务：只在起始日（没有则软期限）画一个小方点；
+///   · 没填截止时间的任务：只在起始日画一个小方点（旧软期限已弃用）；
 ///   · 落在时间窗外的任务不出现；
 ///   · 分类分组顺序 = 全局分类表顺序，分类表里没有的分类排在后面按名字排。
 /// </summary>
@@ -67,8 +67,8 @@ public static class GanttQuery
             }
             else
             {
-                // 没有截止时间：只在开始那天画一个小方点。
-                var any = t.StartAt ?? t.SoftDue ?? t.DueAt;
+                // 没有截止时间（仅起始）：只在开始那天画一个小方点。
+                var any = t.StartAt ?? t.DueAt;
                 if (any == null)
                     continue;
                 var i = DayOffset(any.Value);

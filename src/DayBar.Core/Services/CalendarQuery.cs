@@ -111,7 +111,8 @@ public static class CalendarQuery
         foreach (var t in tasks)
         {
             DateTime? start = t.StartAt?.Date;
-            DateTime? due = t.DueAt?.Date;
+            // 仅起始任务（HasDeadline=false）只看 StartAt；DueAt/SoftDue 一律不参与。
+            DateTime? due = t.HasDeadline ? t.DueAt?.Date : null;
             var any = start ?? due;
             // 没有任何时间信息：不上网格。
             if (any == null)

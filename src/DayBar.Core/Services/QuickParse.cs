@@ -37,7 +37,7 @@ public static class QuickParse
     {
         var text = raw?.Trim() ?? "";
         if (text.Length == 0)
-            return new Result("", DateTime.Today.AddHours(9), null, false, "工作", 1, null, "无期限");
+            return new Result("", DateTime.Today.AddHours(9), null, false, "工作", 1, null, "仅起始");
 
         bool hasDate = false, hasClock = false;
         DateTime date = DateTime.Today;
@@ -182,7 +182,7 @@ public static class QuickParse
             title = Regex.Replace(raw ?? "", @"\s{2,}", " ").Trim();
 
         var sb = new StringBuilder();
-        sb.Append(hasDeadline ? start.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture) : "无期限");
+        sb.Append(hasDeadline ? start.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture) : "仅起始");
         if (due.HasValue)
             sb.Append(" → ").Append(due.Value.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture));
         sb.Append(" · ").Append(cat).Append(" · ").Append(TaskLabels.PriorityLabel(prio));
