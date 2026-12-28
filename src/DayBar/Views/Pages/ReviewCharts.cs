@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using DayBar.Services;
@@ -29,9 +30,10 @@ internal static class ReviewDraw
 }
 
 /// <summary>
-/// 近 7 天完成柱状图（对齐 macOS <c>ReviewView.WeeklyBarChart</c>）：
+/// 近 N 天完成柱状图：
 /// 每列 = 数量 + 圆角 3 的柱子（宽 20，最大高 78）+ 日期；底对齐，等分整宽。
-/// 今天列用 accent 实色 + semibold，其余用 accent 35%；0 计数画 2px 的 line 色条。
+/// 7 天用星期标注；30 天用 M/d，标注间隔随宽度自适应（今天必标）。
+/// 所有非零柱统一 accent 色，今天不再特殊着色。
 /// </summary>
 public sealed class WeeklyBarChart : Control
 {
@@ -62,42 +64,312 @@ public sealed class WeeklyBarChart : Control
         if (_days.Count == 0 || w <= 10 || h <= 10)
             return;
 
-        var today = DateTime.Today;
         var peak = Math.Max(1, _days.Max(d => d.Count));
         var colW = w / _days.Count;
         var gap = Palette.F(Gap);
         var radius = Palette.F(3);
-        // 列数多（近 30 天）时柱子按列宽收窄，标签也只留关键的，避免互相压住。
+        // 列数多（近 30 天）时柱子按列宽收窄、日期标注按可用宽度跳着画，避免文字互相压住。
         var dense = _days.Count > 14;
         var barW = dense ? Math.Min(Palette.F(BarWidth), Math.Max(Palette.F(2), colW - gap)) : Palette.F(BarWidth);
+        var dateW = ReviewDraw.Text("12/31", 10, Palette.Text3).Width;
+        var step = dense ? Math.Max(1, (int)Math.Ceiling((dateW + Palette.F(6)) / Math.Max(1, colW))) : 1;
 
         for (var i = 0; i < _days.Count; i++)
         {
             var (day, count) = _days[i];
-            var isToday = day.Date == today;
-            var labelColor = isToday ? Palette.Accent : Palette.Text3;
             var cx = colW * i + colW / 2;
 
-            // macOS 用 Foundation 的 EEE（zh_CN 下是「周三」）；.NET 的等价缩写是 ddd，EEE 会被当成字面量。
-            var dateText = ReviewDraw.Text(isToday ? "今天" : day.ToString("ddd", ReviewDraw.Zh), 10, labelColor);
-            var countText = ReviewDraw.Text(count.ToString(CultureInfo.InvariantCulture), 10, labelColor,
-                isToday ? FontWeight.SemiBold : FontWeight.Normal);
+            // 7 天用星期（周一…周日）；30 天用具体日期 M/d。
+            var label = dense ? day.ToString("M/d", ReviewDraw.Zh) : day.ToString("ddd", ReviewDraw.Zh);
+            var dateText = ReviewDraw.Text(label, 10, Palette.Text3);
+            var countText = ReviewDraw.Text(count.ToString(CultureInfo.InvariantCulture), 10, Palette.Text3);
 
             var barH = count == 0 ? Palette.F(2) : Math.Max(Palette.F(6), Palette.F(MaxBar) * count / peak);
             var dateTop = h - dateText.Height;
             var barTop = dateTop - gap - barH;
 
-            var brush = count == 0
-                ? Palette.B(Palette.Line)
-                : isToday ? Palette.B(Palette.Accent) : Palette.BA(Palette.Accent, 0.35);
-
+            var brush = count == 0 ? Palette.B(Palette.Line) : Palette.B(Palette.Accent);
             ctx.DrawRectangle(brush, null, new Rect(cx - barW / 2, barTop, barW, barH), radius, radius);
-            // 列数多时只给有数据的日子标数字、只给首尾标日期，避免文字互相压住。
+
+            // 30 天只给有数据的日子标数字；日期从今天往前每 step 天标一个，今天必标。
             if (!dense || count > 0)
-                ctx.DrawText(countText, new Point(cx - countText.Width / 2, barTop - gap - countText.Height));
-            if (!dense || isToday || i == 0)
-                ctx.DrawText(dateText, new Point(cx - dateText.Width / 2, dateTop));
+            {
+                var tx = Math.Clamp(cx - countText.Width / 2, 0, Math.Max(0, w - countText.Width));
+                ctx.DrawText(countText, new Point(tx, barTop - gap - countText.Height));
+            }
+            if (!dense || i == _days.Count - 1 || (_days.Count - 1 - i) % step == 0)
+            {
+                var tx = Math.Clamp(cx - dateText.Width / 2, 0, Math.Max(0, w - dateText.Width));
+                ctx.DrawText(dateText, new Point(tx, dateTop));
+            }
         }
+    }
+}
+
+/// <summary>
+/// 全年任务日历热力图（GitHub 贡献图样式）：
+/// 周一为每周首日，约 53 列 × 7 行；顶部中文月份，左侧一/三/五；格子边长随宽度在 6–14 逻辑像素间自适应。
+/// 0 = Line 灰；1/2/3/≥4 分别 accent 30% / 55% / 80% / 100%。
+/// 悬停自绘气泡显示「M月d日 · N 项任务」；点击回调节点（由页面跳到日历并选中该日）。
+/// </summary>
+public sealed class YearHeatmap : Control
+{
+    private const double CellMin = 6;
+    private const double CellMax = 14;
+    private const double CellGap = 2;
+    private const double LeftGutter = 18;
+    private const double TopGap = 4;
+
+    private readonly int _year;
+    private readonly IReadOnlyDictionary<DateTime, int> _heat;
+    private readonly Action<DateTime> _onPick;
+    private readonly DateTime _yearStart;
+    private readonly int _offset;
+    private readonly int _days;
+    private readonly int _weeks;
+
+    private DateTime? _hover;
+    private Point _pointer;
+
+    public YearHeatmap(int year, IReadOnlyDictionary<DateTime, int> heat, Action<DateTime> onPick)
+    {
+        _year = year;
+        _heat = heat;
+        _onPick = onPick;
+        _yearStart = new DateTime(year, 1, 1);
+        _offset = ((int)_yearStart.DayOfWeek + 6) % 7;   // 周一 = 0
+        _days = DateTime.IsLeapYear(year) ? 366 : 365;
+        _weeks = (_offset + _days + 6) / 7;
+
+        HorizontalAlignment = HorizontalAlignment.Stretch;
+        VerticalAlignment = VerticalAlignment.Top;
+        Cursor = new Cursor(StandardCursorType.Hand);
+
+        PointerMoved += (_, e) =>
+        {
+            var p = e.GetPosition(this);
+            _pointer = p;
+            var day = Hit(p);
+            if (day != _hover || day != null)
+            {
+                _hover = day;
+                InvalidateVisual();
+            }
+        };
+        PointerExited += (_, _) =>
+        {
+            _hover = null;
+            InvalidateVisual();
+        };
+        PointerPressed += (_, e) =>
+        {
+            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+                return;
+            if (Hit(e.GetPosition(this)) is { } day)
+            {
+                e.Handled = true;
+                _onPick(day);
+            }
+        };
+    }
+
+    private double CellSize(double width)
+    {
+        if (double.IsNaN(width) || double.IsInfinity(width) || width <= 0)
+            return Palette.F(CellMin);
+        var gap = Palette.F(CellGap);
+        var avail = width - Palette.F(LeftGutter) - gap * (_weeks - 1);
+        return Math.Clamp(avail / _weeks, Palette.F(CellMin), Palette.F(CellMax));
+    }
+
+    private double Top(double cell) => ReviewDraw.Text("1月", 9, Palette.Text3).Height + Palette.F(TopGap);
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        var cell = CellSize(availableSize.Width);
+        var gap = Palette.F(CellGap);
+        return new Size(0, Top(cell) + 7 * cell + 6 * gap);
+    }
+
+    public override void Render(DrawingContext ctx)
+    {
+        base.Render(ctx);
+        var w = Bounds.Width;
+        if (w <= 1)
+            return;
+
+        var cell = CellSize(w);
+        var gap = Palette.F(CellGap);
+        var left = Palette.F(LeftGutter);
+        var top = Top(cell);
+        var radius = Palette.F(2);
+
+        for (var d = 0; d < _days; d++)
+        {
+            var date = _yearStart.AddDays(d);
+            var idx = _offset + d;
+            var col = idx / 7;
+            var row = idx % 7;
+            var x = left + col * (cell + gap);
+            var y = top + row * (cell + gap);
+            var count = _heat.TryGetValue(date, out var c) ? c : 0;
+            var brush = count switch
+            {
+                <= 0 => Palette.B(Palette.Line),
+                1 => Palette.BA(Palette.Accent, 0.30),
+                2 => Palette.BA(Palette.Accent, 0.55),
+                3 => Palette.BA(Palette.Accent, 0.80),
+                _ => Palette.B(Palette.Accent),
+            };
+            ctx.DrawRectangle(brush, null, new Rect(x, y, cell, cell), radius, radius);
+        }
+
+        // 月份标签：放在每月第一天所在列，和上一标签重叠时跳过。
+        var lastRight = double.NegativeInfinity;
+        for (var m = 1; m <= 12; m++)
+        {
+            var first = new DateTime(_year, m, 1);
+            var col = (_offset + (first - _yearStart).Days) / 7;
+            var x = left + col * (cell + gap);
+            var label = ReviewDraw.Text($"{m}月", 9, Palette.Text3);
+            if (x < lastRight + Palette.F(4) || x + label.Width > w)
+                continue;
+            ctx.DrawText(label, new Point(x, 0));
+            lastRight = x + label.Width;
+        }
+
+        // 左侧星期标签：一 / 三 / 五（行号 0 / 2 / 4，周一为首行）。
+        foreach (var (row, text) in new[] { (0, "一"), (2, "三"), (4, "五") })
+        {
+            var label = ReviewDraw.Text(text, 8.5, Palette.Text3);
+            var y = top + row * (cell + gap) + (cell - label.Height) / 2;
+            ctx.DrawText(label, new Point(0, y));
+        }
+
+        DrawTip(ctx, w);
+    }
+
+    private DateTime? Hit(Point p)
+    {
+        var w = Bounds.Width;
+        if (w <= 1)
+            return null;
+        var cell = CellSize(w);
+        var gap = Palette.F(CellGap);
+        var left = Palette.F(LeftGutter);
+        var top = Top(cell);
+        if (p.X < left || p.Y < top)
+            return null;
+        var col = (int)((p.X - left) / (cell + gap));
+        var row = (int)((p.Y - top) / (cell + gap));
+        if (col < 0 || col >= _weeks || row < 0 || row >= 7)
+            return null;
+        var cellX = left + col * (cell + gap);
+        var cellY = top + row * (cell + gap);
+        if (p.X > cellX + cell || p.Y > cellY + cell)
+            return null;
+        var d = col * 7 + row - _offset;
+        return d < 0 || d >= _days ? null : _yearStart.AddDays(d);
+    }
+
+    private void DrawTip(DrawingContext ctx, double w)
+    {
+        if (_hover is not { } day)
+            return;
+        var count = _heat.TryGetValue(day, out var c) ? c : 0;
+        var lay = ReviewDraw.Text($"{day:M月d日} · {count} 项任务", 10.5, Palette.Text);
+        const double padX = 10, padY = 7;
+        var bw = lay.Width + padX * 2;
+        var bh = lay.Height + padY * 2;
+        var h = Bounds.Height;
+        var x = _pointer.X + 14;
+        if (x + bw > w - 4)
+            x = _pointer.X - bw - 14;
+        var y = _pointer.Y + 18;
+        if (y + bh > h - 4)
+            y = _pointer.Y - bh - 12;
+        x = Math.Clamp(x, 4, Math.Max(4, w - bw - 4));
+        y = Math.Clamp(y, 4, Math.Max(4, h - bh - 4));
+
+        var box = new Rect(x, y, bw, bh);
+        Ui.DrawSoftShadow(ctx, box, 8);
+        ctx.DrawRectangle(Palette.B(Palette.Card), null, box, 8, 8);
+        ctx.DrawText(lay, new Point(box.X + padX, box.Y + padY));
+    }
+}
+
+/// <summary>
+/// 自适应多列容器：可用宽度 ≥ 断点时子项等宽并排，否则纵向堆叠，间距 14。
+/// 用于「时间分布 | 项目统计」（2 列，820）和「已完成 / 逾期 / 待办」三面板（3 列，900）。
+/// </summary>
+public sealed class ResponsiveColumns : Panel
+{
+    private readonly int _columns;
+    private readonly double _breakpoint;
+    private readonly double _spacing;
+
+    public ResponsiveColumns(int columns, double breakpoint, double spacing = 14)
+    {
+        _columns = Math.Max(1, columns);
+        _breakpoint = breakpoint;
+        _spacing = spacing;
+    }
+
+    private bool SideBySide(double width) => _columns > 1 && width >= Palette.F(_breakpoint);
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        var n = Children.Count;
+        if (n == 0)
+            return default;
+        var gap = Palette.F(_spacing);
+        var width = double.IsInfinity(availableSize.Width) ? 0 : availableSize.Width;
+        if (SideBySide(width))
+        {
+            var colW = Math.Max(0, (width - gap * (_columns - 1)) / _columns);
+            var height = 0.0;
+            foreach (var child in Children)
+            {
+                child.Measure(new Size(colW, double.PositiveInfinity));
+                height = Math.Max(height, child.DesiredSize.Height);
+            }
+            return new Size(width, height);
+        }
+
+        var total = 0.0;
+        foreach (var child in Children)
+        {
+            child.Measure(new Size(width, double.PositiveInfinity));
+            total += child.DesiredSize.Height;
+        }
+        if (n > 1)
+            total += gap * (n - 1);
+        return new Size(width, total);
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        var n = Children.Count;
+        if (n == 0)
+            return finalSize;
+        var gap = Palette.F(_spacing);
+        if (SideBySide(finalSize.Width))
+        {
+            var colW = Math.Max(0, (finalSize.Width - gap * (_columns - 1)) / _columns);
+            for (var i = 0; i < n; i++)
+                Children[i].Arrange(new Rect(i * (colW + gap), 0, colW, finalSize.Height));
+        }
+        else
+        {
+            var y = 0.0;
+            foreach (var child in Children)
+            {
+                var h = child.DesiredSize.Height;
+                child.Arrange(new Rect(0, y, finalSize.Width, h));
+                y += h + gap;
+            }
+        }
+        return finalSize;
     }
 }
 

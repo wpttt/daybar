@@ -609,7 +609,7 @@ public class SidebarWindow : Window
         _todoBody.Children.Clear();
         // 常驻条只列「未完成」的任务：已完成的一律不显示，否则这条会越积越长。
         // 要回看或取消完成，去工作台「全部」里打开「显示已完成」。
-        // 未完成的任务按下面五组铺开，一个不漏：今日到期 / 本周 / 以后到期 / 待安排（无期限）/ 逾期。
+        // 未完成的任务按下面五组铺开，一个不漏：今日到期 / 本周 / 以后到期 / 待安排（仅起始）/ 逾期。
         if (!_vm.Pending.Any())
         {
             _todoBody.Children.Add(Ui.Flat("没有待办任务", 10, Palette.SidebarText3));
@@ -618,7 +618,7 @@ public class SidebarWindow : Window
         AddGroup("今日到期", _vm.Today, Palette.Accent, "今天没有到期的任务");
         AddGroup("本周", _vm.ThisWeek, Palette.Orange, null);
         AddGroup("以后到期", _vm.Later, Palette.Purple, null);
-        AddGroup("待安排（无期限）", _vm.Recent, Palette.Green, null);
+        AddGroup("待安排（仅起始）", _vm.Recent, Palette.Green, null);
         if (_vm.Overdue.Any())
             AddGroup("逾期", _vm.Overdue, Palette.Red, null);
     }

@@ -360,7 +360,7 @@ public static class CalendarPage
         for (int i = 0; i < n; i++)
         {
             var dot = Dot(Palette.CategoryColor(ordered[i].Category), 6);
-            ToolTip.SetTip(dot, ordered[i].Title);
+            ToolTip.SetTip(dot, TaskTip.Text(ordered[i]));
             row.Children.Add(dot);
         }
         if (ordered.Count > 4)
@@ -415,7 +415,7 @@ public static class CalendarPage
             bg: Palette.A(color, b.Task.IsDone ? 0.38 : 0.95),
             hoverBg: Palette.A(color, b.Task.IsDone ? 0.50 : 1.0),
             padX: 4, padY: 0, radius: 4,
-            help: b.Task.Title + "　" + MonthDay(b.From) + " – " + MonthDay(b.To));
+            help: TaskTip.Text(b.Task));
         bar.Height = Palette.F(14);
         bar.HorizontalAlignment = HorizontalAlignment.Stretch;
         bar.VerticalAlignment = VerticalAlignment.Center;
@@ -616,7 +616,7 @@ public static class CalendarPage
         var clickable = Kit.Plain(body, () => ctx.Edit(t),
             bg: Colors.Transparent,
             hoverBg: Palette.A(Palette.Text3, 0.10),
-            padX: 0, padY: 0, radius: 6, help: t.Title);
+            padX: 0, padY: 0, radius: 6, help: TaskTip.Text(t));
         Grid.SetColumn(clickable, 1);
         row.Children.Add(clickable);
 

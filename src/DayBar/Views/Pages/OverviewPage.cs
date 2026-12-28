@@ -5,6 +5,7 @@ using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -15,11 +16,12 @@ using DayBar.Views;
 namespace DayBar.Views.Pages;
 
 /// <summary>
-/// 「回顾与总结」页（对齐 macOS <c>App/ReviewView.swift</c>）：
-/// header → KPI 三卡 → 近 7 天完成柱状图 → 时间分布环形图 → 最近完成的任务明细，整页纵向滚动。
-/// 所有统计都从 <c>ctx.Vm.Tasks</c> 现算，不写 Store。
+/// 「概览」页（4.2.0，原「回顾与总结」）：
+/// header → 全年任务日历热力图 → 时段选择 → KPI 三卡（点击定位到对应面板）→ 近 N 天完成柱状图
+/// → 时间分布 + 项目统计（自适应并排）→ 已完成任务 / 逾期任务 / 待办任务三面板，整页纵向滚动。
+/// 所有统计都从 <see cref="OverviewStats"/> 现算，不写 Store。
 /// </summary>
-public static class ReviewPage
+public static class OverviewPage
 {
     /// <summary>整页会被重建（vm.Changed 等），滚动位置存在这里，恢复时用。</summary>
     private static double _scrollY;
@@ -34,17 +36,14 @@ public static class ReviewPage
         var vm = ctx.Vm;
         var today = DateTime.Today;
 
-        var doneAll = vm.Tasks.Where(t => t.IsDone).ToList();
-        var rangeStart = _rangeDays > 0 ? today.AddDays(-(_rangeDays - 1)) : (DateTime?)null;
-        var doneTasks = rangeStart == null
-            ? doneAll
-            : doneAll.Where(t => t.DoneAt.HasValue && t.DoneAt.Value >= rangeStart.Value).ToList();
-        var doneCount = doneTasks.Count;
-        var overdueCount = vm.Overdue.Count();
-        var pendingCount = vm.Pending.Count();
+        var stats = OverviewStats.Build(vm.Tasks, today, _rangeDays);
+        var doneCount = stats.Done.Count;
+        var overdueCount = stats.Overdue.Count;
+        var pendingCount = stats.Pending.Count;
 
         // 柱状图：近 7 / 30 天逐日；选「全部」时也只画最近 30 天（旧 → 新）
         var barDays = _rangeDays == 0 ? 30 : _rangeDays;
+        var doneAll = vm.Tasks.Where(t => t.IsDone).ToList();
         var week = new List<ReviewDay>(barDays);
         for (var offset = barDays - 1; offset >= 0; offset--)
         {
@@ -56,35 +55,73 @@ public static class ReviewPage
         var weekTotal = week.Sum(d => d.Count);
         var todayDone = week[^1].Count;
 
+        // 先建三个面板，KPI 卡的点击回调才能拿到它们的引用。
+        var donePanel = Panel("已完成任务", $"共 {doneCount} 项", TaskList(stats.Done, TaskKind.Done, ctx));
+        var overduePanel = Panel("逾期任务", $"共 {overdueCount} 项", TaskList(stats.Overdue, TaskKind.Overdue, ctx));
+        var pendingPanel = Panel("待办任务", $"共 {pendingCount} 项", TaskList(stats.Pending, TaskKind.Pending, ctx));
+
+        ScrollViewer? scroll = null;
+        void Jump(Border panel)
+        {
+            if (scroll == null)
+                return;
+            if (panel.TranslatePoint(new Point(0, 0), scroll) is not { } p)
+                return;
+            var max = Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height);
+            // p 是相对视口的位置；加上当前偏移量才是内容坐标，避免已滚动时定位偏上。
+            var target = Math.Clamp(scroll.Offset.Y + p.Y - Palette.F(8), 0, Math.Max(0, max));
+            scroll.Offset = new Vector(0, target);
+            Flash(panel);
+        }
+
         var root = new StackPanel
         {
             Spacing = Palette.F(14),
             Margin = new Thickness(Palette.F(16)),
         };
         root.Children.Add(Header(today, todayDone));
+        root.Children.Add(Panel("全年任务日历", $"{today.Year} 年 · 按任务覆盖的日期计数",
+            new YearHeatmap(today.Year, stats.YearHeat,
+                day =>
+                {
+                    ctx.SelectedDate = day;
+                    ctx.MonthOffset = day.Month - today.Month;
+                    ctx.Navigate("日历");
+                })));
         root.Children.Add(RangeChips(ctx));
-        root.Children.Add(KpiRow(doneCount, overdueCount, pendingCount));
+        root.Children.Add(KpiRow(doneCount, overdueCount, pendingCount,
+            () => Jump(donePanel), () => Jump(overduePanel), () => Jump(pendingPanel)));
         root.Children.Add(Panel($"近 {barDays} 天完成", $"合计 {weekTotal} 项", new WeeklyBarChart(week)));
-        root.Children.Add(Panel("时间分布", doneCount > 0 ? $"共 {doneCount} 项已完成" : null,
-            Breakdown(CategorySlices(doneTasks))));
-        root.Children.Add(Panel("项目统计", doneCount > 0 ? $"共 {doneCount} 项已完成" : null,
-            ProjectBreakdown(doneTasks)));
-        root.Children.Add(Panel("任务明细", "最近完成", DetailTable(doneTasks)));
+        root.Children.Add(new ResponsiveColumns(2, 820)
+        {
+            Children =
+            {
+                Panel("时间分布", doneCount > 0 ? $"共 {doneCount} 项已完成" : null, Breakdown(CategorySlices(stats.Done))),
+                Panel("项目统计", doneCount > 0 ? $"共 {doneCount} 项已完成" : null, ProjectBreakdown(stats.Done)),
+            },
+        });
+        root.Children.Add(new ResponsiveColumns(3, 900)
+        {
+            Children = { donePanel, overduePanel, pendingPanel },
+        });
 
-        var scroll = new ScrollViewer
+        var scrollViewer = new ScrollViewer
         {
             Content = root,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
-        KeepScroll(scroll);
+        scroll = scrollViewer;
+        KeepScroll(scrollViewer);
 
         return new Border
         {
             Background = Palette.B(Palette.Bg),
-            Child = scroll,
+            Child = scrollViewer,
         };
     }
+
+    private enum TaskKind { Done, Overdue, Pending }
 
     // ── header ──────────────────────────────────────────────────────────
 
@@ -95,7 +132,7 @@ public static class ReviewPage
             Spacing = Palette.F(2),
             HorizontalAlignment = HorizontalAlignment.Left,
         };
-        stack.Children.Add(Kit.Text("回顾与总结", 16, Palette.Text, FontWeight.SemiBold));
+        stack.Children.Add(Kit.Text("概览", 16, Palette.Text, FontWeight.SemiBold));
         stack.Children.Add(Kit.Text(
             $"今天 · {today.ToString("M月d日", ReviewDraw.Zh)} · 今日已完成 {todayDone} 项", 11, Palette.Text3));
         return stack;
@@ -103,17 +140,18 @@ public static class ReviewPage
 
     // ── KPI ─────────────────────────────────────────────────────────────
 
-    private static Control KpiRow(int done, int overdue, int pending)
+    private static Control KpiRow(int done, int overdue, int pending,
+        Action onDone, Action onOverdue, Action onPending)
     {
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*") };
-        Place(grid, KpiCard(done, "已完成", Palette.Green, "已完成"), 0, new Thickness(0, 0, 5, 0));
-        Place(grid, KpiCard(overdue, "逾期", Palette.Red, "警告"), 1, new Thickness(5, 0, 5, 0));
-        Place(grid, KpiCard(pending, "待办", Palette.Text2, "列表"), 2, new Thickness(5, 0, 0, 0));
+        Place(grid, KpiCard(done, "已完成", Palette.Green, "已完成", onDone), 0, new Thickness(0, 0, 5, 0));
+        Place(grid, KpiCard(overdue, "逾期", Palette.Red, "逾期", onOverdue), 1, new Thickness(0, 0, 5, 0));
+        Place(grid, KpiCard(pending, "待办", Palette.Accent, "列表", onPending), 2, new Thickness(0));
         return grid;
     }
 
-    /// <summary>macOS <c>KPICard</c>：30 圆图标（tint 18%）+ 值 22 semibold + 标签 11，tint 10% 底 + 20% 描边。</summary>
-    private static Control KpiCard(int value, string label, Color tint, string icon)
+    /// <summary>macOS <c>KPICard</c>：30 圆图标（tint 18%）+ 值 22 semibold + 标签 11，tint 10% 底 + 20% 描边。可点击定位。</summary>
+    private static Border KpiCard(int value, string label, Color tint, string icon, Action? click = null)
     {
         var iconBox = new Border
         {
@@ -137,13 +175,41 @@ public static class ReviewPage
         row.Children.Add(iconBox);
         row.Children.Add(texts);
 
-        return Kit.TintedPanel(row, tint, padX: 12, padY: 9, radius: 10, fill: 0.10, stroke: 0.20);
+        var card = Kit.TintedPanel(row, tint, padX: 12, padY: 9, radius: 10, fill: 0.10, stroke: 0.20);
+        if (click != null)
+        {
+            card.Cursor = new Cursor(StandardCursorType.Hand);
+            card.Tapped += (_, e) =>
+            {
+                e.Handled = true;
+                Ui.MarkTap(card, e);
+                click();
+            };
+        }
+        return card;
+    }
+
+    /// <summary>KPI 点击后给面板描边高亮约 1.2 秒。</summary>
+    private static void Flash(Border panel)
+    {
+        var oldBrush = panel.BorderBrush;
+        var oldThickness = panel.BorderThickness;
+        panel.BorderBrush = Palette.B(Palette.Accent);
+        panel.BorderThickness = new Thickness(Palette.F(1.5));
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            panel.BorderBrush = oldBrush;
+            panel.BorderThickness = oldThickness;
+        };
+        timer.Start();
     }
 
     // ── 通用面板 ────────────────────────────────────────────────────────
 
     /// <summary>macOS <c>ReviewPanel</c>：标题 12 semibold + 可选副标题 10，内边距 14，卡片圆角 12。</summary>
-    private static Control Panel(string title, string? subtitle, Control content)
+    private static Border Panel(string title, string? subtitle, Control content)
     {
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(6) };
         head.Children.Add(Kit.Text(title, 12, Palette.Text, FontWeight.SemiBold));
@@ -179,6 +245,96 @@ public static class ReviewPage
         var bar = Kit.ChipBar(chips);
         bar.HorizontalAlignment = HorizontalAlignment.Left;
         return bar;
+    }
+
+    // ── 三面板任务列表 ──────────────────────────────────────────────────
+
+    private static Control TaskList(IReadOnlyList<TaskItem> tasks, TaskKind kind, WorkbenchContext ctx)
+    {
+        if (tasks.Count == 0)
+        {
+            var hint = kind switch
+            {
+                TaskKind.Done => "该时段没有已完成任务",
+                TaskKind.Overdue => "该时段没有逾期任务",
+                _ => "该时段没有待办任务",
+            };
+            var text = Kit.Text(hint, 11, Palette.Text3);
+            text.Margin = new Thickness(0, Palette.F(8));
+            return text;
+        }
+
+        var stack = new StackPanel { Spacing = 0 };
+        stack.Children.Add(ListHeader(kind));
+        foreach (var task in tasks)
+        {
+            stack.Children.Add(TaskRow(task, kind, ctx));
+            stack.Children.Add(Kit.Hairline());
+        }
+
+        var scroll = new ScrollViewer
+        {
+            Content = stack,
+            MaxHeight = Palette.F(320),
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        };
+        return scroll;
+    }
+
+    private static Control ListHeader(TaskKind kind)
+    {
+        var head = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+            Margin = new Thickness(0, 0, 0, Palette.F(6)),
+        };
+        Place(head, Kit.Text("任务", 10, Palette.Text3), 0, new Thickness(0));
+        Place(head, TimeCell(Kit.Text(kind switch
+        {
+            TaskKind.Done => "完成时间",
+            TaskKind.Overdue => "截止时间",
+            _ => "时间",
+        }, 10, Palette.Text3)), 2, new Thickness(0));
+        return head;
+    }
+
+    private static Border TaskRow(TaskItem task, TaskKind kind, WorkbenchContext ctx)
+    {
+        var row = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+            Margin = new Thickness(0, Palette.F(6)),
+        };
+
+        var dot = Kit.CategoryDot(task.Category, 7);
+        Place(row, dot, 0, new Thickness(0, 0, Palette.F(8), 0));
+
+        var title = Kit.Text(task.Title, 12, Palette.Text, maxLines: 1);
+        Place(row, title, 1, new Thickness(0, 0, Palette.F(8), 0));
+
+        var stamp = kind switch
+        {
+            TaskKind.Done => task.DoneAt?.ToString("M月d日 HH:mm", ReviewDraw.Zh) ?? "—",
+            TaskKind.Overdue => task.DueAt?.ToString("M月d日 HH:mm", ReviewDraw.Zh) ?? "—",
+            _ => task.HasDeadline && task.DueAt.HasValue
+                ? task.DueAt.Value.ToString("M月d日 HH:mm", ReviewDraw.Zh)
+                : task.StartAt?.ToString("M月d日 HH:mm", ReviewDraw.Zh) ?? "—",
+        };
+        Place(row, TimeCell(Kit.Text(stamp, 11, Palette.Text3)), 2, new Thickness(0));
+
+        return Kit.Plain(row, () => ctx.Edit(task),
+            bg: Colors.Transparent, hoverBg: Palette.A(Palette.Text3, 0.08),
+            padX: 4, padY: 3, radius: 6, help: TaskTip.Text(task));
+    }
+
+    /// <summary>时间列：固定宽 92，右对齐（macOS <c>.frame(width: 92, alignment: .trailing)</c>）。</summary>
+    private static TextBlock TimeCell(TextBlock text)
+    {
+        text.Width = Palette.F(92);
+        text.TextAlignment = TextAlignment.Right;
+        text.HorizontalAlignment = HorizontalAlignment.Right;
+        return text;
     }
 
     // ── 项目统计 ────────────────────────────────────────────────────────
@@ -332,65 +488,6 @@ public static class ReviewPage
         => total <= 0
             ? "0%"
             : $"{(int)Math.Round(count * 100.0 / total, MidpointRounding.AwayFromZero)}%";
-
-    // ── 任务明细 ────────────────────────────────────────────────────────
-
-    /// <summary>最近完成的 8 条：分类圆点 + 标题 + 完成时间（M月d日 HH:mm），行间 1px 分隔线。</summary>
-    private static Control DetailTable(IReadOnlyList<TaskItem> doneTasks)
-    {
-        var recent = doneTasks
-            .Where(t => t.DoneAt.HasValue)
-            .OrderByDescending(t => t.DoneAt!.Value)
-            .Take(8)
-            .ToList();
-        if (recent.Count == 0)
-            return EmptyHint();
-
-        var stack = new StackPanel { Spacing = 0 };
-
-        var head = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
-            Margin = new Thickness(0, 0, 0, Palette.F(6)),
-        };
-        Place(head, Kit.Text("任务", 10, Palette.Text3), 0, new Thickness(0));
-        Place(head, TimeCell(Kit.Text("完成时间", 10, Palette.Text3)), 2, new Thickness(0));
-        stack.Children.Add(head);
-
-        foreach (var task in recent)
-        {
-            var row = new Grid
-            {
-                ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
-                Margin = new Thickness(0, Palette.F(6)),
-            };
-
-            var dot = Kit.CategoryDot(task.Category, 7);
-            Place(row, dot, 0, new Thickness(0, 0, Palette.F(8), 0));
-
-            var title = Kit.Text(task.Title, 12, Palette.Text, maxLines: 1);
-            Place(row, title, 1, new Thickness(0, 0, Palette.F(8), 0));
-
-            var stamp = task.DoneAt.HasValue
-                ? task.DoneAt.Value.ToString("M月d日 HH:mm", ReviewDraw.Zh)
-                : "—";
-            Place(row, TimeCell(Kit.Text(stamp, 11, Palette.Text3)), 2, new Thickness(0));
-
-            stack.Children.Add(row);
-            stack.Children.Add(Kit.Hairline());
-        }
-
-        return stack;
-    }
-
-    /// <summary>时间列：固定宽 92，右对齐（macOS <c>.frame(width: 92, alignment: .trailing)</c>）。</summary>
-    private static TextBlock TimeCell(TextBlock text)
-    {
-        text.Width = Palette.F(92);
-        text.TextAlignment = TextAlignment.Right;
-        text.HorizontalAlignment = HorizontalAlignment.Right;
-        return text;
-    }
 
     // ── 小工具 ──────────────────────────────────────────────────────────
 

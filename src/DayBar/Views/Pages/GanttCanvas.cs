@@ -157,7 +157,7 @@ public sealed class GanttCanvas : Control
             else
             {
                 // 没有截止时间：只在开始那天画一个小方点
-                if ((t.StartAt ?? t.SoftDue ?? t.DueAt) is not { } anyDay)
+                if ((t.StartAt ?? t.DueAt) is not { } anyDay)
                     continue;
                 var i = DayOffset(anyDay, m.Base);
                 if (i < 0 || i > m.Days - 1)
@@ -437,11 +437,11 @@ public sealed class GanttCanvas : Control
             return;
 
         const double padX = 10, padY = 8;
-        var text = b.IsPoint ? $"{b.Title}（无截止时间）" : b.Title;
-        var lay = Lay(text, Palette.Text, 11);
-
-        var bw = lay.Width + padX * 2;
-        var bh = lay.Height + padY * 2;
+        var lines = TaskTip.Text(b.Task).Split('\n');
+        var lays = lines.Select(line => Lay(line, Palette.Text, 11)).ToList();
+        var lineGap = F(2);
+        var bw = lays.Max(l => l.Width) + padX * 2;
+        var bh = lays.Sum(l => l.Height) + lineGap * Math.Max(0, lays.Count - 1) + padY * 2;
         var x = _pointer.X + 14;
         if (x + bw > w - 4)
             x = _pointer.X - bw - 14;
@@ -454,7 +454,12 @@ public sealed class GanttCanvas : Control
         var box = new Rect(x, y, bw, bh);
         Ui.DrawSoftShadow(ctx, box, 8);
         ctx.DrawRectangle(Palette.B(Palette.Card), null, box, 8, 8);
-        lay.Draw(ctx, new Point(box.X + padX, box.Y + padY));
+        var ty = box.Y + padY;
+        foreach (var lay in lays)
+        {
+            lay.Draw(ctx, new Point(box.X + padX, ty));
+            ty += lay.Height + lineGap;
+        }
     }
 
     // ── 交互 ────────────────────────────────────────────────────────────
