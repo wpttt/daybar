@@ -105,12 +105,9 @@ public static class OverviewPage
             Children = { donePanel, overduePanel, pendingPanel },
         });
 
-        var scrollViewer = new ScrollViewer
+        var scrollViewer = new AutoHideScrollViewer
         {
             Content = root,
-            AllowAutoHide = true,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
         scroll = scrollViewer;
         KeepScroll(scrollViewer);
@@ -268,26 +265,37 @@ public static class OverviewPage
         var stack = new StackPanel
         {
             Spacing = 0,
-            // 右侧留白：滚动条离时间列远一点，不和文字贴在一起。
-            Margin = new Thickness(0, 0, Palette.F(12), 0),
+            // 右侧留白：滚动条已经移到面板右缘（见 TaskList 的负外边距），这里让内容与滚动条保持距离。
+            Margin = new Thickness(0, 0, Palette.F(22), 0),
         };
-        stack.Children.Add(ListHeader(kind));
+        // 默认只露出 8 行（表头 + 8 条任务），其余滚动查看。
+        // 用实际测量行高（含 Grid 外边距、Plain 的 padY 和分隔线），否则 8 行放不下。
+        var head = ListHeader(kind);
+        stack.Children.Add(head);
+        var probe = new Size(1000, double.PositiveInfinity);
+        head.Measure(probe);
+        var maxHeight = head.DesiredSize.Height;
+        var shown = 0;
         foreach (var task in tasks)
         {
-            stack.Children.Add(TaskRow(task, kind, ctx));
-            stack.Children.Add(Kit.Hairline());
+            var row = TaskRow(task, kind, ctx);
+            var hairline = Kit.Hairline();
+            stack.Children.Add(row);
+            stack.Children.Add(hairline);
+            if (shown >= 8)
+                continue;
+            row.Measure(probe);
+            hairline.Measure(probe);
+            maxHeight += row.DesiredSize.Height + hairline.DesiredSize.Height;
+            shown++;
         }
 
-        // 默认只露出 8 行（表头 + 8 条任务），其余滚动查看。
-        var rowHeight = ReviewDraw.Text("任务", 12, Palette.Text).Height + Palette.F(12) + 1;
-        var headHeight = ReviewDraw.Text("任务", 10, Palette.Text3).Height + Palette.F(6);
-        var scroll = new ScrollViewer
+        var scroll = new AutoHideScrollViewer
         {
             Content = stack,
-            MaxHeight = headHeight + rowHeight * 8,
-            AllowAutoHide = true,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            MaxHeight = maxHeight,
+            // 让滚动条贴着面板右缘（Panel 内边距 14，这里只留 4）。
+            Margin = new Thickness(0, 0, -Palette.F(10), 0),
         };
         return scroll;
     }
