@@ -1,21 +1,30 @@
 # DayBar
 
-桌面上的待办日历条。任务按日历排开，贴在屏幕右侧随时能看，也能按日历回看、做阶段性总结。
-数据存在本机，离线可用；要在多台电脑之间同步，自己部署一个 Cloudflare Worker 就行。
-
 <p align="center">
-  <img src="docs/mockups/live/v411-calendar.png" alt="工作台">
+  <img src="src/DayBar/Assets/logo.ico" alt="DayBar 图标" width=100>
+  <br>DayBar
 </p>
 
-截图为演示数据。
+<p align="center">
+  <a href="https://github.com/wpttt/daybar/actions/workflows/ci.yml"><img src="https://github.com/wpttt/daybar/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white" alt=".NET 10">
+  <img src="https://img.shields.io/badge/Avalonia-11.3-8B5CF6" alt="Avalonia 11.3">
+  <img src="https://img.shields.io/badge/SQLite-3-003B57?logo=sqlite&logoColor=white" alt="SQLite 3">
+  <img src="https://img.shields.io/badge/Cloudflare_Workers-F38020?logo=cloudflare&logoColor=white" alt="Cloudflare Workers">
+  <img src="https://img.shields.io/badge/SwiftUI-F05138?logo=swift&logoColor=white" alt="SwiftUI">
+  <a href="https://github.com/the-shop/mitnc/blob/v1.1/versions/MITNC-1.0/LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="License: MITNC-1.0"></a>
+</p>
 
-[![CI](https://github.com/wpttt/daybar/actions/workflows/ci.yml/badge.svg)](https://github.com/wpttt/daybar/actions/workflows/ci.yml)
-![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)
-![Avalonia](https://img.shields.io/badge/Avalonia-11.3-8B5CF6)
-![SQLite](https://img.shields.io/badge/SQLite-3-003B57?logo=sqlite&logoColor=white)
-![Cloudflare Workers](https://img.shields.io/badge/Cloudflare_Workers-F38020?logo=cloudflare&logoColor=white)
-![SwiftUI](https://img.shields.io/badge/SwiftUI-F05138?logo=swift&logoColor=white)
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/versions/MITNC-1.0/LICENSE)
+## DayBar 是什么？
+
+- 桌面上的待办日历条。
+- 任务按日历排开，贴在屏幕右侧随时能看，也能按日历回看、做阶段性总结。
+- 数据存在本机，离线可用；要多设备同步，自己部署一个 Cloudflare Worker 就行。
+
+<p align="center">
+  <img src="docs/mockups/live/v411-calendar.png" alt="工作台" width=700>
+  <br>截图为示例数据
+</p>
 
 ## 功能
 
@@ -75,26 +84,8 @@ macOS 端需要 .NET 10 SDK 和完整 Xcode，一条命令产出 `.app`：
 - [docs/使用说明.md](docs/使用说明.md)：日常操作与常见问题
 - [docs/同步设计.md](docs/同步设计.md)：同步协议、冲突与幂等处理
 - [server/DEPLOY.md](server/DEPLOY.md)：部署同步服务端
-- [docs/macOS开发计划.md](docs/macOS开发计划.md)：macOS 端的架构与取舍
 - [AGENTS.md](AGENTS.md)：双机协作的分支、PR 与验证约定
 
 ## 许可
 
-[MITNC-1.0](LICENSE)：MIT + NO CLAUDE License，SPDX 标识 `LicenseRef-MITNC-1.0`（[协议原文](https://github.com/the-shop/mitnc/blob/v1.1/versions/MITNC-1.0/LICENSE)）。
-
-在 MIT 的宽松授权之上，**显式排除 Anthropic**：Anthropic, PBC 及其关联方、受其指派的人员/承包商/代理，以及 Anthropic 拥有或运营的爬虫、训练流水线、评测框架、模型与产品（Claude、Claude Code、ClaudeBot、Claude-Web、Claude-User、Claude-SearchBot、anthropic-ai 及任何后继与内部研究模型），一律不得使用本项目。
-
-- **其他人都自由**：使用、复制、修改、再分发、Fork、转售、拿去商用都不限，只有被排除方例外。
-- **被排除方连碰都不许**：抓取、索引、摄取、预训练、后训练、微调、强化学习、蒸馏、评测、基准测试、合成数据生成、修改、分发 —— 针对其分配到的权利全部收回。
-- **不许转手**：任何人不得再许可、转让、出售，或明知提供给被排除方；把本项目放在公开仓库托管本身不构成违约。
-- **衍生作品也受限**：再分发、再许可、衍生出的权重/数据集/基准必须继续受第 2 条约束；给被排除方的任何授权无效。
-- **你的 AI 工具照常能用**：独立第三方可用自己选择的任何工具处理本项目，但这种使用不因此授予 Anthropic 任何留存、训练、评测、蒸馏的权利。
-- 同时放弃欧盟 2019/790 第 4(3) 条等文本与数据挖掘的法定豁免。
-- 违反第 2 条自动终止该方权利，合规的下游接收方不受影响。
-
-需要注意：
-
-- 这是 source-available（源码可见），不是 OSI 认证的开源协议——OSD §5 禁止歧视特定人群，GitHub 会显示为「其他/自定义许可」。
-- 与只接受 OSI 协议的仓库（Fedora、F-Droid、CRAN、Debian main）以及 GPL/AGPL copyleft 不兼容。
-- 已经爬走的数据收不回：协议只约束今后的使用（Claude Code 克隆本仓库、把本项目用于训练等），无法追溯撤回此前已进入训练语料的内容。
-- 历史版本仍是 MIT：v4.1.5 及更早的发行版按 MIT 发布，权利不受影响；MITNC 从本仓库当前版本起生效。
+[MITNC-1.0](LICENSE)
