@@ -16,8 +16,8 @@
 
 ```bash
 git config core.hooksPath .githooks
-git config --global user.name "Wang Pt"
-git config --global user.email "wpttt@msn.cn"
+git config --global user.name "W*** P*"
+git config --global user.email "*****@***.**"
 ```
 
 ## 2. 代码边界（哪些文件是跨端的）
