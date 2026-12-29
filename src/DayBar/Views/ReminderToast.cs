@@ -48,7 +48,7 @@ public class ReminderToast : Window
         var title = Ui.Txt(task.Title, 14, Palette.Text, FontWeight.SemiBold);
         if (onOpen != null)
         {
-            // 点标题直接打开任务（与 macOS 4.1.1「点通知打开任务」对齐）。
+            // 点标题直接打开任务（与 macOS 0.1.1「点通知打开任务」对齐）。
             var open = Ui.Ghost(title, () =>
             {
                 try

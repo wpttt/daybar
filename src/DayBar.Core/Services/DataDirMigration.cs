@@ -9,7 +9,7 @@ namespace DayBar.Services;
 /// <summary>
 /// 把旧安装目录里的数据库搬到新数据目录（<see cref="AppPaths.DefaultDataDir"/>）。
 ///
-/// 为什么需要：4.1.3 及更早把 <c>daybar.db</c> 放在 Velopack 安装根目录
+/// 为什么需要：0.1.3 及更早把 <c>daybar.db</c> 放在 Velopack 安装根目录
 /// <c>%LOCALAPPDATA%\DayBar</c> 里，覆盖安装时安装器把整个根目录改名成
 /// <c>DayBar.&lt;随机&gt;</c> 作回滚目录，装完就删——数据跟着一起没了。
 ///

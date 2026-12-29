@@ -8,7 +8,7 @@ namespace DayBar.Services;
 ///
 /// ⚠️ Windows 端的数据目录**必须放在 Velopack 安装根目录之外**。
 ///
-/// 安装根目录是 <c>%LOCALAPPDATA%\DayBar</c>，而 4.1.3 及更早把 <c>daybar.db</c> 就放在这个
+/// 安装根目录是 <c>%LOCALAPPDATA%\DayBar</c>，而 0.1.3 及更早把 <c>daybar.db</c> 就放在这个
 /// 根目录里。Velopack 覆盖安装（用户运行新版 Setup.exe 并选择「覆盖现有安装」）时，会把整个
 /// 根目录改名成 <c>DayBar.&lt;随机&gt;</c> 作回滚目录，安装完成后直接删除——登录状态、任务、
 /// 设置、备份全部一起消失（2026-12-20 线上事故）。现在数据放在 <c>%LOCALAPPDATA%\DayBarData</c>，

@@ -30,7 +30,7 @@ struct TaskDTO: Codable, Identifiable, Hashable {
     var hasDeadline: Bool
     var startAt: Int64?
     var dueAt: Int64?
-    /// ⚠️ 已弃用（4.2.0）：软期限下线，字段只为兼容旧数据与老客户端保留。
+    /// ⚠️ 已弃用（0.2.0）：软期限下线，字段只为兼容旧数据与老客户端保留。
     /// Core 不再读写它，新保存的任务一律写 null。
     var softDue: Int64?
     var isDone: Bool
@@ -40,7 +40,7 @@ struct TaskDTO: Codable, Identifiable, Hashable {
 
     var deadline: Date? { dueAt.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
     var start: Date? { startAt.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
-    /// ⚠️ 已弃用（4.2.0）：软期限不再使用，见 `softDue`。
+    /// ⚠️ 已弃用（0.2.0）：软期限不再使用，见 `softDue`。
     var soft: Date? { softDue.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
     var isOverdue: Bool {
         guard !isDone, hasDeadline, let due = deadline else { return false }

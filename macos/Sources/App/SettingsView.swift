@@ -11,7 +11,7 @@ import Combine
 // 常驻形态是 WidgetKit 桌面小组件 + 菜单栏，没有贴边悬浮窗，所以这里不再提供。
 //
 // 面板上只留能操作的东西和一行说明，其余解释收进小 i 图标的悬停提示
-// （与 Windows 端 4.1.5 的改法一致）：面板不再被大段说明文字占满。
+// （与 Windows 端 0.1.5 的改法一致）：面板不再被大段说明文字占满。
 
 struct SettingsView: View {
     @ObservedObject var client: DayBarClient
@@ -96,8 +96,8 @@ struct SettingsView: View {
 
     /// 版本号从 Info.plist 读，不写死在代码里。
     ///
-    /// 之前这里硬编码 "DayBar 4.1.0 (macOS)"，每次发版都得记得改，
-    /// 漏改就出现「已经是 4.1.2 了，设置页还写着 4.1.0」——不报错，只是信息是错的。
+    /// 之前这里硬编码 "DayBar 0.1.0 (macOS)"，每次发版都得记得改，
+    /// 漏改就出现「已经是 0.1.2 了，设置页还写着 0.1.0」——不报错，只是信息是错的。
     /// 打包脚本（build.sh）会把版本号写进 CFBundleShortVersionString，直接读它即可。
     private var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
@@ -494,7 +494,7 @@ struct SettingsView: View {
         s.textColorIndex = textColorIndex
         s.remindEnabled = remindEnabled
         // 常驻条相关字段（sidebar*）macOS 不用，但原样带回：
-        // 它们和外观一样是「设备级」设置（4.1.2 起只存本机、不进云同步），
+        // 它们和外观一样是「设备级」设置（0.1.2 起只存本机、不进云同步），
         // 回带上只是保持 agent 本地库里那份值不被默认值覆盖。
         guard differs(s) else { return }
         // 记录「在途」值：服务端回灌时用它挡掉旧值。

@@ -53,7 +53,7 @@ enum NotificationPresenter {
         // 提前提醒只是提示，温和一点。
         // 注意：没有 Time Sensitive 权限时系统会自动降级成 active，不会不弹。
         //
-        // 4.2.0：仅起始任务的每日提醒档位从 100 起（TaskReminder.StageDailyBase），
+        // 0.2.0：仅起始任务的每日提醒档位从 100 起（TaskReminder.StageDailyBase），
         // 也会命中这条「最后期限」判断——每天 09:00 的那一次同样值得打断用户。
         // 档位本身由 Core 判定，这里不重算（避免两端算出不同的宽限期）。
         if event.stage >= 4 {

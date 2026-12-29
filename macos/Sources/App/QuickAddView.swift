@@ -80,7 +80,7 @@ struct QuickAddView: View {
         if p.hasDeadline {
             line = line + Text("  ·  结束=\(dueText(p.dueAt, startAt: p.startAt))").foregroundStyle(Palette.text2)
         } else {
-            // 4.2.0：解析不出结束时间就是「仅起始」（每天 9:00 提醒一次），不再是「无期限」。
+            // 0.2.0：解析不出结束时间就是「仅起始」（每天 9:00 提醒一次），不再是「无期限」。
             line = line + Text("  ·  仅起始").foregroundStyle(Palette.text3)
         }
         line = line + Text("  ·  分类=\(p.category)").foregroundStyle(Palette.category(p.category))
