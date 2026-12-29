@@ -75,7 +75,7 @@ JSON 属性名是显式 camelCase（`IpcJson.Options` 的 `PropertyNamingPolicy 
 | `meta.get` | — | `MetaDTO` |
 | `quickParse` | `{text: string}` | `QuickParseDTO` |
 
-`quickParse`（4.2.0）：没有日期 / 时间的输入返回 `hasDeadline=false`（仅起始），起始取解析当天 09:00；不再生成「无期限」。
+`quickParse`（0.2.0）：没有日期 / 时间的输入返回 `hasDeadline=false`（仅起始），起始取解析当天 09:00；不再生成「无期限」。
 
 ### 3.3 同步 / 冲突 / 杂项
 
@@ -129,7 +129,7 @@ JSON 属性名是显式 camelCase（`IpcJson.Options` 的 `PropertyNamingPolicy 
 
 - `doneLimit`：`「已完成」`组最多取几条，`0` = 不限（默认 20）。
 - `includeDone`：是否包含 `「已完成」`组。菜单栏待办列表传 `false`。
-- 「待安排」= 没有截止时间的任务（`hasDeadline=false`，即「仅起始」），按 `startAt`（缺省 `createdAt`）排序；4.2.0 起不再按 `softDue` 分组。
+- 「待安排」= 没有截止时间的任务（`hasDeadline=false`，即「仅起始」），按 `startAt`（缺省 `createdAt`）排序；0.2.0 起不再按 `softDue` 分组。
 - 规则与小组件快照、Windows 常驻条**同一份**（Core 的 `TaskQuery.Grouped`）。
 
 ### 4.3 `tasks.sorted` → `TaskListDTO`
@@ -182,11 +182,11 @@ JSON 属性名是显式 camelCase（`IpcJson.Options` 的 `PropertyNamingPolicy 
 - `recentDone`：最近完成的 8 条（只含有完成时刻的）。
 - `rangeDays`：本次统计用的时段（0 = 全部时间）。
 - 规则在 Core 的 `TaskStats`。
-- 4.2.0 说明：`tasks.stats` 仍按上述旧口径返回，供已完成页、菜单栏计数等继续使用；
+- 0.2.0 说明：`tasks.stats` 仍按上述旧口径返回，供已完成页、菜单栏计数等继续使用；
   概览页要的「已完成 / 逾期 / 待办三列表明细 + 全年热力计数」另用 `tasks.overview`（见 4.4.1），
   本命令语义一个字没动。
 
-### 4.4.1 `tasks.overview` → `OverviewDTO`（4.2.0 新增）
+### 4.4.1 `tasks.overview` → `OverviewDTO`（0.2.0 新增）
 
 概览页的三面板任务明细与全年任务日历计数。**只增不改**：老客户端不认这个命令也不受影响。
 

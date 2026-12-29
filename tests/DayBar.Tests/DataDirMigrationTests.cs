@@ -5,7 +5,7 @@ using Microsoft.Data.Sqlite;
 namespace DayBar.Tests;
 
 /// <summary>
-/// 数据目录迁移：4.1.3 及更早把 <c>daybar.db</c> 放在 Velopack 安装根目录
+/// 数据目录迁移：0.1.3 及更早把 <c>daybar.db</c> 放在 Velopack 安装根目录
 /// <c>%LOCALAPPDATA%\DayBar</c> 里，覆盖安装时安装器把整个根目录改名成
 /// <c>DayBar.&lt;随机&gt;</c> 作回滚目录、装完就删——数据跟着一起没了。
 /// 现在数据在根目录之外的 <c>DayBarData</c>，旧库靠这里的搬迁救回来。

@@ -398,7 +398,7 @@ private struct AllTasksRow: View {
         if task.hasDeadline, let due = task.deadline {
             return TaskTime.deadline(due)
         }
-        // 4.2.0：没有结束时间就是「仅起始」，不再写「无期限」——
+        // 0.2.0：没有结束时间就是「仅起始」，不再写「无期限」——
         // 写清楚起始时刻，用户才知道它什么时候开始、什么时候会响。
         if let start = task.start {
             return "起始 · " + DayBarFormat.monthDayClock.string(from: start)

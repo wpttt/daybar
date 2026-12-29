@@ -17,7 +17,7 @@ using DayBar.Views;
 namespace DayBar.Views.Pages;
 
 /// <summary>
-/// 「概览」页（4.2.0，原「回顾与总结」）：
+/// 「概览」页（0.2.0，原「回顾与总结」）：
 /// header → 全年任务日历热力图 → 时段选择 → KPI 三卡（点击定位到对应面板）→ 近 N 天完成柱状图
 /// → 时间分布 + 项目统计（自适应并排）→ 已完成任务 / 逾期任务 / 待办任务三面板，整页纵向滚动。
 /// 所有统计都从 <see cref="OverviewStats"/> 现算，不写 Store。

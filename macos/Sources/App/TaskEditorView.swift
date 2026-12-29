@@ -3,7 +3,7 @@ import SwiftUI
 // 任务编辑器 —— 与 Windows 端 Views/TaskEditorWindow.cs 对齐：
 // 标题/备注/分类/优先级/项目 + 「设定结束时间 / 仅起始时间」两种模式 + 子任务。
 //
-// 4.2.0：软期限已下线。没截止时间的任务统一叫「仅起始」——
+// 0.2.0：软期限已下线。没截止时间的任务统一叫「仅起始」——
 // 只有起始时间，每天 09:00 提醒一次直到完成（判定在 Core 的 TaskReminder 里）。
 //
 // 只负责把表单值组装成 TaskDTO 交给外层（新建时 id = 0、uid = ""），
@@ -201,7 +201,7 @@ struct TaskEditorView: View {
         .focusEffectDisabled()
     }
 
-    /// 期限区（4.2.0）：两种模式。
+    /// 期限区（0.2.0）：两种模式。
     ///
     ///   · 设定结束时间 —— 起始 + 结束，走「提前 1 天 / 1 小时 / 15 分钟 / 到期 / 逾期」提醒；
     ///   · 仅起始时间 —— 只有起始，每天 09:00 提醒一次直到完成。
@@ -348,7 +348,7 @@ struct TaskEditorView: View {
             hasDeadline = t.hasDeadline
             if let s = t.start { start = s }
             due = t.deadline ?? nextDayAt18(start)
-            // 旧数据里的 softDue 一律忽略：Core 4.2.0 起不再读它，
+            // 旧数据里的 softDue 一律忽略：Core 0.2.0 起不再读它，
             // 「没有结束时间」就是「仅起始」，没有第三个状态。
             subtasks = t.subtasks
         } else {

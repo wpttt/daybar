@@ -3,7 +3,7 @@ import SwiftUI
 // 菜单栏左键弹出的待办列表。
 //
 // 分组由 agent 计算（tasks.grouped），规则在 Core 的 TaskQuery.Grouped 里，
-// 与小组件快照、Windows 常驻条同一份实现（4.2.0 口径）：
+// 与小组件快照、Windows 常驻条同一份实现（0.2.0 口径）：
 //   今日到期 —— 有截止时间、截止日就是今天、且还没过期
 //   本周内   —— 截止日在今天之后 7 天内
 //   以后到期 —— 有截止时间、且在 7 天之后
@@ -129,7 +129,7 @@ struct MenuTaskList: View {
                         .strikethrough(task.isDone, color: Palette.text3)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    // 4.2.0：仅起始的任务没有截止时间，但要让人看得见它的起始时刻，
+                    // 0.2.0：仅起始的任务没有截止时间，但要让人看得见它的起始时刻，
                     // 否则菜单栏里这一条只有标题、完全没有时间信息。
                     if task.hasDeadline, let due = task.deadline {
                         Text(dueText(due, task.isOverdue))

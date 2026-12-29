@@ -448,7 +448,7 @@ private struct DayCount: Identifiable {
 /// 近 N 天完成柱状图。
 ///
 /// 7 天用星期标注，30 天用 M/d 并按可用宽度抽稀（今天必标）；
-/// 所有非零柱统一 accent 色，今天不再特殊着色（与 Windows 端 4.2.0 一致）。
+/// 所有非零柱统一 accent 色，今天不再特殊着色（与 Windows 端 0.2.0 一致）。
 private struct WeeklyBarChart: View {
     let days: [DayCount]
     /// 可用宽度（用来算列宽、柱宽与标签抽稀间隔）。

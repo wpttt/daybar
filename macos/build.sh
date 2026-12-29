@@ -27,7 +27,7 @@ APP="${OUT}/DayBar.app"
 
 APP_ID="top.daybar.app"
 WIDGET_ID="top.daybar.app.widget"
-VERSION="${DAYBAR_VERSION:-4.2.0}"
+VERSION="${DAYBAR_VERSION:-0.2.0}"
 MIN_MACOS="${DAYBAR_MIN_MACOS:-14.0}"
 ARCH="$(uname -m)"
 TARGET="${ARCH}-apple-macosx${MIN_MACOS}"
