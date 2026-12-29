@@ -275,7 +275,7 @@ struct CalendarMonthView: View {
         HStack(spacing: 3) {
             ForEach(tasks.prefix(4)) { t in
                 CategoryDot(category: t.category, size: 6)
-                    .help(t.title)
+                    .help(TaskTip.text(t))
             }
             if tasks.count > 4 {
                 Text("+\(tasks.count - 4)")
@@ -373,7 +373,7 @@ struct CalendarMonthView: View {
                 }
             }
             .clipShape(shape)
-            .help("\(bar.task.title)　\(rangeText(from: bar.from, to: bar.to))")
+            .help(TaskTip.text(bar.task))
             .highPriorityGesture(TapGesture().onEnded { onEditTask(bar.task) })
             // 任务条上双击也走编辑：否则会穿透到外层的「双击空白格新建」
             .highPriorityGesture(TapGesture(count: 2).onEnded { onEditTask(bar.task) })
@@ -458,7 +458,7 @@ struct CalendarMonthView: View {
         .padding(.vertical, 3)
         .contentShape(Rectangle())
         .onTapGesture { onEditTask(t) }
-        .help(t.title)
+        .help(TaskTip.text(t))
     }
 
     private var emptyHint: some View {

@@ -2,12 +2,12 @@ import SwiftUI
 import AppKit
 
 // 工作台主窗口：左侧导航 + 右侧内容区。
-// 导航项与 Windows 端一致：日历 / 甘特图 / 全部任务 / 已完成 / 回顾与总结 / 设置。
+// 导航项与 Windows 端一致：概览 / 日历 / 甘特图 / 全部任务 / 已完成 / 设置。
 
 struct WorkbenchView: View {
     @ObservedObject var client: DayBarClient
 
-    @State private var section: NavSection = .calendar
+    @State private var section: NavSection = .review
     /// 选中日一律取整到当天 0 点：日历里所有日期都是按天比对的，
     /// 带时分秒的话「今天下午」比「今天 0 点」大，当天任务一条都匹配不上。
     @State private var selectedDate = Calendar.current.startOfDay(for: Date())
@@ -22,27 +22,27 @@ struct WorkbenchView: View {
 
     /// 命名避开 SwiftUI 的 `Section` 视图，否则 List 里的 Section 会解析到本枚举。
     enum NavSection: String, CaseIterable, Identifiable {
-        case calendar, gantt, all, done, review, settings
+        case review, calendar, gantt, all, done, settings
         var id: String { rawValue }
 
         var title: String {
             switch self {
+            case .review: return "概览"
             case .calendar: return "日历"
             case .gantt: return "甘特图"
             case .all: return "全部任务"
             case .done: return "已完成"
-            case .review: return "回顾与总结"
             case .settings: return "设置"
             }
         }
 
         var icon: String {
             switch self {
+            case .review: return "square.grid.2x2"
             case .calendar: return "calendar"
             case .gantt: return "chart.bar.doc.horizontal"
             case .all: return "list.bullet"
             case .done: return "checkmark.circle"
-            case .review: return "chart.pie"
             case .settings: return "gearshape"
             }
         }

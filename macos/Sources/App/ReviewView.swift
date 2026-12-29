@@ -1,6 +1,6 @@
 import SwiftUI
 
-// 「回顾与总结」（对齐 Windows 端 ReviewPage）。
+// 「概览」（原「回顾与总结」，对齐 Windows 端 OverviewPage）。
 //
 // 所有统计都由 agent 算好（tasks.stats，规则在 Core 的 TaskStats 里）：
 //   · KPI：完成数 / 逾期数 / 待办数
@@ -51,7 +51,7 @@ struct ReviewView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("回顾与总结")
+            Text("概览")
                 .font(Palette.font(16, weight: .semibold))
                 .foregroundStyle(Palette.text)
             Text("今天 · \(ReviewTime.monthDay.string(from: Date())) · 今日已完成 \(todayDone) 项")

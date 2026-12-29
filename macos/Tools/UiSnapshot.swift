@@ -135,7 +135,7 @@ struct UiSnapshotTool {
                outDir: outDir)
         await client.reloadSorted(category: AllTasksView.allValue, project: AllTasksView.allValue, includeDone: true)
 
-        // 回顾与总结（时段选择 + 项目统计）
+        // 概览（时段选择 + 项目统计）
         render(ReviewView(client: client),
                size: CGSize(width: 760, height: 720),
                name: "review",

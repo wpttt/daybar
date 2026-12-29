@@ -26,10 +26,12 @@ struct TaskDTO: Codable, Identifiable, Hashable {
     /// 0 高 / 1 中 / 2 低
     var priority: Int
     var project: String?
-    /// false = 「最近完成即可」，不设截止
+    /// false = 「仅起始时间」（没有结束时间，每天 09:00 提醒一次直到完成）
     var hasDeadline: Bool
     var startAt: Int64?
     var dueAt: Int64?
+    /// ⚠️ 已弃用（4.2.0）：软期限下线，字段只为兼容旧数据与老客户端保留。
+    /// Core 不再读写它，新保存的任务一律写 null。
     var softDue: Int64?
     var isDone: Bool
     var doneAt: Int64?
@@ -38,10 +40,35 @@ struct TaskDTO: Codable, Identifiable, Hashable {
 
     var deadline: Date? { dueAt.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
     var start: Date? { startAt.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
+    /// ⚠️ 已弃用（4.2.0）：软期限不再使用，见 `softDue`。
     var soft: Date? { softDue.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
     var isOverdue: Bool {
         guard !isDone, hasDeadline, let due = deadline else { return false }
         return due < Date()
+    }
+    /// 状态文案（与 Core 的 TaskItem.StatusText 对齐）：已完成 / 已逾期 / 待办。
+    var statusText: String {
+        if isDone { return "已完成" }
+        return isOverdue ? "已逾期" : "待办"
+    }
+    /// 时间文案（与 Core 的 TaskItem.RangeText 对齐）。
+    ///
+    /// Core 是唯一来源，这里照抄它的口径，免得同一件事在两个界面写成两样。
+    var rangeText: String {
+        if hasDeadline, let due = deadline {
+            if let s = start,
+               Calendar.current.startOfDay(for: s) < Calendar.current.startOfDay(for: due) {
+                return "\(DayBarFormat.monthDay.string(from: s)) → \(DayBarFormat.monthDayClock.string(from: due))"
+            }
+            if Calendar.current.isDateInToday(due) {
+                return "今天 \(DayBarFormat.clock.string(from: due))"
+            }
+            return DayBarFormat.monthDayClock.string(from: due)
+        }
+        if let s = start {
+            return "起始 · \(DayBarFormat.monthDayClock.string(from: s))"
+        }
+        return "无期限"
     }
     var priorityLabel: String {
         switch priority {
@@ -58,6 +85,18 @@ struct TaskDTO: Codable, Identifiable, Hashable {
     }
 }
 
+// MARK: - 任务悬停提示
+
+/// 统一的任务悬停文本：标题 + 时间 + 状态。
+///
+/// 与 Windows 端的 Views/TaskTip.cs 一一对应——同一个任务在日历、甘特、
+/// 概览面板里悬停出来的说明必须是同一套说法，不能各写各的。
+enum TaskTip {
+    static func text(_ task: TaskDTO) -> String {
+        "\(task.title)\n时间：\(task.rangeText)\n状态：\(task.statusText)"
+    }
+}
+
 // MARK: - 到期提醒
 
 /// agent 推来的到期提醒事件。
@@ -66,7 +105,8 @@ struct TaskDTO: Codable, Identifiable, Hashable {
 /// 「到哪一档了」翻译成了文案，这里直接拿来弹系统通知。
 struct ReminderEvent: Codable {
     var task: TaskDTO
-    /// 提醒档位：1=提前一天 2=提前一小时 3=提前15分钟 4=到期 5~9=逾期第1~5小时
+    /// 提醒档位：1=提前一天 2=提前一小时 3=提前15分钟 4=到期 5~9=逾期第1~5小时；
+    /// 100 起 = 仅起始任务的每日提醒（100 + 距首次提醒日的天数）。
     var stage: Int = 0
     /// 一句话说明，如「还有 15 分钟到期」。
     var headline: String = ""
