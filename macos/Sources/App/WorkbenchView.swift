@@ -172,7 +172,14 @@ struct WorkbenchView: View {
         case .done:
             DoneListView(client: client, onEditTask: { editorTarget = .edit($0) })
         case .review:
-            ReviewView(client: client)
+            OverviewView(client: client,
+                         onPickDate: { day in
+                             // 热力图点某一天 → 跳到日历并选中那天。
+                             // CalendarView 监听 selectedDate 的变化，会自己把月份同步过去。
+                             selectedDate = Calendar.current.startOfDay(for: day)
+                             section = .calendar
+                         },
+                         onEditTask: { editorTarget = .edit($0) })
         case .settings:
             SettingsView(client: client)
         }

@@ -225,6 +225,35 @@ struct StatsProjectDTO: Codable, Identifiable {
     var id: String { name }
 }
 
+// MARK: - 概览统计（由 agent 计算，Swift 只渲染）
+
+/// tasks.overview 的返回：概览页的三面板任务列表与全年任务日历的每日计数。
+///
+/// 与 tasks.stats 分开：tasks.stats 的语义一个字没动，这里是**新增**的命令。
+/// 统计规则在 Core 的 OverviewStats 里，与 Windows 端概览页同一份实现。
+struct OverviewDTO: Codable {
+    /// 已完成的任务（完成时间倒序）。
+    var done: [TaskDTO] = []
+    /// 已逾期的任务（截止时间升序）。
+    var overdue: [TaskDTO] = []
+    /// 未完成的任务（含逾期；逾期优先，再按时间升序）。
+    var pending: [TaskDTO] = []
+    /// 全年任务日历：每天的任务数（只含有任务的日子）。
+    var yearHeat: [OverviewHeatDTO] = []
+    /// 本次统计用的时段（天）：0 = 全部时间。
+    var rangeDays: Int = 0
+}
+
+/// 全年热力图的一天。
+struct OverviewHeatDTO: Codable, Identifiable {
+    /// 这一天的自然日零点（epoch 毫秒）。
+    var dayKey: Int64 = 0
+    /// 这一天上的任务数。
+    var count: Int = 0
+
+    var id: Int64 { dayKey }
+}
+
 // MARK: - 日历与甘特（由 agent 计算，Swift 只渲染）
 
 /// tasks.calendar 的返回：按天聚合好的日历数据。

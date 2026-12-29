@@ -204,6 +204,33 @@ internal sealed class StatsProjectDTO
     [JsonPropertyName("count")] public int Count { get; set; }
 }
 
+/// tasks.overview 的返回：概览页的三面板任务列表与全年任务日历的每日计数。
+///
+/// 与 tasks.stats 分开：tasks.stats 的语义一个字没动，这里是**新增**的命令。
+/// 统计规则在 Core 的 OverviewStats 里，与 Windows 端概览页同一份实现。
+internal sealed class OverviewDTO
+{
+    /// 已完成的任务（完成时间倒序）。
+    [JsonPropertyName("done")] public List<TaskDTO> Done { get; set; } = new();
+    /// 已逾期的任务（截止时间升序）。
+    [JsonPropertyName("overdue")] public List<TaskDTO> Overdue { get; set; } = new();
+    /// 未完成的任务（含逾期；逾期优先，再按时间升序）。
+    [JsonPropertyName("pending")] public List<TaskDTO> Pending { get; set; } = new();
+    /// 全年任务日历：每天的任务数（只含有任务的日子，按日期升序）。
+    [JsonPropertyName("yearHeat")] public List<OverviewHeatDTO> YearHeat { get; set; } = new();
+    /// 本次统计用的时段（天）：0 = 全部时间。
+    [JsonPropertyName("rangeDays")] public int RangeDays { get; set; }
+}
+
+/// 全年热力图的一天。
+internal sealed class OverviewHeatDTO
+{
+    /// 这一天的自然日零点（epoch 毫秒）。
+    [JsonPropertyName("dayKey")] public long DayKey { get; set; }
+    /// 这一天上的任务数。
+    [JsonPropertyName("count")] public int Count { get; set; }
+}
+
 /// <summary>tasks.calendar 的返回：按天聚合好的日历数据。</summary>
 internal sealed class CalendarDTO
 {
