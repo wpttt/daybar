@@ -172,8 +172,36 @@ for bin in "${MAIN_BIN}" "${WIDGET_BIN}"; do
 done
 
 say "  编译时 SDK=${COMPILED_SDK} → 标记 ${STAMPED_SDK}"
-# 记在 .app 外面（不进包），供 CI 断言用
-printf 'compiled_sdk=%s\nstamped_sdk=%s\n' "${COMPILED_SDK}" "${STAMPED_SDK}" > "${OUT}/build-info.txt"
+
+# 能不能发给别人：看**编译时**的 SDK，不是标记。
+#
+# 标记只管外观；能不能在 macOS 14/15/16 上启动，看的是二进制引用了哪些符号——
+# 那些符号来自编译时的 SDK。用 SDK 26+ 编出来的包引用了老系统上根本不存在的
+# SwiftUI / stdlib 符号，装到 macOS 14/15/16 上**直接起不来**（不是报错，是闪退）。
+#
+# 所以发布版必须用**够老的 SDK** 编译（CI 的 macos-15 runner 是 SDK 15.5），
+# 再把标记抬到 26.0 —— 这样同一份二进制在 14/15/16 上能跑，在最新系统上又画新外观。
+#
+# 本机如果只有新 SDK（比如装了 Xcode 27 的开发机），编出来的东西只能自己本地用，
+# 不能发出去：build.sh 照样把它构建出来（本地开发要用），但会明确标记出来，
+# package-dmg.sh 会拒绝拿它出包。
+DISTRIBUTABLE="yes"
+if awk -v a="${COMPILED_SDK}" -v b="26" 'BEGIN{exit !(a+0 >= b+0)}'; then
+  DISTRIBUTABLE="no"
+fi
+
+# 记在 .app 外面（不进包），供 CI 与 package-dmg.sh 断言用
+printf 'compiled_sdk=%s\nstamped_sdk=%s\ndistributable=%s\n' \
+  "${COMPILED_SDK}" "${STAMPED_SDK}" "${DISTRIBUTABLE}" > "${OUT}/build-info.txt"
+
+if [ "${DISTRIBUTABLE}" = "no" ]; then
+  printf '\033[1;33m[!]\033[0m %s\n' \
+    "本次是用 SDK ${COMPILED_SDK} 编译的，只能在 macOS 26+ 上启动，不能发给 macOS 14/15/16 的用户。" >&2
+  printf '\033[1;33m[!]\033[0m %s\n' \
+    "要出发布版，用 SDK < 26 的工具链编（CI 的 macos-15 runner 是 SDK 15.5）。" >&2
+  printf '\033[1;33m[!]\033[0m %s\n' \
+    "本地产物仍可用于本机自测；package-dmg.sh 会拒绝拿它出包。" >&2
+fi
 
 # ── 6. 组装 Info.plist ───────────────────────────────────────────
 say "写入 Info.plist"

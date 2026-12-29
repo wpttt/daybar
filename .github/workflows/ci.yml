@@ -114,7 +114,14 @@ jobs:
             || { echo "缺少 build-info.txt"; exit 1; }
           awk -F= '/^compiled_sdk=/{ found=1; if ($2+0 >= 26) { print "编译 SDK 过高：" $2; bad=1 } }
                    END { exit (found && !bad) ? 0 : 1 }' artifacts/macos/build-info.txt
-          echo "编译 SDK 够老，可以发给 macOS 14~25 的用户"
+          # 发布版必须**一套包适配所有受支持的 macOS**，两条同时成立：
+          #   编译 SDK 够老 → macOS 14/15/16 装上能启动；
+          #   SDK 标记 >= 26 → 最新一代 macOS 拿到适配该系统的外观。
+          # build.sh 把这条判定写进 build-info.txt，这里再断言一次。
+          awk -F= '/^distributable=/{ found=1; if ($2 != "yes") { print "不可发布：" $2; bad=1 } }
+                   END { exit (found && !bad) ? 0 : 1 }' artifacts/macos/build-info.txt \
+            || { echo "build-info.txt 判定这个包不可发布"; exit 1; }
+          echo "编译 SDK 够老（可在 macOS 14/15/16 启动）、标记够新（最新系统画新外观）：可以发布"
       - name: Verify the widget extension is registered
         run: |
           # 免签名的 appex 也必须能被 PlugInKit 接受，否则小组件在桌面上出不来
@@ -129,7 +136,12 @@ jobs:
       # DMG 安装包：双击后把 DayBar 拖进 Applications 即可（macOS 的「安装」就是拖拽）。
       # 注意小组件必须装进 /Applications 才会出现在「编辑小组件」面板里。
       - name: Package the .dmg installer
-        run: ./macos/package-dmg.sh --app artifacts/macos/DayBar.app --out artifacts/dmg
+        run: |
+          set -euo pipefail
+          # package-dmg.sh 自己会做适配性检查：编译 SDK 太新（装到 macOS 14/15/16
+          # 起不来）或标记没抬到 26（最新系统退回老外观）都会在这里直接失败。
+          ./macos/package-dmg.sh --app artifacts/macos/DayBar.app --out artifacts/dmg
+          ls -l artifacts/dmg/DayBar-*.dmg
       - uses: actions/upload-artifact@v7
         with:
           name: DayBar-macos-dmg

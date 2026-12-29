@@ -246,6 +246,25 @@ Apple 只给了「退出新外观」的 `UIDesignRequiresCompatibility`，**没�
 根本不存在的 SwiftUI / stdlib 符号，装到那些系统上直接起不来 —— 那种包不能发给老用户。
 所以 `build.sh` 把「编译时 SDK」记进 `artifacts/macos/build-info.txt`，CI 断言它 < 26。
 
+**发布版必须一套包适配所有受支持的 macOS**（2026-12-29 用户明确要求）：
+
+| 要求 | 由什么保证 | 违反了会怎样 |
+|---|---|---|
+| macOS 14 / 15 / 16 装上能启动 | 编译时 SDK < 26（只引用老系统上就有的符号） | **闪退**（不是报错，是起不来） |
+| 最新一代 macOS 装上的是适配该系统的版本 | SDK 标记 >= 26（画 Liquid Glass 新外观） | 装上去是老外观，看着像没升级 |
+
+两条**由脚本强制**，不靠人记：
+
+- `macos/build.sh` 把判定写进 `build-info.txt` 的 `distributable=yes|no`；
+- `macos/package-dmg.sh` 出包前读它，不满足直接失败并说明原因；
+  本机自测要跳过用 `--allow-new-sdk`；
+- CI 额外断言 `distributable=yes`。
+
+⚠️ 由此得出一条发布纪律：**发布包只能由 SDK < 26 的工具链产出**（CI 的 `macos-15`
+runner 是 SDK 15.5）。装了新 Xcode 的开发机（比如本机 SDK 27.2）编出来的 `.app`
+本地自测没问题，但**发出去会让 macOS 14/15/16 的用户装完闪退**——
+`package-dmg.sh` 现在会拦下来，别绕过它。
+
 **顺带消失的一处瑕疵**：老外观下 NavigationSplitView 的分隔线是 **2px**
 （实测 x=382、383 两列都是暗像素），看上去就是「一条线右边又多了一条线」；
 新外观只有 1px（x=381 一列）。所以那条线不是我们画错的，是老外观自带的——标记改掉后一并消失，不用改代码。
@@ -707,7 +726,12 @@ swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 -o /tmp
   - `macos/build.sh` 178–195 行主程序 `Info.plist` 的 `CFBundleShortVersionString` / `CFBundleVersion` 与 211–226 行小组件 `Info.plist` 都取自 `${VERSION}`，改 `VERSION` 即可；
   - `macos/package-dmg.sh` 第 59 行从 `CFBundleShortVersionString` 读取版本，第 121 行产出 `dist/DayBar-$VERSION.dmg`，无需改脚本；
   - 同步 `docs/使用说明.md` macOS 章节里的安装包名（`DayBar-4.1.5.dmg` → `DayBar-4.2.0.dmg`）与版本号。
-- **重新出 DMG**：`bash macos/build.sh artifacts/macos` 后执行 `bash macos/package-dmg.sh`，产物为 `dist/DayBar-4.2.0.dmg`；`macos/clean.sh` 可清理旧包。
+- **重新出 DMG**：产物为 `dist/DayBar-4.2.0.dmg`（CI 的 `DayBar-macos-dmg` artifact）。
+  ⚠️ **发布包必须由 SDK < 26 的工具链产出**（见 4.2 的「发布版必须一套包适配所有受支持的 macOS」）：
+  在装了新 Xcode 的机器上直接跑 `bash macos/build.sh && bash macos/package-dmg.sh`，
+  `package-dmg.sh` 会因为「装到 macOS 14/15/16 会闪退」而**拒绝出包**——
+  这不是脚本坏了，是它在拦下一个装不上的包。要发布就取 CI 的 artifact；
+  `macos/clean.sh` 可清理旧包。
 - **发布验证清单**：
   - 构建：`dotnet restore/build/test` 与 `bash macos/build.sh artifacts/macos` 全过，`codesign --verify` 通过。
   - CI：`build-test-macos` 的 `swiftc -typecheck` 与 `.app` 打包通过（Windows 端已本地验证，`build-test-publish` 也应通过）。
