@@ -609,7 +609,7 @@ public class SidebarWindow : Window
         _todoBody.Children.Clear();
         // 常驻条只列「未完成」的任务：已完成的一律不显示，否则这条会越积越长。
         // 要回看或取消完成，去工作台「全部」里打开「显示已完成」。
-        // 未完成的任务按下面五组铺开，一个不漏：今日到期 / 本周 / 以后到期 / 待安排（无期限）/ 逾期。
+        // 未完成的任务按下面五组铺开，一个不漏：今日到期 / 本周 / 以后到期 / 待安排（仅起始）/ 逾期。
         if (!_vm.Pending.Any())
         {
             _todoBody.Children.Add(Ui.Flat("没有待办任务", 10, Palette.SidebarText3));
@@ -618,7 +618,7 @@ public class SidebarWindow : Window
         AddGroup("今日到期", _vm.Today, Palette.Accent, "今天没有到期的任务");
         AddGroup("本周", _vm.ThisWeek, Palette.Orange, null);
         AddGroup("以后到期", _vm.Later, Palette.Purple, null);
-        AddGroup("待安排（无期限）", _vm.Recent, Palette.Green, null);
+        AddGroup("待安排（仅起始）", _vm.Recent, Palette.Green, null);
         if (_vm.Overdue.Any())
             AddGroup("逾期", _vm.Overdue, Palette.Red, null);
     }
@@ -683,8 +683,9 @@ public class SidebarWindow : Window
         var panel = new StackPanel { Spacing = 1, Width = Palette.F(172) };
         // 注意：MenuRow 的点击处理已经统一走 EditFromMenu，这里只能传原始动作；
         // 再包一层 EditFromMenu 会被 200ms 防抖吞掉（历史缺陷）。
-        panel.Children.Add(MenuRow("新建任务", "加", () => _ = Edit(null)));
+        panel.Children.Add(MenuRow("快速录入", "加", OpenQuickAdd));
         panel.Children.Add(MenuRow("打开工作台", "全部", OpenMain));
+        panel.Children.Add(MenuRow("日历视图", "日历", OpenCalendar));
         panel.Children.Add(MenuRow("设置", "设置", OpenSettings));
         panel.Children.Add(new Border { Height = 1, Background = Palette.BA(Palette.Text3, 0.22), Margin = new Thickness(8, 4) });
         panel.Children.Add(MenuRow(Locked ? "解锁：拖动 / 缩放" : "锁定位置", Locked ? "锁开" : "锁", ToggleLock));
@@ -886,6 +887,20 @@ public class SidebarWindow : Window
         try
         { _vm.RevealSettings?.Invoke(); }
         catch (Exception ex) { Log.Err("OpenSettings", ex); }
+    }
+
+    private void OpenCalendar()
+    {
+        try
+        { _vm.RevealCalendar?.Invoke(); }
+        catch (Exception ex) { Log.Err("OpenCalendar", ex); }
+    }
+
+    private void OpenQuickAdd()
+    {
+        try
+        { _vm.RevealQuickAdd?.Invoke(); }
+        catch (Exception ex) { Log.Err("OpenQuickAdd", ex); }
     }
 
     /// <summary>打开编辑窗（常驻条是不激活窗口，弹窗先临时允许激活，关闭后恢复）。</summary>

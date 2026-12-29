@@ -554,3 +554,200 @@ swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 -o /tmp
 所以**配色**要在真机上看（`screencapture -l <窗口id>` 可以只抓某一个窗口），
 离屏图只用来对**布局**。
 
+## 6. 4.2.0 升级计划（macOS）
+
+> 对应 Windows / Core 的 4.2.0 改动。**macOS 端本次未改 Swift 代码**，以下清单供在 Mac 上直接照做。
+
+### 6.1 目标与原则
+
+- **目标**：本次只做 macOS 端对齐，不引入新功能；把 Swift 界面与交互按 Core 的 4.2.0 规则改过来，使 mac 版与 Windows 版行为一致，并把版本从 4.1.5 提到 4.2.0。
+- **原则一：Core 已就位，Swift 只做适配**。`daybar-agent` 引用 `src/DayBar.Core`，Core 已按 4.2.0 规则改好（分组、提醒、日历、甘特、quickParse 全部生效），Swift 端**不重复实现业务判定**，只改 UI 展示、表单读写与文案。
+- **原则二：验证靠 macOS CI 兜底**。本机（Windows）无法编译 Swift，Swift 改动靠 CI 的 `build-test-macos`（`swiftc -typecheck` + `macos/build.sh`）验证；Windows 端已本地验证，PR 描述里写明两端验证方式。
+- **原则三：协议只增不改**。`softDue` 字段保留（兼容旧数据与老客户端），新增概览统计若走 IPC 只增命令、不改既有命令语义。
+
+### 6.2 当前状态
+
+- **Core 共享代码已升级**（本分支 `src/DayBar.Core/`）：
+  - `TaskItem` 的 `BarFrom` / `BarTo` / `RangeText` 已去除软期限（`RangeText` 仅起始时显示「起始 · M月d日 HH:mm」）；
+  - `TaskReminder` 支持「仅起始」每日 09:00 提醒（档位基址 `StageDailyBase = 100`），不再读 `SoftDue`；
+  - `MainViewModel` / `TaskQuery` 把仅起始任务归入「待安排」（按 `StartAt` 排序）；
+  - `CalendarQuery` 仅起始任务只占起始日当天（`due = null`，不产生 `bars`）；
+  - `GanttQuery` 仅起始任务只画 `StartAt` 起点（`isPoint = true`）；
+  - `QuickParse` 无日期时生成仅起始任务（`Start = 今天 09:00`，`HasDeadline = false`）；
+  - 新增 `OverviewStats.Build(IEnumerable<TaskItem> tasks, DateTime today, int rangeDays)`，返回 `Done` / `Overdue` / `Pending` 三个列表与 `YearHeat` 全年每日计数（按任务覆盖日计数，含已完成；仅起始只计 `StartAt` 当天）。
+- **Windows 端已升级**：导航「回顾与总结」改名「概览」并设为默认视图；概览页顶部全年日历热力图、7/30 天完成柱状图改造、时间分布与项目统计宽屏并排、三面板任务明细、KPI 可点击定位且数字 = 面板条数；甘特图悬停与日历一致。
+- **macOS 端本次未改**：`macos/Sources/App/*.swift` 仍是 4.1.5 形态（`TaskEditorView` 仍有软期限 UI、`WorkbenchView` 导航仍叫「回顾与总结」、`ReviewView` 仍用 `TaskStatsDTO`）。
+- **影响方式**：`daybar-agent` 引用 `DayBar.Core`，Core 的新行为会立即作用到 macOS 的 agent / APP（分组、提醒、日历、甘特、quickParse），而 Swift UI 还按旧假设展示。因此必须按下面清单把 UI 对齐，否则会出现「有软期限开关但保存后无效」「无期限文案与实际仅起始不一致」等问题。
+
+### 6.3 变更清单（按文件）
+
+#### 1. `macos/Sources/App/TaskEditorView.swift`
+
+- 顶部注释（3–4 行）与 `labelColumnWidth` 注释（50 行）里的「软期限」文案改掉。
+- 状态：删除 `softOn`（36 行）、`softDate`（37 行）；保留 `hasDeadline`（33 行）、`start`、`due`。
+- `deadlineSection`（203–249 行）：
+  - Picker 两个选项改为 `Text("设定结束时间")`（tag true）与 `Text("仅起始时间（每日 09:00 提醒）")`（tag false），去掉「最近完成即可（无期限）」。文案带提醒提示，避免用户不知道「仅起始」会每天 09:00 提醒；若嫌长可简写为「仅起始时间」并在下方说明行补充。
+  - `hasDeadline == true` 分支保持：起始 DatePicker + 结束 DatePicker + 一天 / 一周。
+  - `hasDeadline == false` 分支：删掉「软期限」整行（Toggle `设软期限（仅轻提示）` + DatePicker，235–243 行），改为一行说明（如「仅起始：不设结束时间，每天 09:00 提醒一次直到完成」）。
+  - 建议：`hasDeadline == false` 时也显示「起始」DatePicker（或把起始行提到 Picker 外、两种模式都可见），因为仅起始任务 `StartAt` 必填。
+- `seed()`（336–369 行）：
+  - 删除 `t.soft` → `softOn` / `softDate` 的读取（349–354 行）。
+  - 新建分支：`hasDeadline = false`，`start = defaultStart()`，`due = nextDayAt18(start)`；不再初始化 `softDate`。
+  - 旧数据兼容：即使 `t.softDue` 非空也忽略（Core 已不读它）。
+- `defaultStart()`（371–388 行）：4.2.0 规则「缺省今天 09:00」。当前实现若 `initialDate == nil` 且 09:00 已过，会取「现在往后取整到下一个 15 分钟」；建议与 Windows 核对并统一为「缺省今天 09:00」（或保留现行为但明确写入文档）。`initialDate != nil` 时取该天 09:00 的逻辑保留。
+- 删除 `defaultSoftDay`（390–392 行）。
+- `save()`（442–496 行）：
+  - `t.hasDeadline = hasDeadline`；`t.startAt = Epoch.ms(start)`。
+  - `hasDeadline == true`：校验 `due >= start`，`t.dueAt = Epoch.ms(due)`，`t.softDue = nil`。
+  - `hasDeadline == false`：`t.dueAt = nil`，**`t.softDue = nil`**（不再写软期限，也不再做 `softDate >= startDay` 校验）。
+  - 新建 `TaskDTO(...)`（450–455 行）的 `softDue` 传 `nil`。
+- 校验提示：结束时间早于起始的报错保留；删除「软期限不能早于起始日期」。
+
+#### 2. `macos/Sources/App/MenuTaskList.swift`
+
+- 文件头注释（5–12 行）的分组说明更新：本周内只按 `DueAt`；待安排 = `hasDeadline=false`（仅起始），不再提软期限。
+- 行尾时间显示（约 132 行 `if let due = task.deadline`）：`hasDeadline == false` 的任务 `dueAt` 为 `nil`，目前什么都不显示。建议补 `else if let start = task.start` 显示 `StartAt`（或「仅起始」标记），避免仅起始任务在菜单栏没有任何时间提示；格式可复用 `DayBarFormat`。
+- 分组本身来自 agent 的 `tasks.grouped`（Core 已改），客户端不用改分组逻辑。
+
+#### 3. `macos/Sources/App/AllTasksView.swift`
+
+- `deadlineText`（397–400 行）当前 `guard task.hasDeadline, let due = task.deadline else { return "无期限" }`。改为：
+  - `hasDeadline == true` 且有 `due` → `TaskTime.deadline(due)`；
+  - `hasDeadline == false` → 显示 `start`（如「起始 M月d日 HH:mm」）或「仅起始」，不再显示「无期限」。
+- `metaRow`（367–395 行）与排序注释（8–9 行）检查是否还假设「无期限」；排序由 agent 的 `tasks.sorted` 决定，客户端只改文案。
+- 逾期图标 `task.isOverdue`（382 行）在 `Models.swift` 已按 `hasDeadline` 判定，无需改。
+
+#### 4. `macos/Sources/App/QuickAddView.swift`
+
+- 解析结果摘要（77–91 行）：`p.hasDeadline` 为 false 时当前显示「无期限」（83 行），改为「仅起始」或显示解析出的 `startAt`。
+- `save()`（172–189 行）：`hasDeadline: p.hasDeadline`，`dueAt: p.hasDeadline ? (p.dueAt ?? p.startAt) : nil`，`softDue: nil`。确认 `startAt` 在仅起始时用 `p.startAt`（Core `QuickParse` 无日期时已给今天 09:00）。
+- 若 `QuickParseDTO` 的 `summary` 已由 Core 返回「仅起始」，优先直接用 `summary`，避免 Swift 再拼一套文案。
+
+#### 5. 其余 Swift 适配
+
+- `macos/Sources/App/CalendarView.swift`：`metaText`（527–538 行）对仅起始任务显示 `start`（目前已是 `开始 …`）；确认跨天/单日判定走 agent 的 `tasks.calendar`（Core 已改单日）。悬停文案（376、460–461 行）与 Windows 4.2.0 对齐为「标题 + 时间 + 状态」。
+- `macos/Sources/App/GanttView.swift`：301 行 `.help("\(b.title)（无截止时间）")` 建议改为「仅起始」或与日历一致的悬停文案；`isPoint` 位置由 Core 决定（`StartAt`）。
+- `macos/Sources/Shared/Models.swift`：`TaskDTO.softDue` 保留（协议兼容），可保留 `soft` 计算属性但标注 deprecated；`isOverdue`（42 行）已按 `hasDeadline` 判定，保持。
+- `macos/Sources/App/WorkbenchView.swift`：导航「回顾与总结」改名「概览」、默认视图改 `.review`（见 6.4）。
+- `macos/Sources/Widget/DayBarWidget.swift`（224 行）与 `WidgetShared.swift`（37 行）：`hasDeadline` 判定已兼容；小组件分组来自 agent 快照，无需改逻辑；检查文案是否出现「无期限」。
+- 全局搜索确认：`Get-ChildItem macos -Recurse -Filter *.swift | Select-String -Pattern 'softDue|\.soft\b|无期限|最近完成即可'`，逐条清理。
+
+#### 6. 提醒逻辑（`NotificationPresenter.swift` / `AppMain.swift` / `SettingsView.swift`）
+
+- **判定已在 Core / agent 侧，Swift 只做展示**：`TaskReminder.FindAllDue` 由 `src/DayBar.Agent/Program.cs` 的 `ReminderLoop`（约 210–255 行）轮询，命中后写 `RemindedStage` / `RemindedAt` 并广播 `reminder` 事件；`macos/Sources/Shared/DayBarClient.swift`（432–440 行）收到后转成 `ReminderEvent`，`NotificationPresenter.postReminder` 弹原生通知。仅起始任务的每日档位是 `TaskReminder.StageDailyBase = 100` 起（`stage = 100 + (today - firstDay).TotalDays`），单调递增，错过整天不补发（`GraceFor` 对 `stage >= 100` 给 15 小时），已完成不提醒。
+- **`NotificationPresenter.swift`（52–59 行）**：`if event.stage >= 4 { .timeSensitive }`。仅起始每日档位 `stage >= 100` 也会命中，语义上每日 09:00 值得打断，**保留现状**，但把注释从「到期（stage >= 4）以后」补一句「每日提醒档位从 100 起，同样按最后期限处理」；`identifier` 已带 `stage`，每天档位不同，不会互相覆盖；`threadIdentifier = "task-\(key)"` 保证同一任务多天提醒归到一条线程，保持。
+- **`SettingsView.swift` 提醒卡**：检查文案是否只提「到期提醒」，补成「到期提醒 + 仅起始任务每日 09:00 提醒」，与 4.2.0 行为一致；`postTest()` 不需要改。
+- **不建议在 Swift 侧重写 Stage 计算**：Core 已实现且 Windows 端已验证，Swift 再算一遍容易出现「宽限 15 小时 / StageDailyBase=100 / 每日 09:00 边界」不一致。若未来要在无 agent 场景下本地判定，必须对齐 `GraceFor` 与 `StageDailyBase` 并补单测，当前不做。
+
+### 6.4 概览页（可选，用户自行决定）
+
+> 以下为 macOS 概览页与 Windows 4.2.0 对齐的建议，可在必做项完成、构建通过后单独排期；不改也不影响 Core 正确性。
+
+1. **导航改名与默认视图**（`WorkbenchView.swift`）：
+   - `NavSection.review` 标题「回顾与总结」→「概览」（34 行附近），图标可保留 `chart.pie` 或换 `square.grid.2x2`。
+   - `@State private var section = .calendar`（10 行）改为 `.review`，使启动默认进入概览。
+   - `content` 的 `.review` 分支（174–175 行）传入 `selectedDate` 绑定，供热力图点击跳转日历。
+2. **全年任务日历热力图**（`ReviewView.swift` 顶部）：
+   - 数据来源：优先在 Core 新增 IPC 命令（如 `tasks.overview`）返回 `OverviewStats.Result`（Done / Overdue / Pending / YearHeat）；协议只增不改，不动 `tasks.stats`。
+   - Swift 侧新增 `OverviewDTO`，`DayBarClient` 加对应调用。
+   - 展示：当前自然年，按任务覆盖日计数（含已完成），仅起始任务只计 `StartAt` 当天；accent 蓝色深浅映射；悬停显示「日期 + 任务数」；点击把 `selectedDate` 设为当天并切到 `.calendar`。
+   - 布局可用 12 个月 × 每月小格，或 53 周 × 7 行；与 Windows 对齐即可。
+3. **完成柱状图**（`ReviewView.swift` 31–42 行 `WeeklyBarChart`）：
+   - 近 7 天：横轴用星期；近 30 天：横轴用具体日期，间隔随宽度自适应（按可用宽度抽稀标签）。
+   - 柱条统一颜色，今天不做特殊着色（去掉当前「今天 accent、其余 accent 0.35」）。
+4. **时间分布与项目统计并排**：宽屏用 `HStack` 并排，窄屏 `VStack`；沿用现有 `categories` / `projects` 数据。
+5. **三面板任务明细**：
+   - 面板：已完成 / 逾期 / 待办；宽屏三列、窄屏竖排；面板内 `ScrollView` 滚动。
+   - 数据来自 `OverviewStats.Result.Done/Overdue/Pending`；待办含逾期（同一条可同时出现在逾期和待办）。
+   - 每行可点击打开 `TaskEditorView`（复用 `WorkbenchView` 的 `.sheet(item: $editorTarget)` 机制）；悬停统一 `.help` 显示「标题 + 时间 + 状态」。
+6. **KPI 与面板联动**：KPI 数字直接取三个列表的 `Count`（待办含逾期）；点击 KPI 滚动定位到对应面板（可用 `ScrollViewReader` + `scrollTo`）。
+7. **甘特图悬停与日历一致**：统一为「标题 + 时间 + 状态」的 `.help` 文案（`GanttView.swift` 与 `CalendarView.swift`）。
+8. **版本号**：见 6.5 版本与发布（`macos/build.sh` 的 `VERSION` 改 `4.2.0`）。
+
+**改造范围**（仅对齐阶段）：
+
+- `macos/Sources/App/WorkbenchView.swift`：导航标题、默认视图、`.review` 分支传 `selectedDate`、复用 `.sheet(item: $editorTarget)` 打开任务编辑。
+- `macos/Sources/App/ReviewView.swift`：顶部热力图、`WeeklyBarChart` 坐标与配色、时间分布与项目统计并排、三面板、KPI 联动与滚动定位。
+- `macos/Sources/Shared/DayBarClient.swift` 与 `macos/Sources/Shared/Models.swift`：仅在 Core 新增 `tasks.overview` 命令后，增加调用与 `OverviewDTO`；不动 `tasks.stats`。
+- `macos/Sources/App/CalendarView.swift`：接收热力图点击传入的 `selectedDate` 并切到当天。
+
+**测试方法**：
+
+- 布局用 `macos/Tools/UiSnapshot.swift` 离屏渲染 `review`（用法见 5.4；离屏图只对布局，配色要真机看）。
+- 类型检查用 `swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 -typecheck macos/Sources/Shared/*.swift macos/Sources/App/*.swift`，与 CI `build-test-macos` 一致。
+- 最终由 CI 兜底，并在 Mac 上真机手测热力图点击、KPI 定位、默认视图。
+
+### 6.5 版本与发布
+
+- **版本号**：从 `4.1.5` 提到 `4.2.0`。仓库没有独立 `macos/Info.plist` 文件，plist 由构建脚本生成：
+  - `macos/build.sh` 第 30 行 `VERSION="${DAYBAR_VERSION:-4.1.5}"` 改为 `4.2.0`；
+  - `macos/build.sh` 178–195 行主程序 `Info.plist` 的 `CFBundleShortVersionString` / `CFBundleVersion` 与 211–226 行小组件 `Info.plist` 都取自 `${VERSION}`，改 `VERSION` 即可；
+  - `macos/package-dmg.sh` 第 59 行从 `CFBundleShortVersionString` 读取版本，第 121 行产出 `dist/DayBar-$VERSION.dmg`，无需改脚本；
+  - 同步 `docs/使用说明.md` macOS 章节里的安装包名（`DayBar-4.1.5.dmg` → `DayBar-4.2.0.dmg`）与版本号。
+- **重新出 DMG**：`bash macos/build.sh artifacts/macos` 后执行 `bash macos/package-dmg.sh`，产物为 `dist/DayBar-4.2.0.dmg`；`macos/clean.sh` 可清理旧包。
+- **发布验证清单**：
+  - 构建：`dotnet restore/build/test` 与 `bash macos/build.sh artifacts/macos` 全过，`codesign --verify` 通过。
+  - CI：`build-test-macos` 的 `swiftc -typecheck` 与 `.app` 打包通过（Windows 端已本地验证，`build-test-publish` 也应通过）。
+  - 实际弹提醒：新建「仅起始时间」任务，当天 09:00 后创建则次日 09:00 弹「每日提醒」，完成后再不弹；「设定结束时间」任务的提前/到期/逾期提醒正常。
+  - 编辑器两种模式：`设定结束时间` 可设起始 + 结束并校验 `due >= start`；`仅起始时间` 只设起始、保存后 `dueAt`/`softDue` 均为空、无软期限行与开关。
+  - 概览页（若做对齐阶段）：默认进「概览」，热力图/柱状图/三面板/KPI 定位正常。
+
+### 6.6 与 Core 的边界
+
+- **业务规则只在 Core 一份**：任务时间规则（仅起始 / 设定结束时间）、提醒档位（`TaskReminder.StageDailyBase = 100`、每日 09:00、错过不补、已完成不提醒）、待安排分组（`TaskQuery`）、日历单日（`CalendarQuery`）、甘特起点（`GanttQuery`）、`QuickParse` 缺省仅起始、`OverviewStats` 统计，全部在 `src/DayBar.Core/`，经 `daybar-agent` 的 IPC 暴露给 Swift。
+- **Swift 优先复用、不重复实现**：分组、排序、提醒判定、日历/甘特坐标、解析结果都直接消费 agent 返回值；Swift 只做展示与表单读写。需要新数据时优先在 Core 加方法、在 Agent 加只增命令，而不是在 Swift 重写一遍规则（两端不一致风险高）。
+- **IPC 契约**：4.2.0 的 Core 规则已在 `docs/IPC契约.md` 同步（`quickParse` 无日期返回仅起始、`待安排` 按 `startAt` 排序且不再按 `softDue` 分组、日历仅起始只占起始日、甘特 `isPoint` 取 `startAt`、`TaskDTO.softDue` 保留弃用、`tasks.stats` 语义未变）。若概览对齐新增 `tasks.overview`，必须同步更新 `docs/IPC契约.md`，且**只增不改**（新增命令/DTO，不改 `tasks.stats` 等既有命令语义，保证向后兼容）。
+- **字段兼容**：`softDue` 保留在 DTO / 数据库 / 同步 JSON 中，仅停止读写；不要删字段。
+
+### 6.7 提交与合并建议
+
+- **待 macOS 端实施**（当前分支仅完成 Core / Windows / 文档，Swift 代码未改）。
+- 建议一次特性提交：`feat(macos): 同步 4.2.0 仅起始时间规则与编辑器`；概览页对齐可另开一个提交（如 `feat(macos): 概览页对齐 Windows 4.2.0`），避免把必做项与可选项混在一起。
+- 分支按 AGENTS.md：`feat/macos-420-align`（或 `feat/macos-420-time-rules`），一次只开一个分支。
+- **PR 依赖**：本分支依赖 Windows 分支 `feat/win-42-overview` 合并后的 Core 代码（`TaskReminder`、`TaskQuery`、`CalendarQuery`、`GanttQuery`、`QuickParse`、`OverviewStats`）；应在 Windows 分支合并到 `main` 后再合并 macOS PR，避免只合 Swift 而 Core 旧版。
+- PR 描述写明：macOS 端改动靠 CI `build-test-macos` 兜底、Windows 端已本地验证；必做项与可选项分开列出。
+
+### 6.8 验证步骤（照 AGENTS.md 的 macOS 命令）
+
+在 Mac 仓库根目录执行：
+
+```bash
+dotnet restore src/DayBar.Agent/DayBar.Agent.csproj
+dotnet build src/DayBar.Core/DayBar.Core.csproj -c Release -warnaserror
+dotnet build src/DayBar.Agent/DayBar.Agent.csproj -c Release -warnaserror
+dotnet test tests/DayBar.Tests/DayBar.Tests.csproj -c Release
+bash macos/build.sh artifacts/macos
+```
+
+补充 Swift 类型检查（与 CI `build-test-macos` 一致）：
+
+```bash
+swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 -typecheck \
+  macos/Sources/Shared/*.swift macos/Sources/App/*.swift
+swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 -typecheck \
+  macos/Sources/Shared/*.swift macos/Sources/Widget/*.swift
+```
+
+验收点：
+
+- `dotnet test` 全绿（含 Core 4.2.0 新增的 `OverviewStatsTests`、`ViewModelAndReminderTests` 等）。
+- `bash macos/build.sh artifacts/macos` 成功产出 `.app` / `.dmg`，`codesign --verify` 通过。
+- 实机手测：
+  1. 新建「仅起始时间」任务，保存后 `dueAt` 为空、`softDue` 为空；次日 09:00 收到「每日提醒」，完成后再不提醒；当天 09:00 之后创建的任务，次日 09:00 才开始提醒。
+  2. 新建「设定结束时间」任务，结束早于起始被拦截；提前 1 天 / 1 小时 / 15 分钟 / 到期 / 逾期每小时提醒正常。
+  3. 仅起始任务出现在「待安排」、日历只占起始日、甘特只画起点。
+  4. 菜单栏 / 全部任务 / 快速录入不再出现「无期限」「软期限」。
+  5. （对齐阶段）概览页热力图、柱状图、三面板、KPI 点击、默认视图正常。
+
+### 6.9 风险与注意
+
+- **`SoftDue` 协议字段保留**：Core 与同步协议仍保留 `softDue` 字段以兼容旧数据与老客户端；新保存任务写 `null`，但不要从 DTO / 数据库 / 同步 JSON 中删除该字段，否则老版本或跨端同步会丢字段。
+- **`TaskStats` 旧口径 vs 新 `OverviewStats`**：`tasks.stats`（`TaskStatsDTO`）语义未变，macOS 的 `ReviewView`、菜单栏计数、已完成页仍用它；新 `OverviewStats` 目前只在 Core 与 Windows 概览页使用，尚未暴露为 IPC。对齐 macOS 概览页时**只增不改**（新增命令/DTO），不要改 `tasks.stats` 的既有字段含义。
+- **macOS `ReviewView` 暂未改**：本次不要求 macOS 概览页对齐；在必做项完成前，macOS 概览页仍是旧「回顾与总结」+ `TaskStatsDTO`，这是预期状态，不要误报为回归。
+- **Core 变更先于 macOS UI 生效**：`daybar-agent` 重新编译后会立刻按新规则分组 / 提醒 / 计算日历与甘特，而旧 Swift UI 仍可能展示软期限或「无期限」。因此**必须按必做项把 UI 一起改掉**再发 macOS 包；只更新 agent 不发新 App 会造成界面与行为不一致。
+- **旧数据兼容**：已有 `hasDeadline=false` 且带 `softDue` 的旧任务，Core 已忽略 `softDue`；UI 不应再读取或展示它。`hasDeadline=false` 但 `StartAt` 为空的老数据，`TaskItem.RangeText` 会显示「无期限」，属于兼容兜底。
+- **提醒档位**：仅起始任务使用 `TaskReminder.StageDailyBase = 100` 起的独立档位，每天 09:00 一次，错过整天不补发（宽限 15 小时）；不要把它和截止提醒档位混算。
+- **构建与平台**：Windows 上无法编译 Swift，macOS 改动必须靠 Mac 本地或 CI 的 `build-test-macos` 验证；改 Core / Agent 时两端都要跑 `dotnet test`。
+- **版本号与锁文件**：升级版本只改 `macos/build.sh` 的 `VERSION` 与文档中的安装包名；不要顺手改 `packages.lock.json`。
+
+

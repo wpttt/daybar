@@ -13,9 +13,10 @@ namespace DayBar.Services;
 ///   · macOS 端的 daybar-agent（无 UI，靠 socket 把提醒事件推给主程序弹原生通知）。
 /// 判定规则必须两边一致，所以只保留一份实现。
 ///
-/// 规则（2026-12 用户口径）：
-///   · 无结束时间：到期前 15 分钟提醒一次；
-///   · 有结束时间：提前 1 天 / 1 小时 / 15 分钟 / 到期时各提醒一次；
+/// 规则（2026-12 用户口径，4.2.0）：
+///   · 仅起始（无截止）：从创建日起每天 09:00 提醒一次直到完成；
+///     创建时刻晚于当天 09:00 则从次日 09:00 开始。
+///   · 有截止：提前 1 天 / 1 小时 / 15 分钟 / 到期时各提醒一次；
 ///   · 过期仍未完成：到期之后再每小时提醒一次，共 5 次。
 ///
 /// 「到第几档了」记在 TaskItem.RemindedStage 上（设备本地状态，不进同步）。
@@ -34,6 +35,9 @@ public static class TaskReminder
     public const int StageOverdueFirst = 5;
     /// <summary>逾期第 5 小时（最后一档，之后不再提醒）。</summary>
     public const int StageOverdueLast = 9;
+
+    /// <summary>仅起始任务的每日提醒档位起点（100 + 距首次提醒日的天数）。</summary>
+    public const int StageDailyBase = 100;
 
     /// <summary>逾期后一共再提醒几次（每小时一次）。</summary>
     public const int OverdueRepeats = 5;
@@ -65,7 +69,7 @@ public static class TaskReminder
         }
         return list
             .OrderByDescending(e => e.Stage)
-            .ThenBy(e => e.Task.DueAt ?? e.Task.SoftDue ?? e.Task.StartAt ?? DateTime.MaxValue)
+            .ThenBy(e => e.Task.DueAt ?? e.Task.StartAt ?? DateTime.MaxValue)
             .ToList();
     }
 
@@ -77,7 +81,7 @@ public static class TaskReminder
     private static ReminderEvent? Evaluate(TaskItem t, DateTime now)
     {
         Point? candidate = null;
-        foreach (var p in PointsFor(t))
+        foreach (var p in PointsFor(t, now))
         {
             if (now < p.TriggerAt)
                 break;              // 触发时刻按升序排列，后面的只会更晚
@@ -110,11 +114,12 @@ public static class TaskReminder
         StageHourBefore => TimeSpan.FromMinutes(45),
         StageQuarterBefore => TimeSpan.FromMinutes(20),
         StageDue => TimeSpan.FromMinutes(30),
+        _ when stage >= StageDailyBase => TimeSpan.FromHours(15),   // 09:00 到当日结束
         _ => TimeSpan.FromMinutes(30),
     };
 
-    /// <summary>该任务的全部提醒档位（按触发时刻升序）。</summary>
-    private static List<Point> PointsFor(TaskItem t)
+    /// <summary>该任务全部提醒档位（按触发时刻升序）。</summary>
+    private static List<Point> PointsFor(TaskItem t, DateTime now)
     {
         var points = new List<Point>();
         if (t.HasDeadline && t.DueAt.HasValue)
@@ -127,15 +132,23 @@ public static class TaskReminder
             for (int i = 1; i <= OverdueRepeats; i++)
                 points.Add(new Point(StageOverdueFirst + i - 1, due.AddHours(i)));
         }
-        else
+        else if (!t.HasDeadline)
         {
-            // 无结束时间：参考点取软期限，其次起始时间；两个都没有就没有提醒。
-            // 注意新任务的 StartAt 默认等于创建时刻，所以「提前 15 分钟」那一档
-            // 会被 CreatedAt 挡掉——刚建的任务不会莫名其妙弹提醒。
-            var reference = t.SoftDue ?? t.StartAt;
-            if (!reference.HasValue)
+            // 仅起始：从创建日（创建于当日 09:00 之后则从次日起）每天 09:00 提醒。
+            // 只给「今天」这一档：错过整天不补发，档位 100 + 距首次提醒日的天数，保证单调递增。
+            // 没有创建时间（未初始化的内存对象 / 极旧数据）就不提醒，避免按公元 1 年逐日计算。
+            if (t.CreatedAt == default)
                 return points;
-            points.Add(new Point(StageQuarterBefore, reference.Value.AddMinutes(-15)));
+            var nine = t.CreatedAt.Date.AddHours(9);
+            var firstDay = t.CreatedAt <= nine ? t.CreatedAt.Date : t.CreatedAt.Date.AddDays(1);
+            var today = now.Date;
+            if (today < firstDay)
+                return points;
+            var trigger = today.AddHours(9);
+            if (now < trigger)
+                return points;
+            var stage = StageDailyBase + (int)(today - firstDay).TotalDays;
+            points.Add(new Point(stage, trigger));
         }
         return points;
     }
@@ -154,7 +167,13 @@ public static class TaskReminder
 
     private static (string headline, string detail) Describe(TaskItem t, Point p, DateTime now)
     {
-        var reference = t.HasDeadline && t.DueAt.HasValue ? t.DueAt.Value : (t.SoftDue ?? t.StartAt);
+        if (p.Stage >= StageDailyBase)
+        {
+            var start = t.StartAt ?? t.CreatedAt;
+            return ("每日提醒", $"起始 {start:M月d日}");
+        }
+
+        var reference = t.HasDeadline && t.DueAt.HasValue ? t.DueAt.Value : t.StartAt;
         var stamp = reference?.ToString("M月d日 HH:mm") ?? "";
 
         switch (p.Stage)

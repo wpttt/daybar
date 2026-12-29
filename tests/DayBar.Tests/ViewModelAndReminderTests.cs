@@ -171,20 +171,91 @@ public sealed class ViewModelAndReminderTests
     }
 
     [Fact]
-    public void FindDue_UsesSoftDueAsReferenceForTaskWithoutDeadline()
+    public void FindDue_OnlyStartTask_RemindsDailyAtNineFromCreationDay()
     {
-        var now = new DateTime(2026, 12, 9, 12, 0, 0);
         var task = new TaskItem
         {
-            Title = "无结束时间",
+            Title = "仅起始",
             HasDeadline = false,
-            SoftDue = now.AddMinutes(15),
-            CreatedAt = now.AddHours(-1),
+            StartAt = new DateTime(2026, 12, 9, 8, 0, 0),
+            CreatedAt = new DateTime(2026, 12, 9, 8, 0, 0),
         };
 
-        var ev = TaskReminder.FindDue(new[] { task }, now);
-        Assert.Equal(TaskReminder.StageQuarterBefore, ev!.Stage);
-        Assert.Equal("还有 15 分钟到期", ev.Headline);
+        Assert.Null(TaskReminder.FindDue(new[] { task }, new DateTime(2026, 12, 9, 8, 59, 0)));
+
+        var ev = TaskReminder.FindDue(new[] { task }, new DateTime(2026, 12, 9, 9, 0, 0));
+        Assert.NotNull(ev);
+        Assert.Equal(TaskReminder.StageDailyBase, ev!.Stage);
+        Assert.Equal("每日提醒", ev.Headline);
+
+        // 同一档已经提醒过：当天不再重复。
+        task.RemindedStage = TaskReminder.StageDailyBase;
+        Assert.Null(TaskReminder.FindDue(new[] { task }, new DateTime(2026, 12, 9, 23, 59, 0)));
+
+        // 次日 09:00 进入下一档。
+        var next = TaskReminder.FindDue(new[] { task }, new DateTime(2026, 12, 10, 9, 0, 0));
+        Assert.Equal(TaskReminder.StageDailyBase + 1, next!.Stage);
+    }
+
+    [Fact]
+    public void FindDue_OnlyStartTask_CreatedAfterNine_StartsNextDay()
+    {
+        var task = new TaskItem
+        {
+            Title = "下午建的",
+            HasDeadline = false,
+            StartAt = new DateTime(2026, 12, 9, 14, 0, 0),
+            CreatedAt = new DateTime(2026, 12, 9, 14, 0, 0),
+        };
+
+        Assert.Null(TaskReminder.FindDue(new[] { task }, new DateTime(2026, 12, 9, 14, 0, 0)));
+        Assert.Null(TaskReminder.FindDue(new[] { task }, new DateTime(2026, 12, 10, 8, 59, 0)));
+
+        var ev = TaskReminder.FindDue(new[] { task }, new DateTime(2026, 12, 10, 9, 0, 0));
+        Assert.NotNull(ev);
+        Assert.Equal(TaskReminder.StageDailyBase, ev!.Stage);
+    }
+
+    [Fact]
+    public void FindDue_OnlyStartTask_RemindsLateInTheDay_ButDoesNotBackfillMissedDays()
+    {
+        var task = new TaskItem
+        {
+            Title = "每天提醒",
+            HasDeadline = false,
+            StartAt = new DateTime(2026, 12, 8, 8, 0, 0),
+            CreatedAt = new DateTime(2026, 12, 8, 8, 0, 0),
+            RemindedStage = TaskReminder.StageDailyBase, // 12-08 已提醒
+        };
+
+        // 12-09 整天错过，23:59 还在补发窗口（09:00 → 当日结束 15 小时）内。
+        var late = TaskReminder.FindDue(new[] { task }, new DateTime(2026, 12, 9, 23, 59, 0));
+        Assert.Equal(TaskReminder.StageDailyBase + 1, late!.Stage);
+
+        // 12-09、12-10 都错过：12-11 只提醒当天这一档，不补前两天。
+        var afterMissed = TaskReminder.FindDue(new[] { task }, new DateTime(2026, 12, 11, 10, 0, 0));
+        Assert.Equal(TaskReminder.StageDailyBase + 3, afterMissed!.Stage);
+    }
+
+    [Fact]
+    public void FindDue_OnlyStartTask_IgnoresSoftDueAndStopsWhenDone()
+    {
+        var now = new DateTime(2026, 12, 9, 8, 59, 0);
+        var task = new TaskItem
+        {
+            Title = "旧软期限",
+            HasDeadline = false,
+            SoftDue = now.AddMinutes(15),
+            StartAt = new DateTime(2026, 12, 8, 8, 0, 0),
+            CreatedAt = new DateTime(2026, 12, 8, 8, 0, 0),
+        };
+
+        // 旧「软期限提前 15 分钟」规则已废弃：09:00 前不弹。
+        Assert.Null(TaskReminder.FindDue(new[] { task }, now));
+        Assert.NotNull(TaskReminder.FindDue(new[] { task }, new DateTime(2026, 12, 9, 9, 0, 0)));
+
+        task.IsDone = true;
+        Assert.Null(TaskReminder.FindDue(new[] { task }, new DateTime(2026, 12, 10, 9, 0, 0)));
     }
 
     [Fact]
@@ -291,14 +362,14 @@ public sealed class ViewModelAndReminderTests
         store.InsertTask(new TaskItem { Title = "一个月后", HasDeadline = true, DueAt = today.AddDays(30).AddHours(9) });
         store.InsertTask(new TaskItem { Title = "有结束无时间", HasDeadline = true });
         store.InsertTask(new TaskItem { Title = "无期限", HasDeadline = false });
-        store.InsertTask(new TaskItem { Title = "软期限本周", HasDeadline = false, SoftDue = today.AddDays(2) });
-        store.InsertTask(new TaskItem { Title = "软期限以后", HasDeadline = false, SoftDue = today.AddDays(30) });
+        store.InsertTask(new TaskItem { Title = "仅起始本周", HasDeadline = false, StartAt = today.AddDays(2).AddHours(9) });
+        store.InsertTask(new TaskItem { Title = "仅起始以后", HasDeadline = false, StartAt = today.AddDays(30).AddHours(9) });
         store.InsertTask(new TaskItem { Title = "已逾期", HasDeadline = true, DueAt = now.AddHours(-2) });
         store.InsertTask(new TaskItem { Title = "早就做完的", HasDeadline = true, DueAt = now.AddHours(-5), IsDone = true });
 
         var viewModel = new MainViewModel(store);
 
-        // 常驻条的五组：今日到期 / 本周 / 以后到期 / 待安排（无期限）/ 逾期
+        // 常驻条的五组：今日到期 / 本周 / 以后到期 / 待安排（仅起始）/ 逾期
         List<TaskItem> SidebarGroups() => new[] { viewModel.Today, viewModel.ThisWeek, viewModel.Later, viewModel.Recent, viewModel.Overdue }
             .SelectMany(g => g)
             .ToList();
@@ -312,6 +383,8 @@ public sealed class ViewModelAndReminderTests
         Assert.Contains(viewModel.Later, t => t.Title == "一个月后");
         Assert.Contains(viewModel.Later, t => t.Title == "有结束无时间");
         Assert.Contains(viewModel.Recent, t => t.Title == "无期限");
+        Assert.Contains(viewModel.Recent, t => t.Title == "仅起始本周");
+        Assert.Contains(viewModel.Recent, t => t.Title == "仅起始以后");
         Assert.Contains(viewModel.Overdue, t => t.Title == "已逾期");
         Assert.DoesNotContain(shown, t => t.Title == "早就做完的");
         Assert.Contains(viewModel.Done, t => t.Title == "早就做完的");

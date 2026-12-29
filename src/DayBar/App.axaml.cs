@@ -154,7 +154,8 @@ public partial class App : Application
                     catch (Exception ex) { Log.Err("Quit", ex); }
                     desktop.Shutdown();
                 };
-                vm.RevealMain = () => RevealMain("日历");
+                vm.RevealMain = () => RevealMain("概览");
+                vm.RevealCalendar = () => RevealMain("日历");
                 vm.RevealSettings = () => RevealMain("设置");
 
                 // 快速录入窗：全局热键 / 托盘入口共用；单实例，关闭后置空。
@@ -172,6 +173,8 @@ public partial class App : Application
                     }
                     catch (Exception ex) { Log.Err("QuickAdd", ex); }
                 }
+
+                vm.RevealQuickAdd = () => OpenQuickAdd();
 
                 // 全局热键 Ctrl+Alt+D
                 GlobalKeyHook? hotkey = null;
@@ -218,7 +221,9 @@ public partial class App : Application
                     {
                         var trayMenu = new NativeMenu();
                         var openItem = new NativeMenuItem("打开工作台");
-                        openItem.Click += (_, _) => RevealMain("日历");
+                        openItem.Click += (_, _) => RevealMain("概览");
+                        var calendarItem = new NativeMenuItem("打开日历");
+                        calendarItem.Click += (_, _) => RevealMain("日历");
                         var showBar = new NativeMenuItem("启用桌面常驻");
                         showBar.Click += (_, _) => bar?.BarShow();
                         var quickItem = new NativeMenuItem("快速录入");
@@ -226,6 +231,7 @@ public partial class App : Application
                         var quitItem = new NativeMenuItem("退出 DayBar");
                         quitItem.Click += (_, _) => vm.Quit?.Invoke();
                         trayMenu.Add(openItem);
+                        trayMenu.Add(calendarItem);
                         trayMenu.Add(quickItem);
                         trayMenu.Add(showBar);
                         trayMenu.Add(new NativeMenuItemSeparator());

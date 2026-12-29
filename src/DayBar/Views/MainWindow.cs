@@ -50,18 +50,18 @@ public class MainWindow : Window
     /// <summary>导航项（顺序与 macOS NavSection 一致）。</summary>
     private static readonly (string Key, string Icon)[] NavItems =
     {
+        ("概览", "概览"),
         ("日历", "日历"),
         ("甘特图", "甘特"),
         ("全部任务", "列表"),
         ("已完成", "已完成"),
-        ("回顾与总结", "饼图"),
         ("设置", "设置"),
     };
 
     public MainWindow(MainViewModel vm)
     {
         _vm = vm;
-        _current = Normalize(Environment.GetEnvironmentVariable("DAYBAR_VIEW")) ?? "日历";
+        _current = Normalize(Environment.GetEnvironmentVariable("DAYBAR_VIEW")) ?? "概览";
         vm.Settings.Apply();
         Title = "DayBar 桌面日历";
         Width = 1180;
@@ -159,7 +159,8 @@ public class MainWindow : Window
         "甘特" or "甘特图" or "gantt" => "甘特图",
         "全部" or "全部任务" or "all" => "全部任务",
         "已完成" or "done" => "已完成",
-        "回顾" or "回顾与总结" or "review" => "回顾与总结",
+        "概览" or "overview" => "概览",
+        "回顾" or "回顾与总结" or "review" => "概览",
         "设置" or "settings" => "设置",
         _ => null,
     };
@@ -403,7 +404,7 @@ public class MainWindow : Window
         "甘特图" => GanttPage.Build(_ctx),
         "全部任务" => TasksPage.Build(_ctx),
         "已完成" => DonePage.Build(_ctx),
-        "回顾与总结" => ReviewPage.Build(_ctx),
+        "概览" => OverviewPage.Build(_ctx),
         "设置" => BuildSettings(settingsOffset),
         _ => CalendarPage.Build(_ctx),
     };

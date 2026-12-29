@@ -20,6 +20,10 @@ public class MainViewModel
     public Action? RevealMain { get; set; }
     /// <summary>唤起工作台并切到设置页；常驻条右键菜单用，避免依赖 MainWindow 实例。</summary>
     public Action? RevealSettings { get; set; }
+    /// <summary>唤起工作台并切到日历视图；常驻条右键菜单用。</summary>
+    public Action? RevealCalendar { get; set; }
+    /// <summary>打开快速录入窗；常驻条右键菜单用。</summary>
+    public Action? RevealQuickAdd { get; set; }
 
     /// <summary>4.0 云同步服务（App 启动时注入；未登录时停在 Disabled 不产生流量）。</summary>
     public SyncService? Sync { get; set; }
@@ -92,15 +96,16 @@ public class MainViewModel
     private void Seed()
     {
         var today = DateTime.Today;
+        var now = DateTime.Now;
         var items = new[]
         {
             new TaskItem { Title = "确认 Q4 预算表（财务复核）", Category = "工作", Priority = 0, HasDeadline = true, DueAt = today.AddHours(21), Project = "预算" },
             new TaskItem { Title = "评审会：新版本交互稿", Category = "工作", Priority = 0, HasDeadline = true, DueAt = today.AddHours(19), Project = "交互" },
             new TaskItem { Title = "回复客户合同条款", Category = "工作", Priority = 1, HasDeadline = true, DueAt = today.AddDays(1).AddHours(10), Project = "合同" },
-            new TaskItem { Title = "整理本周工作小结", Category = "工作", Priority = 1, HasDeadline = false, SoftDue = today.AddDays(3) },
-            new TaskItem { Title = "学习 Avalonia 布局系统", Category = "学习", Priority = 1, HasDeadline = false },
+            new TaskItem { Title = "整理本周工作小结", Category = "工作", Priority = 1, HasDeadline = false, StartAt = now },
+            new TaskItem { Title = "学习 Avalonia 布局系统", Category = "学习", Priority = 1, HasDeadline = false, StartAt = now },
             new TaskItem { Title = "预约体检", Category = "生活", Priority = 2, HasDeadline = true, DueAt = today.AddDays(2).AddHours(9) },
-            new TaskItem { Title = "采购办公用品", Category = "生活", Priority = 2, HasDeadline = false },
+            new TaskItem { Title = "采购办公用品", Category = "生活", Priority = 2, HasDeadline = false, StartAt = now },
         };
         foreach (var t in items)
         {
@@ -200,8 +205,7 @@ public class MainViewModel
         !t.IsOverdue && t.HasDeadline && t.DueAt.HasValue && t.DueAt.Value.Date == DateTime.Today);
 
     public IEnumerable<TaskItem> ThisWeek => Pending.Where(t =>
-        (t.HasDeadline && t.DueAt.HasValue && t.DueAt.Value.Date > DateTime.Today && t.DueAt.Value.Date <= DateTime.Today.AddDays(7))
-        || (!t.HasDeadline && t.SoftDue.HasValue && t.SoftDue.Value.Date <= DateTime.Today.AddDays(7)));
+        t.HasDeadline && t.DueAt.HasValue && t.DueAt.Value.Date > DateTime.Today && t.DueAt.Value.Date <= DateTime.Today.AddDays(7));
 
     /// <summary>
     /// 以后到期：有结束时间、且在 7 天之后（或压根没填结束时间）。
@@ -211,7 +215,8 @@ public class MainViewModel
         t.HasDeadline && (!t.DueAt.HasValue || t.DueAt.Value.Date > DateTime.Today.AddDays(7)))
         .OrderBy(t => t.DueAt);
 
-    public IEnumerable<TaskItem> Recent => Pending.Where(t => !t.HasDeadline && !(t.SoftDue.HasValue && t.SoftDue.Value.Date <= DateTime.Today.AddDays(7))).OrderBy(t => t.SoftDue);
+    /// <summary>待安排：仅起始（无截止）的任务，按起始时间排。</summary>
+    public IEnumerable<TaskItem> Recent => Pending.Where(t => !t.HasDeadline).OrderBy(t => t.StartAt ?? t.CreatedAt);
 
     /// <summary>已完成：最近完成的排最前（没有完成时刻的老数据退回按创建时间）。</summary>
     public IEnumerable<TaskItem> Done => Tasks.Where(t => t.IsDone)

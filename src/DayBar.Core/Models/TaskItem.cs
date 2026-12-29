@@ -19,10 +19,14 @@ public class TaskItem : INotifyPropertyChanged
     public int Priority { get; set; } = 1;          // 0 高 / 1 中 / 2 低
     public string? Project { get; set; }
 
-    public bool HasDeadline { get; set; }           // false = 最近完成即可
+    public bool HasDeadline { get; set; }           // true = 起始+截止；false = 仅起始（每日 9:00 提醒）
     public DateTime? StartAt { get; set; }          // 起始时间（新建时默认=创建时间）
-    public DateTime? DueAt { get; set; }            // 结束时间
-    public DateTime? SoftDue { get; set; }          // 软期限（本周内）
+    public DateTime? DueAt { get; set; }            // 结束时间（仅 HasDeadline=true 时使用）
+    /// <summary>
+    /// 软期限：已弃用，仅为兼容旧数据与同步协议保留，不再读写。
+    /// 没有截止时间的任务改为「仅起始」，不再用软期限。
+    /// </summary>
+    public DateTime? SoftDue { get; set; }
     public string? RepeatRule { get; set; }
 
     public bool IsDone
@@ -100,10 +104,10 @@ public class TaskItem : INotifyPropertyChanged
     public bool IsOverdue => !IsDone && HasDeadline && DueAt.HasValue && DueAt.Value < DateTime.Now;
 
     /// <summary>任务条起点：优先用起始时间；没有起始时间时退化为结束日期，表示单日任务。</summary>
-    public DateTime? BarFrom => StartAt ?? (HasDeadline ? DueAt : SoftDue);
+    public DateTime? BarFrom => StartAt ?? DueAt;
 
-    /// <summary>任务条终点。</summary>
-    public DateTime? BarTo => HasDeadline ? DueAt : (SoftDue ?? StartAt);
+    /// <summary>任务条终点：有截止时间到截止时间；仅起始任务就是起始时间本身（单点）。</summary>
+    public DateTime? BarTo => HasDeadline ? DueAt : StartAt;
 
     public string StatusText => IsDone ? "已完成" : IsOverdue ? "已逾期" : "待办";
 
@@ -125,7 +129,7 @@ public class TaskItem : INotifyPropertyChanged
             if (BarFrom == null && BarTo == null)
                 return "无期限";
             if (!HasDeadline)
-                return SoftDue.HasValue ? "软期限 · " + SoftDue.Value.ToString("M月d日 HH:mm") : "无期限";
+                return StartAt.HasValue ? "起始 · " + StartAt.Value.ToString("M月d日 HH:mm") : "无期限";
             if (StartAt.HasValue && DueAt.HasValue && StartAt.Value.Date < DueAt.Value.Date)
                 return $"{StartAt.Value:M月d日} → {DueAt.Value:M月d日 HH:mm}";
             if (DueAt.HasValue)

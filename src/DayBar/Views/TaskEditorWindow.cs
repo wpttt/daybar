@@ -20,7 +20,7 @@ namespace DayBar.Views;
 ///
 /// 行为保持 Windows 端既有语义（mac 版没有的也不能丢）：
 /// 草稿提交（全部校验通过才写回共享对象）、严格日期/时间解析、
-/// 结束早于起始 / 软期限早于起始阻止保存、删除任务的异常对话框。
+/// 结束早于起始阻止保存、删除任务的异常对话框。
 /// </summary>
 public class TaskEditorWindow : Window
 {
@@ -34,7 +34,6 @@ public class TaskEditorWindow : Window
     private readonly TextBox _startTime;
     private readonly TextBox _dueDate;
     private readonly TextBox _dueTime;
-    private readonly TextBox _softDate;
     private readonly TextBox _subInput;
     private readonly StackPanel _subList;
     private readonly Border _subBox;
@@ -44,15 +43,12 @@ public class TaskEditorWindow : Window
     private ContentControl _categoryHost = new();
     private ContentControl _priorityHost = new();
     private ContentControl _modeHost = new();
-    private ContentControl _softHost = new();
     private Control _dueRow = new StackPanel();
-    private Control _softRow = new StackPanel();
 
     private readonly List<Subtask> _subs = new();
     private string _category = "工作";
     private int _priority = 1;
     private bool _hasDeadline;
-    private bool _softOn;
     private bool _saved;
 
     public TaskEditorWindow(MainViewModel vm, TaskItem? task, DateTime? date)
@@ -123,14 +119,12 @@ public class TaskEditorWindow : Window
 
         _startDate = DateBox(startDefault.ToString("yyyy-MM-dd"), "yyyy-MM-dd");
         _startTime = DateBox(startDefault.ToString("HH:mm"), "09:00");
-        // mac：结束默认 = 起始次日 18:00；软期限默认 = 今天 +3 天。
+        // mac：结束默认 = 起始次日 18:00。
         _dueDate = DateBox(startDefault.Date.AddDays(1).ToString("yyyy-MM-dd"), "选择日期");
         _dueTime = DateBox("18:00", "18:00");
-        _softDate = DateBox(DateTime.Today.AddDays(3).ToString("yyyy-MM-dd"), "选择日期");
 
-        // 新建默认「最近完成即可（无期限）」，与 mac 一致；编辑时由 Fill() 覆盖。
+        // 新建默认「仅起始时间（每日 9:00 提醒）」，与 mac 一致；编辑时由 Fill() 覆盖。
         _hasDeadline = false;
-        _softOn = false;
         _category = Palette.Categories.Length > 0 ? Palette.Categories[0] : "工作";
         _priority = 1;
 
@@ -350,10 +344,6 @@ public class TaskEditorWindow : Window
         _dueRow.IsVisible = _hasDeadline;
         sp.Children.Add(_dueRow);
 
-        _softRow = Row("软期限", BuildSoftRow());
-        _softRow.IsVisible = !_hasDeadline;
-        sp.Children.Add(_softRow);
-
         return sp;
     }
 
@@ -362,7 +352,7 @@ public class TaskEditorWindow : Window
         var seg = Kit.Segmented(new (string, bool, Action, string?)[]
         {
             ("设定结束时间", _hasDeadline, () => SetMode(true), null),
-            ("最近完成即可（无期限）", !_hasDeadline, () => SetMode(false), null),
+            ("仅起始时间（每日 9:00 提醒）", !_hasDeadline, () => SetMode(false), null),
         });
         seg.Width = Palette.F(320);
         return seg;
@@ -375,7 +365,6 @@ public class TaskEditorWindow : Window
         _hasDeadline = hasDeadline;
         _modeHost.Content = BuildModeSegmented();
         _dueRow.IsVisible = _hasDeadline;
-        _softRow.IsVisible = !_hasDeadline;
         // 切回「设定结束时间」时若结束为空，按 mac 规格补上「起始次日 18:00」。
         if (_hasDeadline && string.IsNullOrWhiteSpace(_dueDate.Text) && string.IsNullOrWhiteSpace(_dueTime.Text))
             ApplyQuickDue(1);
@@ -425,36 +414,6 @@ public class TaskEditorWindow : Window
         var baseDay = TaskEditorParse.TryDate(_startDate.Text, out var sd0) ? sd0.Date : DateTime.Today;
         _dueDate.Text = baseDay.AddDays(days).ToString("yyyy-MM-dd");
         _dueTime.Text = "18:00";
-    }
-
-    private Control BuildSoftRow()
-    {
-        var sp = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = Palette.F(10),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        _softHost = new ContentControl { Content = BuildSoftSwitch(), VerticalAlignment = VerticalAlignment.Center };
-        sp.Children.Add(_softHost);
-        sp.Children.Add(Kit.Text("设软期限（仅轻提示）", 11.5, Palette.Text2));
-        sp.Children.Add(_softDate);
-        sp.Children.Add(PopHost(_softDate, null, null));
-        ApplySoftState();
-        return sp;
-    }
-
-    private Control BuildSoftSwitch() => Kit.Switch(_softOn, on =>
-    {
-        _softOn = on;
-        _softHost.Content = BuildSoftSwitch();
-        ApplySoftState();
-    });
-
-    private void ApplySoftState()
-    {
-        _softDate.IsEnabled = _softOn;
-        _softDate.Opacity = _softOn ? 1 : 0.45;
     }
 
     private Control BuildSubtaskSection()
@@ -569,14 +528,7 @@ public class TaskEditorWindow : Window
             _dueTime.Text = t.DueAt.Value.ToString("HH:mm");
         }
 
-        _softOn = !t.HasDeadline && t.SoftDue.HasValue;
-        if (t.SoftDue.HasValue)
-            _softDate.Text = t.SoftDue.Value.ToString("yyyy-MM-dd");
-        _softHost.Content = BuildSoftSwitch();
-        ApplySoftState();
-
         _dueRow.IsVisible = _hasDeadline;
-        _softRow.IsVisible = !_hasDeadline;
 
         _subs.Clear();
         foreach (var s in t.Subtasks)
@@ -692,22 +644,7 @@ public class TaskEditorWindow : Window
         else
         {
             t.DueAt = null;
-            if (_softOn)
-            {
-                if (!TaskEditorParse.TryDate(_softDate.Text, out var sd3))
-                {
-                    Fail("软期限格式不对，应写成 2026-12-08。", _softDate);
-                    return;
-                }
-                if (sd3.Date < t.StartAt.Value.Date)
-                {
-                    Fail("软期限不能早于起始日期。", _softDate);
-                    return;
-                }
-                t.SoftDue = sd3.Date;
-            }
-            else
-                t.SoftDue = null;
+            t.SoftDue = null;
         }
 
         _error.Text = "";

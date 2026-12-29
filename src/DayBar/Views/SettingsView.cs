@@ -101,8 +101,7 @@ public static class SettingsView
             colorRow.Children.Add(ColorSwatch(vm, i));
         body.Children.Add(colorRow);
 
-        return Card("外观", "主题、字号和字体颜色，改完立即生效。", body,
-            info: "外观设置只存在这台电脑上，登录云同步也不会带走。");
+        return Card("外观", null, body);
     }
 
     /// <summary>字体颜色色块：26 圆 + 选中 3px accent 描边 / 未选中 1px line 描边。</summary>
@@ -144,7 +143,7 @@ public static class SettingsView
 
     private static Control SidebarCard(MainViewModel vm)
     {
-        var body = new StackPanel { Spacing = Palette.F(10) };
+        var body = new StackPanel { Spacing = Palette.F(6) };
 
         var gapVal = Kit.Text($"{vm.Settings.SidebarRowGap:0}", 12, Palette.Accent, FontWeight.SemiBold);
         var gap = new Slider
@@ -201,8 +200,7 @@ public static class SettingsView
             blurVal.Text = $"{vm.Settings.SidebarBlur:0}";
         };
         WireSlider(vm, blur);
-        body.Children.Add(SliderRow("模糊度", blur, blurVal,
-            "建议 40～70。深色壁纸配亮底、浅色壁纸配暗底，文字最清楚。"));
+        body.Children.Add(SliderRow("模糊度", blur, blurVal));
 
         var tintRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(8) };
         tintRow.Children.Add(Label("底色"));
@@ -215,10 +213,9 @@ public static class SettingsView
         {
             vm.Settings.SidebarLocked = on;
             vm.SaveSettings();
-        }, "解锁后可以拖顶栏移动、拖右下角改大小，点左下角的小锁也能切换。常驻条压在桌面最底层，不会盖住其他窗口。"));
+        }));
 
-        return Card("常驻条", "贴在桌面上的任务条。", body,
-            info: "这里的设置只影响常驻条，工作台主题不变。");
+        return Card("常驻条", null, body);
     }
 
     // ── 提醒与日历共享 ──────────────────────────────────────────────────
@@ -231,7 +228,7 @@ public static class SettingsView
         {
             vm.Settings.RemindEnabled = on;
             vm.SaveSettings();
-        }, "没有结束时间的任务提前 15 分钟提醒一次。有结束时间的提前 1 天、1 小时、15 分钟、到期各提醒一次，过期后每小时再提醒一次，共 5 次。"));
+        }, "仅起始时间的任务：每天 9:00 提醒一次，直到完成（当天 9:00 后创建从次日 9:00 开始）。设定结束时间的任务：提前 1 天、1 小时、15 分钟、到期各提醒一次；逾期后每小时再提醒一次，共 5 次。"));
         body.Children.Add(SwitchRow("开机自动启动", Startup.IsEnabled, on =>
         {
             // 写注册表失败时重建设置页，让开关回到真实状态。
@@ -242,12 +239,12 @@ public static class SettingsView
         var icsHint = Hint();
         var backupHint = Hint();
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(10) };
-        buttons.Children.Add(WithInfo(
-            Kit.AsyncButton("导出日历 .ics", () => ExportIcsAsync(vm, anchor, icsHint), Kit.BtnKind.Normal, 11.5, 14, 5, 7),
-            "Outlook：文件 → 打开 → 导入 .ics。想双向同步就订阅这个文件，之后重新导出覆盖即可。"));
-        buttons.Children.Add(WithInfo(
-            Kit.Button("备份数据", () => Backup(vm, backupHint), Kit.BtnKind.Normal, 11.5, 14, 5, 7),
-            "备份写在数据目录里。恢复时先退出 DayBar，用备份文件覆盖 daybar.db 再打开。"));
+        var icsButton = Kit.AsyncButton("导出日历 .ics", () => ExportIcsAsync(vm, anchor, icsHint), Kit.BtnKind.Normal, 11.5, 14, 5, 7);
+        AttachTip(icsButton, "Outlook：文件 → 打开 → 导入 .ics。想双向同步就订阅这个文件，之后重新导出覆盖即可。");
+        buttons.Children.Add(icsButton);
+        var backupButton = Kit.Button("备份数据", () => Backup(vm, backupHint), Kit.BtnKind.Normal, 11.5, 14, 5, 7);
+        AttachTip(backupButton, "备份写在数据目录里。恢复时先退出 DayBar，用备份文件覆盖 daybar.db 再打开。");
+        buttons.Children.Add(backupButton);
         buttons.Children.Add(Kit.Button("打开数据目录", () => OpenDataDir(vm), Kit.BtnKind.Normal, 11.5, 14, 5, 7));
         body.Children.Add(buttons);
         body.Children.Add(icsHint);
@@ -501,8 +498,22 @@ public static class SettingsView
         return panel;
     }
 
-    /// <summary>小 i 图标：解释性文字收进悬停提示，面板上只留操作项。</summary>
+    /// <summary>小问号图标：解释性文字收进悬停提示，面板上只留操作项。</summary>
     private static Control Info(string text)
+    {
+        var b = new Border
+        {
+            Child = Ui.Icon("信息", Palette.Text3, 10, 1.5),
+            Padding = new Thickness(Palette.F(3)),
+            Background = Brushes.Transparent,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        AttachTip(b, text);
+        return b;
+    }
+
+    /// <summary>把解释文字直接挂到控件本身的悬停提示上（按钮旁不再放小图标）。</summary>
+    private static void AttachTip(Control control, string text)
     {
         var tip = new TextBlock
         {
@@ -511,28 +522,7 @@ public static class SettingsView
             MaxWidth = Palette.F(300),
             FontSize = Palette.F(11.5),
         };
-        var b = new Border
-        {
-            Child = Ui.Icon("信息", Palette.Text3, 10, 1.5),
-            Padding = new Thickness(Palette.F(3)),
-            Background = Brushes.Transparent,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        ToolTip.SetTip(b, tip);
-        return b;
-    }
-
-    private static Control WithInfo(Control control, string info)
-    {
-        var row = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = Palette.F(2),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        row.Children.Add(control);
-        row.Children.Add(Info(info));
-        return row;
+        ToolTip.SetTip(control, tip);
     }
 
     /// <summary>表单标签列：11pt text3，宽 72（macOS 的 frame(width:72)）。</summary>
