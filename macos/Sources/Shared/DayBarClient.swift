@@ -610,7 +610,7 @@ final class DayBarClient: ObservableObject {
 
     /// 拉取汇总统计（已完成页 / 菜单栏计数）+ 回顾页的时段统计。
     ///
-    /// 规则在 Core 的 TaskStats 里。以前这段散在 Swift 的 ReviewView /
+    /// 规则在 Core 的 TaskStats 里。以前这段散在 Swift 的 OverviewView /
     /// WorkbenchView / MenuTaskList 里，而且都写在 body 里，每次重绘都重算一遍。
     func reloadStats() async {
         do {
