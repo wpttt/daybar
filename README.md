@@ -22,8 +22,7 @@
 - 数据存在本机，离线可用；要多设备同步，自己部署一个 Cloudflare Worker 就行。
 
 <p align="center">
-  <img src="docs/mockups/live/v411-calendar.png" alt="工作台" width=700>
-  <br>截图为示例数据
+  <img src="docs/mockups/live/overview-0.2.0.png" alt="工作台" width=720>
 </p>
 
 ## 功能
