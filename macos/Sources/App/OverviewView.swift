@@ -56,6 +56,7 @@ struct OverviewView: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Palette.bg)
     }
 
@@ -608,7 +609,7 @@ private struct YearHeatmap: View {
             let textWidth = label.measure(in: size).width
             if x < lastRight + 4 { continue }
             if x + textWidth > size.width { continue }
-            ctx.draw(label, at: CGPoint(x: x, y: 4), anchor: .leading)
+            ctx.draw(label, at: CGPoint(x: x, y: 5), anchor: .leading)
             lastRight = x + textWidth
         }
 
