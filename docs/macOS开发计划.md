@@ -556,7 +556,30 @@ swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 -o /tmp
 
 ## 6. 4.2.0 升级计划（macOS）
 
-> 对应 Windows / Core 的 4.2.0 改动。**macOS 端本次未改 Swift 代码**，以下清单供在 Mac 上直接照做。
+> 对应 Windows / Core 的 4.2.0 改动。**已于 2026-12-29 在 Mac 上实施完毕**（分支 `feat/macos-420-align`）：
+> 必做项（6.3）与概览页对齐（6.4）都已做完，版本号提到 4.2.0。
+> 下面这份清单保留作实施记录与口径依据。
+
+### 6.0 实施结果（2026-12-29）
+
+| 项 | 状态 | 落点 |
+|---|---|---|
+| 6.3 必做项（编辑器 / 菜单栏 / 全部任务 / 快速录入 / 悬停文案 / 导航改名 / 提醒文案） | ✅ 已完成 | `macos/Sources/App/*`、`macos/Sources/Shared/Models.swift` |
+| 6.4 概览页（热力图 / 三面板 / KPI 联动 / 默认视图） | ✅ 已完成 | 新增 `macos/Sources/App/OverviewView.swift`（原 `ReviewView.swift` 已删除） |
+| 概览数据来源 | ✅ 新增 `tasks.overview` IPC 命令（只增不改） | `src/DayBar.Agent/Commands.cs`、`src/DayBar.Agent/Ipc.cs`、`docs/IPC契约.md` 4.4.1 |
+| 版本号 4.1.5 → 4.2.0 | ✅ | `macos/build.sh`、`docs/使用说明.md` |
+
+实施中与本清单的两处偏差（都已按 Windows 端实际行为对齐）：
+
+1. **分段选择器文案**用「仅起始时间（每日 9:00 提醒）」而不是「每日 09:00 提醒」——
+   Windows 端 `TaskEditorWindow` 就是「9:00」，两端字面一致更重要。
+2. **新建任务的默认起始时间**保留「今天 09:00；若已过则往后取整到 15 分钟」——
+   这正是 Windows 端 `TaskEditorWindow` 的算法（不是清单里建议的「统一成今天 09:00」）。
+
+本机验证：`dotnet test` 108 项全绿、`swiftc -typecheck`（App/Shared、Widget、Tools）零错误、
+`bash macos/build.sh artifacts/macos` 产出 18 MB 的 `.app` 且 `codesign --verify` 通过；
+真正的分发包仍由 CI（`macos-15` runner，SDK 15.5）出——本机只有 SDK 27.2，
+用它编出来的包引用了 macOS 14/15/16 上不存在的符号，发不出去。
 
 ### 6.1 目标与原则
 
@@ -576,7 +599,7 @@ swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 -o /tmp
   - `QuickParse` 无日期时生成仅起始任务（`Start = 今天 09:00`，`HasDeadline = false`）；
   - 新增 `OverviewStats.Build(IEnumerable<TaskItem> tasks, DateTime today, int rangeDays)`，返回 `Done` / `Overdue` / `Pending` 三个列表与 `YearHeat` 全年每日计数（按任务覆盖日计数，含已完成；仅起始只计 `StartAt` 当天）。
 - **Windows 端已升级**：导航「回顾与总结」改名「概览」并设为默认视图；概览页顶部全年日历热力图、7/30 天完成柱状图改造、时间分布与项目统计宽屏并排、三面板任务明细、KPI 可点击定位且数字 = 面板条数；甘特图悬停与日历一致。
-- **macOS 端本次未改**：`macos/Sources/App/*.swift` 仍是 4.1.5 形态（`TaskEditorView` 仍有软期限 UI、`WorkbenchView` 导航仍叫「回顾与总结」、`ReviewView` 仍用 `TaskStatsDTO`）。
+- **macOS 端**：✅ 已于 2026-12-29 对齐（见 6.0）。下述「本次未改」的描述是实施前的状态快照。
 - **影响方式**：`daybar-agent` 引用 `DayBar.Core`，Core 的新行为会立即作用到 macOS 的 agent / APP（分组、提醒、日历、甘特、quickParse），而 Swift UI 还按旧假设展示。因此必须按下面清单把 UI 对齐，否则会出现「有软期限开关但保存后无效」「无期限文案与实际仅起始不一致」等问题。
 
 ### 6.3 变更清单（按文件）
@@ -639,7 +662,7 @@ swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 -o /tmp
 - **`SettingsView.swift` 提醒卡**：检查文案是否只提「到期提醒」，补成「到期提醒 + 仅起始任务每日 09:00 提醒」，与 4.2.0 行为一致；`postTest()` 不需要改。
 - **不建议在 Swift 侧重写 Stage 计算**：Core 已实现且 Windows 端已验证，Swift 再算一遍容易出现「宽限 15 小时 / StageDailyBase=100 / 每日 09:00 边界」不一致。若未来要在无 agent 场景下本地判定，必须对齐 `GraceFor` 与 `StageDailyBase` 并补单测，当前不做。
 
-### 6.4 概览页（可选，用户自行决定）
+### 6.4 概览页（✅ 已完成，2026-12-29）
 
 > 以下为 macOS 概览页与 Windows 4.2.0 对齐的建议，可在必做项完成、构建通过后单独排期；不改也不影响 Core 正确性。
 
@@ -743,7 +766,7 @@ swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 -typech
 
 - **`SoftDue` 协议字段保留**：Core 与同步协议仍保留 `softDue` 字段以兼容旧数据与老客户端；新保存任务写 `null`，但不要从 DTO / 数据库 / 同步 JSON 中删除该字段，否则老版本或跨端同步会丢字段。
 - **`TaskStats` 旧口径 vs 新 `OverviewStats`**：`tasks.stats`（`TaskStatsDTO`）语义未变，macOS 的 `ReviewView`、菜单栏计数、已完成页仍用它；新 `OverviewStats` 目前只在 Core 与 Windows 概览页使用，尚未暴露为 IPC。对齐 macOS 概览页时**只增不改**（新增命令/DTO），不要改 `tasks.stats` 的既有字段含义。
-- **macOS `ReviewView` 暂未改**：本次不要求 macOS 概览页对齐；在必做项完成前，macOS 概览页仍是旧「回顾与总结」+ `TaskStatsDTO`，这是预期状态，不要误报为回归。
+- **macOS 概览页已改**：`ReviewView.swift` 已改名 `OverviewView.swift` 并重写（热力图 / 三面板 / KPI 定位 / 默认视图）。数据走新增的 `tasks.overview` 命令（`OverviewDTO`），`tasks.stats` 的语义一个字没动——「已完成」页与菜单栏计数照旧用它。
 - **Core 变更先于 macOS UI 生效**：`daybar-agent` 重新编译后会立刻按新规则分组 / 提醒 / 计算日历与甘特，而旧 Swift UI 仍可能展示软期限或「无期限」。因此**必须按必做项把 UI 一起改掉**再发 macOS 包；只更新 agent 不发新 App 会造成界面与行为不一致。
 - **旧数据兼容**：已有 `hasDeadline=false` 且带 `softDue` 的旧任务，Core 已忽略 `softDue`；UI 不应再读取或展示它。`hasDeadline=false` 但 `StartAt` 为空的老数据，`TaskItem.RangeText` 会显示「无期限」，属于兼容兜底。
 - **提醒档位**：仅起始任务使用 `TaskReminder.StageDailyBase = 100` 起的独立档位，每天 09:00 一次，错过整天不补发（宽限 15 小时）；不要把它和截止提醒档位混算。

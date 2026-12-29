@@ -1,7 +1,10 @@
 import SwiftUI
 
 // 任务编辑器 —— 与 Windows 端 Views/TaskEditorWindow.cs 对齐：
-// 标题/备注/分类/优先级/项目 + 「设定结束时间 / 最近完成即可」两种模式 + 子任务。
+// 标题/备注/分类/优先级/项目 + 「设定结束时间 / 仅起始时间」两种模式 + 子任务。
+//
+// 4.2.0：软期限已下线。没截止时间的任务统一叫「仅起始」——
+// 只有起始时间，每天 09:00 提醒一次直到完成（判定在 Core 的 TaskReminder 里）。
 //
 // 只负责把表单值组装成 TaskDTO 交给外层（新建时 id = 0、uid = ""），
 // 真正的 add/update 由调用方决定，便于复用同一个编辑器。
@@ -29,12 +32,10 @@ struct TaskEditorView: View {
     @State private var category = ""
     @State private var priority = 1
     @State private var project = ""
-    /// true = 设定结束时间；false = 最近完成即可（无期限）
+    /// true = 设定结束时间；false = 仅起始时间（每天 09:00 提醒一次直到完成）
     @State private var hasDeadline = false
     @State private var start = Date()
     @State private var due = Date()
-    @State private var softOn = false
-    @State private var softDate = Date()
     @State private var subtasks: [SubtaskDTO] = []
     @State private var newSubtask = ""
     @State private var errorText = ""
@@ -47,7 +48,7 @@ struct TaskEditorView: View {
     /// 新建任务时的默认分类：分类表里的第一个（agent 没连上时为空串）。
     private static var defaultCategory: String { DayBarMeta.shared.categories.first ?? "" }
 
-    /// 标签列宽度：够放「优先级」「软期限」「子任务」三个字（11pt × 3 ≈ 33pt），
+    /// 标签列宽度：够放「优先级」「起始」「子任务」三个字（11pt × 3 ≈ 33pt），
     /// 字体放大到 1.1 也不会被截断。
     private let labelColumnWidth: CGFloat = 44
 
@@ -200,24 +201,31 @@ struct TaskEditorView: View {
         .focusEffectDisabled()
     }
 
+    /// 期限区（4.2.0）：两种模式。
+    ///
+    ///   · 设定结束时间 —— 起始 + 结束，走「提前 1 天 / 1 小时 / 15 分钟 / 到期 / 逾期」提醒；
+    ///   · 仅起始时间 —— 只有起始，每天 09:00 提醒一次直到完成。
+    ///
+    /// 起始行两种模式都显示（仅起始任务的 StartAt 是必填的，Windows 端也是这么做的）。
     private var deadlineSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             row("期限") {
                 Picker("", selection: $hasDeadline) {
                     Text("设定结束时间").tag(true)
-                    Text("最近完成即可（无期限）").tag(false)
+                    Text("仅起始时间（每日 9:00 提醒）").tag(false)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .frame(width: 320)
             }
 
+            row("起始") {
+                DatePicker("", selection: $start, displayedComponents: [.date, .hourAndMinute])
+                    .datePickerStyle(.compact)
+                    .labelsHidden()
+            }
+
             if hasDeadline {
-                row("起始") {
-                    DatePicker("", selection: $start, displayedComponents: [.date, .hourAndMinute])
-                        .datePickerStyle(.compact)
-                        .labelsHidden()
-                }
                 row("结束") {
                     HStack(spacing: 8) {
                         DatePicker("", selection: $due, displayedComponents: [.date, .hourAndMinute])
@@ -230,19 +238,13 @@ struct TaskEditorView: View {
                     }
                 }
             } else {
-                row("软期限") {
-                    HStack(spacing: 10) {
-                        Toggle("设软期限（仅轻提示）", isOn: $softOn)
-                            .toggleStyle(.switch)
-                            .font(Palette.font(11.5))
-                            .foregroundStyle(Palette.text2)
-                        DatePicker("", selection: $softDate, displayedComponents: [.date])
-                            .datePickerStyle(.compact)
-                            .labelsHidden()
-                            .disabled(!softOn)
-                            .opacity(softOn ? 1 : 0.45)
-                        Spacer(minLength: 0)
-                    }
+                // 没有结束时间这一栏了，得让用户知道「仅起始」意味着什么：
+                // 它不是「无期限不管了」，而是每天 09:00 会响一次。
+                row("") {
+                    Text("仅起始：不设结束时间，每天 9:00 提醒一次，直到完成。")
+                        .font(Palette.font(11))
+                        .foregroundStyle(Palette.text3)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -346,19 +348,15 @@ struct TaskEditorView: View {
             hasDeadline = t.hasDeadline
             if let s = t.start { start = s }
             due = t.deadline ?? nextDayAt18(start)
-            if let sf = t.soft {
-                softOn = true
-                softDate = sf
-            } else {
-                softDate = dayAt(18, 0, of: defaultSoftDay)
-            }
+            // 旧数据里的 softDue 一律忽略：Core 4.2.0 起不再读它，
+            // 「没有结束时间」就是「仅起始」，没有第三个状态。
             subtasks = t.subtasks
         } else {
             let s = defaultStart()
             start = s
             due = nextDayAt18(s)
+            // 新建默认「仅起始时间」（与 Windows 端一致）。
             hasDeadline = false
-            softDate = dayAt(18, 0, of: defaultSoftDay)
             // 新建任务：默认选中第一个分类。
             // 不能只靠 @State 初值——视图初始化时 meta 还没从 agent 拉回来，
             // 那时分类表是空的，初值会退成空串，界面上一个分类都不选中。
@@ -369,6 +367,9 @@ struct TaskEditorView: View {
     }
 
     /// 新建默认起始：当天 09:00；若已过去则取「现在往后取整到下一个 15 分钟」。
+    ///
+    /// 与 Windows 端 TaskEditorWindow 的算法一致（那边也是「今天 09:00，
+    /// 过了就往后取整到 15 分钟」），避免两端新建任务的默认时间不一样。
     private func defaultStart() -> Date {
         let cal = Calendar.current
         let base = initialDate ?? Date()
@@ -385,10 +386,6 @@ struct TaskEditorView: View {
             comps.hour = (comps.hour ?? 0) + 1
         }
         return cal.date(from: comps) ?? now
-    }
-
-    private var defaultSoftDay: Date {
-        Calendar.current.date(byAdding: .day, value: 3, to: Date()) ?? Date()
     }
 
     private func nextDayAt18(_ base: Date) -> Date {
@@ -470,17 +467,9 @@ struct TaskEditorView: View {
             t.dueAt = Epoch.ms(due)
             t.softDue = nil
         } else {
+            // 仅起始：没有结束时间，也没有软期限。
             t.dueAt = nil
-            if softOn {
-                let startDay = Calendar.current.startOfDay(for: start)
-                guard softDate >= startDay else {
-                    errorText = "软期限不能早于起始日期。"
-                    return
-                }
-                t.softDue = Epoch.ms(softDate)
-            } else {
-                t.softDue = nil
-            }
+            t.softDue = nil
         }
 
         t.subtasks = subtasks.compactMap { s in

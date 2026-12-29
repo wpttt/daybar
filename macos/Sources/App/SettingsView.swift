@@ -161,7 +161,7 @@ struct SettingsView: View {
                         .toggleStyle(.switch)
                         .font(Palette.font(12))
                         .foregroundStyle(Palette.text2)
-                    InfoTip(text: "没有结束时间的任务提前 15 分钟提醒一次。有结束时间的提前 1 天、1 小时、15 分钟、到期各提醒一次，过期后每小时再提醒一次，共 5 次。")
+                    InfoTip(text: "仅起始时间的任务：每天 9:00 提醒一次，直到完成（当天 9:00 后创建从次日 9:00 开始）。设定结束时间的任务：提前 1 天、1 小时、15 分钟、到期各提醒一次；逾期后每小时再提醒一次，共 5 次。")
                 }
 
                 // 系统通知没授权的话，提醒一条都不会响——必须让用户看见。

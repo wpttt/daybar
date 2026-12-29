@@ -298,7 +298,7 @@ struct GanttChartView: View {
                 }
             }
             .fixedSize()
-            .help("\(b.title)（无截止时间）")
+            .help(TaskTip.text(b.task))
             .contentShape(Rectangle())
             .highPriorityGesture(TapGesture().onEnded { onEditTask(b.task) })
         } else {
@@ -314,7 +314,7 @@ struct GanttChartView: View {
                             .padding(.leading, 6)
                     }
                 }
-                .help(b.title)
+                .help(TaskTip.text(b.task))
                 .contentShape(Rectangle())
                 // 任务条可点击编辑。用 highPriorityGesture 抢在整块画布的拖动手势前面，
                 // 否则点任务条会被当成拖动时间窗。

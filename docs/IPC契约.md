@@ -57,6 +57,7 @@ JSON 属性名是显式 camelCase（`IpcJson.Options` 的 `PropertyNamingPolicy 
 | `tasks.grouped` | `{doneLimit?: int = 20, includeDone?: bool = true}` | `TaskGroupsDTO` |
 | `tasks.sorted` | `{category?: string = "全部", project?: string = "全部", includeDone?: bool = true}` | `TaskListDTO` |
 | `tasks.stats` | `{days?: int}` | `TaskStatsDTO` |
+| `tasks.overview` | `{days?: int}` | `OverviewDTO` |
 | `tasks.calendar` | `{month: "yyyy-MM"}` | `CalendarDTO` |
 | `tasks.gantt` | `{from: long, to: long}` | `GanttDTO` |
 | `tasks.add` | `{task: TaskDTO}` | 新任务 `id` |
@@ -181,7 +182,34 @@ JSON 属性名是显式 camelCase（`IpcJson.Options` 的 `PropertyNamingPolicy 
 - `recentDone`：最近完成的 8 条（只含有完成时刻的）。
 - `rangeDays`：本次统计用的时段（0 = 全部时间）。
 - 规则在 Core 的 `TaskStats`。
-- 4.2.0 说明：`tasks.stats` 仍按上述旧口径返回，供已完成页、菜单栏计数等继续使用；Windows 概览页改用的 `OverviewStats`（已完成 / 逾期 / 待办三列表明细 + 全年热力计数）尚未暴露为 IPC 命令。macOS 对齐概览页时按「只增不改」新增命令，不改本命令语义。
+- 4.2.0 说明：`tasks.stats` 仍按上述旧口径返回，供已完成页、菜单栏计数等继续使用；
+  概览页要的「已完成 / 逾期 / 待办三列表明细 + 全年热力计数」另用 `tasks.overview`（见 4.4.1），
+  本命令语义一个字没动。
+
+### 4.4.1 `tasks.overview` → `OverviewDTO`（4.2.0 新增）
+
+概览页的三面板任务明细与全年任务日历计数。**只增不改**：老客户端不认这个命令也不受影响。
+
+```json
+{
+  "done": [TaskDTO],
+  "overdue": [TaskDTO],
+  "pending": [TaskDTO],
+  "yearHeat": [ { "dayKey": 1733875200000, "count": 3 } ],
+  "rangeDays": 7
+}
+```
+
+- `days`（可选参数）：统计时段（天）。**缺省 7**；`0` = 全部时间；`7` / `30` = 近 N 天（含今天）。
+- `done`：时段内**已完成**的任务，按完成时刻倒序。
+- `overdue`：时段内到期的**逾期**任务（未完成且过了截止时刻），按截止时间升序。
+- `pending`：时段内的**未完成**任务，**含逾期**（同一条可以同时出现在 `overdue` 与 `pending` 里）；
+  排序是「逾期优先 → 时间由近到远 → 优先级 → id」。
+- `yearHeat`：今天所在自然年，每一天上的任务数（按任务覆盖日计数，含已完成；
+  仅起始任务只计起始日当天）。**只含有任务的日子**，按日期升序；
+  `dayKey` 是该自然日零点的 epoch 毫秒（客户端按它当键查表）。
+- `rangeDays`：本次统计用的时段（0 = 全部时间）。
+- 规则在 Core 的 `OverviewStats`（Windows 与 macOS 共用同一份实现）。
 
 ### 4.5 `tasks.calendar` → `CalendarDTO`
 

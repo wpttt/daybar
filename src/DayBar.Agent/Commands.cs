@@ -45,6 +45,7 @@ internal sealed class AgentCore
                 "tasks.grouped" => Ok(TasksGrouped(req)),
                 "tasks.sorted" => Ok(TasksSorted(req)),
                 "tasks.stats" => Ok(TasksStats(req)),
+                "tasks.overview" => Ok(TasksOverview(req)),
                 "tasks.calendar" => Ok(TasksCalendar(req)),
                 "tasks.gantt" => Ok(TasksGantt(req)),
                 "tasks.add" => TasksAdd(req),
@@ -137,6 +138,42 @@ internal sealed class AgentCore
         var includeDone = ReadBool(req, "includeDone", true);
         var tasks = TaskQuery.Sorted(_vm.Tasks, category, includeDone, project);
         return new TaskListDTO { Tasks = tasks.Select(ToDto).ToList() };
+    }
+
+    /// <summary>
+    /// 概览页的三面板任务列表与全年任务日历计数（4.2.0 新增）。
+    ///
+    /// 规则在 Core 的 OverviewStats 里，与 Windows 端概览页同一份实现：
+    ///   · 已完成 = 时段内完成的任务（完成时间倒序）；
+    ///   · 逾期   = 时段内到期的逾期任务（截止时间升序）；
+    ///   · 待办   = 时段内的未完成任务（含逾期，逾期优先）；
+    ///   · 全年热力图 = 按任务覆盖日计数（含已完成，仅起始只计起始日当天）。
+    ///
+    /// args：days = 统计时段（天）。0 = 全部时间；7 / 30 = 近 N 天。缺省 7。
+    ///
+    /// ⚠️ 这是**只增不改**的新命令：tasks.stats 的语义一个字没动，
+    /// 老客户端连上来照样能用。
+    /// </summary>
+    private OverviewDTO TasksOverview(IpcRequest req)
+    {
+        var rangeDays = (int)(ReadLongOrNull(req, "days") ?? 7);
+        var stats = OverviewStats.Build(_vm.Tasks, DateTime.Today, rangeDays);
+        var dto = new OverviewDTO
+        {
+            RangeDays = rangeDays,
+            Done = stats.Done.Select(ToDto).ToList(),
+            Overdue = stats.Overdue.Select(ToDto).ToList(),
+            Pending = stats.Pending.Select(ToDto).ToList(),
+        };
+        foreach (var kv in stats.YearHeat.OrderBy(k => k.Key))
+        {
+            dto.YearHeat.Add(new OverviewHeatDTO
+            {
+                DayKey = LocalDate.DayKey(kv.Key),
+                Count = kv.Value,
+            });
+        }
+        return dto;
     }
 
     /// <summary>

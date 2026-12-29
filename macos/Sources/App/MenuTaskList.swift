@@ -3,11 +3,11 @@ import SwiftUI
 // 菜单栏左键弹出的待办列表。
 //
 // 分组由 agent 计算（tasks.grouped），规则在 Core 的 TaskQuery.Grouped 里，
-// 与小组件快照、Windows 常驻条同一份实现：
+// 与小组件快照、Windows 常驻条同一份实现（4.2.0 口径）：
 //   今日到期 —— 有截止时间、截止日就是今天、且还没过期
-//   本周内   —— 截止日在今天之后 7 天内，或无截止但「最近完成」的软期限在 7 天内
-//   以后到期 —— 有截止时间、且在 7 天之后（或没填具体时刻）
-//   待安排   —— 没有截止时间、软期限也在 7 天之后
+//   本周内   —— 截止日在今天之后 7 天内
+//   以后到期 —— 有截止时间、且在 7 天之后
+//   待安排   —— 仅起始（没有截止时间），按起始时间排
 //   逾期     —— 已过截止时刻（排在最后，与 Windows 常驻条一致）
 // 勾选与打开都走 agent：tasks.toggleDone / 深链 daybar://task/<uid>。
 
@@ -129,10 +129,16 @@ struct MenuTaskList: View {
                         .strikethrough(task.isDone, color: Palette.text3)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    if let due = task.deadline {
+                    // 4.2.0：仅起始的任务没有截止时间，但要让人看得见它的起始时刻，
+                    // 否则菜单栏里这一条只有标题、完全没有时间信息。
+                    if task.hasDeadline, let due = task.deadline {
                         Text(dueText(due, task.isOverdue))
                             .font(Palette.font(9.5))
                             .foregroundStyle(task.isOverdue ? Palette.red : Palette.text3)
+                    } else if let start = task.start {
+                        Text(startText(start))
+                            .font(Palette.font(9.5))
+                            .foregroundStyle(Palette.text3)
                     }
                 }
             }
@@ -224,5 +230,16 @@ struct MenuTaskList: View {
         if cal.isDateInToday(due) { return overdue ? "已过期 \(time)" : time }
         if cal.isDateInTomorrow(due) { return "明天 \(time)" }
         return due.formatted(.dateTime.month(.abbreviated).day())
+    }
+
+    /// 仅起始任务的起始时刻。
+    ///
+    /// 菜单栏只有 225pt 宽，放不下完整句子——末尾一个「起」字就能跟截止时间区分开。
+    private func startText(_ start: Date) -> String {
+        let cal = Calendar.current
+        let time = start.formatted(date: .omitted, time: .shortened)
+        if cal.isDateInToday(start) { return "\(time) 起" }
+        if cal.isDateInTomorrow(start) { return "明天 \(time) 起" }
+        return start.formatted(.dateTime.month(.abbreviated).day()) + " 起"
     }
 }

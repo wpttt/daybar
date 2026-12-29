@@ -163,6 +163,14 @@ final class DayBarClient: ObservableObject {
     @Published private(set) var reviewStats = TaskStatsDTO()
     /// 回顾页当前的统计时段（天）：0 = 全部时间。
     @Published private(set) var reviewRangeDays = 7
+    /// 概览页的三面板任务列表与全年热力图（由 agent 计算，见 tasks.overview）。
+    ///
+    /// 与 tasks.stats 分开：tasks.stats 仍是「已完成页 / 菜单栏计数」的老口径，
+    /// 概览页要的是「已完成 / 逾期 / 待办」三份列表 + 全年每日计数，
+    /// 规则在 Core 的 OverviewStats 里。
+    @Published private(set) var overview = OverviewDTO()
+    /// 概览页当前的统计时段（天）：0 = 全部时间。
+    @Published private(set) var overviewRangeDays = 7
     /// 日历数据（由 agent 按天算好，见 tasks.calendar）。键是「本地自然日零点」的 epoch 毫秒。
     @Published private(set) var calendarDays: [Int64: CalendarDayDTO] = [:]
     /// 日历顶部的统计（待办数、逾期数）。
@@ -602,7 +610,7 @@ final class DayBarClient: ObservableObject {
 
     /// 拉取汇总统计（已完成页 / 菜单栏计数）+ 回顾页的时段统计。
     ///
-    /// 规则在 Core 的 TaskStats 里。以前这段散在 Swift 的 ReviewView /
+    /// 规则在 Core 的 TaskStats 里。以前这段散在 Swift 的 OverviewView /
     /// WorkbenchView / MenuTaskList 里，而且都写在 body 里，每次重绘都重算一遍。
     func reloadStats() async {
         do {
@@ -612,6 +620,7 @@ final class DayBarClient: ObservableObject {
             }
         } catch { lastError = error.localizedDescription }
         await reloadReviewStats(days: reviewRangeDays)
+        await reloadOverview(days: overviewRangeDays)
     }
 
     /// 拉取回顾页的时段统计。
@@ -625,6 +634,30 @@ final class DayBarClient: ObservableObject {
                 reviewStats = s
             }
         } catch { lastError = error.localizedDescription }
+    }
+
+    /// 拉取概览页的三面板任务列表与全年热力图。
+    ///
+    /// 规则在 Core 的 OverviewStats 里，与 Windows 端概览页同一份实现。
+    ///
+    /// - Parameter days: 统计时段（天）。0 = 全部时间。
+    func reloadOverview(days: Int) async {
+        overviewRangeDays = days
+        do {
+            let v = try await call("tasks.overview", ["days": .of(days)])
+            if let o = v.decode(OverviewDTO.self) {
+                overview = o
+            }
+        } catch { lastError = error.localizedDescription }
+    }
+
+    /// 切换概览页的统计时段（天）。0 = 全部时间。
+    ///
+    /// 柱状图 / 分类 / 项目统计走 tasks.stats，三面板与全年热力图走 tasks.overview，
+    /// 两边**必须**用同一个时段——否则 KPI 数字与面板条数对不上。
+    func reloadOverviewRange(days: Int) async {
+        await reloadReviewStats(days: days)
+        await reloadOverview(days: days)
     }
 
     /// 拉取日历数据（按天算好）。
