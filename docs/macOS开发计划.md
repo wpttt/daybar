@@ -722,10 +722,16 @@ swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 -o /tmp
 ### 6.5 版本与发布
 
 - **版本号**：从 `0.1.5` 提到 `0.2.0`。仓库没有独立 `macos/Info.plist` 文件，plist 由构建脚本生成：
-  - `macos/build.sh` 第 30 行 `VERSION="${DAYBAR_VERSION:-0.1.5}"` 改为 `0.2.0`；
-  - `macos/build.sh` 178–195 行主程序 `Info.plist` 的 `CFBundleShortVersionString` / `CFBundleVersion` 与 211–226 行小组件 `Info.plist` 都取自 `${VERSION}`，改 `VERSION` 即可；
-  - `macos/package-dmg.sh` 第 59 行从 `CFBundleShortVersionString` 读取版本，第 121 行产出 `dist/DayBar-$VERSION.dmg`，无需改脚本；
+  - `macos/build.sh` 第 30 行 `VERSION="${DAYBAR_VERSION:-0.2.0}"` 是**唯一的版本号来源**（默认值随发版改）；
+  - `macos/build.sh` 220–221 行主程序 `Info.plist` 的 `CFBundleShortVersionString` / `CFBundleVersion` 与 252–253 行小组件 `Info.plist` 都取自 `${VERSION}`，改 `VERSION` 即可；
+  - `macos/package-dmg.sh` 第 62 行从 `CFBundleShortVersionString` 读取版本，第 171 行产出 `dist/DayBar-$VERSION.dmg`，无需改脚本；
   - 同步 `docs/使用说明.md` macOS 章节里的安装包名（`DayBar-0.1.5.dmg` → `DayBar-0.2.0.dmg`）与版本号。
+- **版本号体系已改为 `0.x`**（2026-12-29，原 `4.x` → `0.x`；映射 `3.7.0`→`0.0.7`、`4.1.5`→`0.1.5`、`4.2.0`→`0.2.0`）：
+  macOS 侧**没有第二处版本号真值来源**，改 `macos/build.sh` 的 `VERSION` 一处即可全链路跟上——
+  Swift 侧设置页读 `Bundle.main` 的 `CFBundleShortVersionString`（`SettingsView.swift`），不硬编码版本；
+  `package-dmg.sh` 从 plist 读版本再拼 DMG 文件名，也不硬编码。
+  发 `v0.x.y` 时记得把 `VERSION` 默认值改成同一个号，或出包时用 `DAYBAR_VERSION=0.x.y` 覆盖，
+  否则产出的 DMG 文件名会跟 tag 对不上。
 - **重新出 DMG**：产物为 `dist/DayBar-0.2.0.dmg`（CI 的 `DayBar-macos-dmg` artifact）。
   ⚠️ **发布包必须由 SDK < 26 的工具链产出**（见 4.2 的「发布版必须一套包适配所有受支持的 macOS」）：
   在装了新 Xcode 的机器上直接跑 `bash macos/build.sh && bash macos/package-dmg.sh`，
