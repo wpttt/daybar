@@ -83,7 +83,7 @@ public static class CalendarPage
             Text = anchor.Year + " 年 " + anchor.Month + " 月",
             FontSize = Palette.F(16),
             FontWeight = FontWeight.SemiBold,
-            Foreground = Palette.B(Palette.Text),
+            Foreground = Palette.B(Palette.Title),
             MinWidth = Palette.F(110),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, Palette.F(8), 0),
@@ -101,7 +101,7 @@ public static class CalendarPage
                 Text = "今天",
                 FontSize = Palette.F(11.5),
                 FontWeight = FontWeight.Medium,
-                Foreground = Palette.B(Palette.Accent),
+                Foreground = Palette.B(Palette.Scheme),
                 VerticalAlignment = VerticalAlignment.Center,
             },
             () =>
@@ -110,26 +110,13 @@ public static class CalendarPage
                 ctx.SelectedDate = DateTime.Today;
                 ctx.Refresh();
             },
-            bg: Palette.A(Palette.Accent, 0.10),
-            hoverBg: Palette.A(Palette.Accent, 0.18),
+            bg: Palette.A(Palette.Scheme, 0.10),
+            hoverBg: Palette.A(Palette.Scheme, 0.18),
             padX: 9, padY: 4, radius: 999);
         todayBtn.Margin = new Thickness(Palette.F(2), 0, 0, 0);
         todayBtn.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(todayBtn, 3);
         g.Children.Add(todayBtn);
-
-        var summary = new TextBlock
-        {
-            Text = "共 " + ctx.Vm.Pending.Count() + " 项待办 · 逾期 " + ctx.Vm.Overdue.Count() + " 项",
-            FontSize = Palette.F(11),
-            Foreground = Palette.B(Palette.Text3),
-            MaxLines = 1,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(Palette.F(12), 0, 0, 0),
-        };
-        Grid.SetColumn(summary, 5);
-        g.Children.Add(summary);
 
         return g;
     }
@@ -258,7 +245,7 @@ public static class CalendarPage
             FontSize = Palette.F(11),
             FontWeight = isToday ? FontWeight.Bold : FontWeight.Normal,
             Foreground = Palette.B(isToday
-                ? Colors.White
+                ? Palette.OnScheme
                 : (day.Month == anchorMonth ? Palette.Text2 : Palette.A(Palette.Text3, 0.7))),
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -266,7 +253,7 @@ public static class CalendarPage
         {
             CornerRadius = new CornerRadius(Palette.F(999)),
             Padding = new Thickness(Palette.F(5), Palette.F(1), Palette.F(5), Palette.F(1)),
-            Background = Palette.B(isToday ? Palette.Accent : Colors.Transparent),
+            Background = Palette.B(isToday ? Palette.Scheme : Colors.Transparent),
             HorizontalAlignment = HorizontalAlignment.Left,
             Child = num,
         });
@@ -294,7 +281,7 @@ public static class CalendarPage
             content.Children.Add(dots);
 
         var bg = isToday
-            ? Palette.A(Palette.Accent, 0.06)
+            ? Palette.A(Palette.Scheme, 0.06)
             : (day.Month == anchorMonth ? Palette.Card : Palette.A(Palette.GrayLight, 0.45));
 
         var cell = Kit.Plain(content, () => OnDayTap(ctx, day),
@@ -323,7 +310,7 @@ public static class CalendarPage
         cell.HorizontalAlignment = HorizontalAlignment.Stretch;
         cell.VerticalAlignment = VerticalAlignment.Stretch;
         cell.BorderThickness = new Thickness(isSelected ? Palette.F(1.5) : 0);
-        cell.BorderBrush = isSelected ? Palette.B(Palette.Accent) : Brushes.Transparent;
+        cell.BorderBrush = isSelected ? Palette.B(Palette.Scheme) : Brushes.Transparent;
         return cell;
     }
 
@@ -477,7 +464,7 @@ public static class CalendarPage
             Text = selected.Month + " 月 " + selected.Day + " 日 " + WeekdayLong[(int)selected.DayOfWeek],
             FontSize = Palette.F(13),
             FontWeight = FontWeight.SemiBold,
-            Foreground = Palette.B(Palette.Text),
+            Foreground = Palette.B(Palette.Title),
             Height = Palette.F(20),
             MaxLines = 1,
             TextTrimming = TextTrimming.CharacterEllipsis,

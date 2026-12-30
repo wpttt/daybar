@@ -17,7 +17,7 @@ public static class Backdrop
 {
     private static byte[]? _src;
     private static int _sw, _sh;
-    private static bool _tried;
+    private static string? _sig = "\0";
 
     private static string? WallpaperPath()
     {
@@ -39,12 +39,32 @@ public static class Backdrop
         return null;
     }
 
+    /// <summary>
+    /// 当前壁纸文件的指纹（路径 + 大小 + 修改时间）：用户换了壁纸（或系统轮换壁纸更新了 TranscodedWallpaper），
+    /// 指纹就会变。调用方据此判断要不要重裁背景。
+    /// </summary>
+    public static string? WallpaperSignature() => SignatureOf(WallpaperPath());
+
+    private static string? SignatureOf(string? path)
+    {
+        if (path == null)
+            return null;
+        try
+        {
+            var fi = new FileInfo(path);
+            return fi.Exists ? $"{path}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}" : path;
+        }
+        catch { return path; }
+    }
+
     private static void Ensure()
     {
-        if (_tried)
-            return;
-        _tried = true;
         var path = WallpaperPath();
+        var sig = SignatureOf(path);
+        if (sig == _sig)
+            return;   // 壁纸没变，复用已解码的缓存
+        _sig = sig;
+        _src = null;
         if (path == null)
             return;
         try
@@ -91,24 +111,34 @@ public static class Backdrop
         if (w > 2400 || h > 2400)
             return null;   // 防御：异常尺寸不画
 
-        var buf = new byte[w * h * 4];
         // 壁纸按「填充」方式铺满虚拟屏幕，再按同一坐标映射裁窗口那块
         double scale = Math.Max((double)screen.Width / _sw, (double)screen.Height / _sh);
         double dw = _sw * scale, dh = _sh * scale;
         double ox = (screen.Width - dw) / 2, oy = (screen.Height - dh) / 2;
 
-        for (int y = 0; y < h; y++)
+        // 模糊半径 r（与 strength 对应）。只在窗口内模糊、边缘 Clamp 外推，等于把窗口边框那圈
+        // 像素复制到窗口外面，半径越大透过常驻条看到的壁纸越像被「钉住向内伸」：
+        // 与真实桌面壁纸有位移。改为向窗口四周各多采样 r 像素（仍用同一坐标映射），
+        // 模糊完再裁回窗口大小 —— 窗口边缘的颜色就来自窗口外的真实壁纸，与桌面连续。
+        double k = Math.Clamp(strength, 0, 1);
+        // 滑块最低档（模糊度 1/100）视为不做模糊：0 半径直接裁窗口矩形，
+        // 不做边缘外推，避免「模糊度很低也有一两像素位移」。
+        int r = k * 100 < 2 ? 0 : (int)Math.Round(k * 22);
+        int ow = w + 2 * r, oh = h + 2 * r;
+        var buf = new byte[ow * oh * 4];
+
+        for (int y = 0; y < oh; y++)
         {
-            int sy = (int)Math.Round((rect.Y + y - oy) / scale);
+            int sy = (int)Math.Floor((rect.Y + y - r - oy) / scale);
             if (sy < 0)
                 sy = 0;
             else if (sy >= _sh)
                 sy = _sh - 1;
             int srcRow = sy * _sw;
-            int o = y * w * 4;
-            for (int x = 0; x < w; x++)
+            int o = y * ow * 4;
+            for (int x = 0; x < ow; x++)
             {
-                int sx = (int)Math.Round((rect.X + x - ox) / scale);
+                int sx = (int)Math.Floor((rect.X + x - r - ox) / scale);
                 if (sx < 0)
                     sx = 0;
                 else if (sx >= _sw)
@@ -122,14 +152,16 @@ public static class Backdrop
             }
         }
 
-        int r = (int)Math.Round(2 + Math.Clamp(strength, 0, 1) * 22);
         if (r > 0)
         {
             var tmp = new byte[buf.Length];
-            BoxH(buf, tmp, w, h, r);
-            BoxV(tmp, buf, w, h, r);
+            BoxH(buf, tmp, ow, oh, r);
+            BoxV(tmp, buf, ow, oh, r);
         }
-        return ToBitmap(buf, w, h);
+        var outBuf = new byte[w * h * 4];
+        for (int y = 0; y < h; y++)
+            Buffer.BlockCopy(buf, ((y + r) * ow + r) * 4, outBuf, y * w * 4, w * 4);
+        return ToBitmap(outBuf, w, h);
     }
 
     private static void BoxH(byte[] src, byte[] dst, int w, int h, int r)

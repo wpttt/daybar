@@ -324,7 +324,7 @@ public class MainWindow : Window
     private Control NavItem(string key, string icon, bool collapsed)
     {
         var active = _current == key;
-        var color = active ? Colors.White : Palette.Text2;
+        var color = active ? Palette.OnScheme : Palette.Text2;
 
         // 收起后只留图标：窄栏里居中，选中/悬停态与展开时一致。
         if (collapsed)
@@ -337,8 +337,8 @@ public class MainWindow : Window
                     _current = key;
                     Render();
                 },
-                bg: active ? Palette.Accent : Colors.Transparent,
-                hoverBg: active ? Palette.Accent : Palette.A(Palette.Text3, 0.10),
+                bg: active ? Palette.Scheme : Colors.Transparent,
+                hoverBg: active ? Palette.Scheme : Palette.A(Palette.Text3, 0.10),
                 padX: 8, padY: 6, radius: 8, help: key);
         }
 
@@ -358,8 +358,8 @@ public class MainWindow : Window
                 _current = key;
                 Render();
             },
-            bg: active ? Palette.Accent : Colors.Transparent,
-            hoverBg: active ? Palette.Accent : Palette.A(Palette.Text3, 0.10),
+            bg: active ? Palette.Scheme : Colors.Transparent,
+            hoverBg: active ? Palette.Scheme : Palette.A(Palette.Text3, 0.10),
             padX: 10, padY: 6, radius: 8, help: key);
     }
 

@@ -92,13 +92,14 @@ public static class GanttPage
             Spacing = Palette.F(3),
             VerticalAlignment = VerticalAlignment.Center,
         };
-        todayRow.Children.Add(Ui.Icon("定位", Palette.Accent, 11, 1.5));
-        todayRow.Children.Add(Kit.Text("今天", 11, Palette.Accent, FontWeight.Medium));
+        todayRow.Children.Add(Ui.Icon("定位", Palette.OnScheme, 11, 1.5));
+        todayRow.Children.Add(Kit.Text("今天", 11, Palette.OnScheme, FontWeight.SemiBold));
         var todayBtn = Kit.Plain(todayRow, () =>
         {
             ctx.GanttOffsetDays = AnchorOffset(days);
             ctx.Refresh();
-        }, help: "把时间窗移回今天");
+        }, bg: Palette.Scheme, hoverBg: Palette.Blend(Palette.Scheme, Colors.Black, 0.08),
+            padX: 9, padY: 3, radius: 999, help: "把时间窗移回今天");
 
         // 范围文字占星号列（窗口窄时省略号截断），跨度切换与「今天」贴右边 —— 对应 macOS 的 Spacer。
         var segmented = Kit.Segmented(items);

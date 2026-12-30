@@ -84,10 +84,10 @@ public static class Logo
     }
 
     /// <summary>加号（新建）。</summary>
-    public static Control Plus(Color c, double size = 14)
+    public static Control Plus(Color c, double size = 14, double thickness = 1.9)
     {
         var canvas = new Canvas { Width = Palette.F(size), Height = Palette.F(size), ClipToBounds = true };
-        canvas.Children.Add(Stroke("M12 5 V19 M5 12 H19", c, size, 1.9));
+        canvas.Children.Add(Stroke("M12 5 V19 M5 12 H19", c, size, thickness));
         return canvas;
     }
 

@@ -120,19 +120,19 @@ struct SettingsView: View {
                 sliderRow("字体大小", value: $fontScale, range: ThemeRuntime.fontScaleRange,
                           display: String(format: "%.2f×", fontScale),
                           info: "0.85×–1.5×，拖动即生效；界面与常驻条一起放大。")
-                HStack(spacing: 10) {
+                HStack(spacing: 6) {
                     Text("字体颜色")
                         .font(Palette.font(11))
                         .foregroundStyle(Palette.text3)
                         .frame(width: 72, alignment: .leading)
-                    ForEach(Palette.textChoices.indices, id: \.self) { i in
+                    ForEach(Palette.textChoicesDisplayOrder, id: \.self) { i in
                         let choice = Palette.textChoices[i]
                         Button {
                             textColorIndex = i
                         } label: {
                             Circle()
                                 .fill(choice.color)
-                                .frame(width: 26, height: 26)
+                                .frame(width: 22, height: 22)
                                 .overlay(
                                     Circle().stroke(
                                         textColorIndex == i ? Palette.accent : Palette.line,
