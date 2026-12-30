@@ -61,6 +61,9 @@ enum Palette {
 
     /// 字体颜色候选（与 Windows 端一致）：索引 → 名称与颜色。
     /// 设置页的色板和运行时的覆盖都从这里取，避免两处各写一份。
+    // 存储索引与 Windows 端、历史版本一致（旧配置不会因为重排换色）：
+    // 0墨黑 1藏蓝 2朱红 3暖橙 4松绿 5黛紫 6中灰 7浅灰；新增颜色追加在末尾。
+    // 设置页里的显示顺序按色相排列，见 textChoicesDisplayOrder。
     static let textChoices: [(name: String, color: Color)] = [
         ("墨黑", dynamic(light: 0x1C1F27, dark: 0xF2F4FA)),
         ("藏蓝", dynamic(light: 0x4365F0, dark: 0x6E8BFF)),
@@ -70,8 +73,14 @@ enum Palette {
         ("黛紫", dynamic(light: 0x7A5AF8, dark: 0x9B83FF)),
         ("中灰", dynamic(light: 0x4A5163, dark: 0xA8AFC0)),
         ("浅灰", dynamic(light: 0x8B92A4, dark: 0x767D91)),
+        ("黄", dynamic(light: 0xEAB308, dark: 0xFACC15)),
+        ("青", dynamic(light: 0x14B8A6, dark: 0x2DD4BF)),
+        ("粉", dynamic(light: 0xEC4899, dark: 0xF472B6)),
+        ("棕", dynamic(light: 0x92400E, dark: 0xC08552)),
     ]
 
+    // 设置页圆饼的显示顺序：墨黑 / 红 / 橙 / 黄 / 绿 / 青 / 蓝 / 紫 / 粉 / 棕 / 中灰 / 浅灰。
+    static let textChoicesDisplayOrder: [Int] = [0, 2, 3, 8, 4, 9, 1, 5, 10, 11, 6, 7]
     /// 分类色（与 Windows 端 CategoryColor 一致）。
     ///
     /// 下标对应全局分类表的顺序（Core 的 DayBarMeta，经 meta.get 下发）：

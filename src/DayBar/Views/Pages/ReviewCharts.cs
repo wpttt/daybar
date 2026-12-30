@@ -137,7 +137,7 @@ public sealed class YearHeatmap : Control
         _heat = heat;
         _onPick = onPick;
         _yearStart = new DateTime(year, 1, 1);
-        _offset = (int)_yearStart.DayOfWeek;   // 周日 = 0
+        _offset = ((int)_yearStart.DayOfWeek + 6) % 7;   // 周一 = 0，周一为首行
         _days = DateTime.IsLeapYear(year) ? 366 : 365;
         _weeks = (_offset + _days + 6) / 7;
 
@@ -247,8 +247,8 @@ public sealed class YearHeatmap : Control
             lastRight = x + label.Width;
         }
 
-        // 左侧星期标签：日 / 二 / 四（行号 0 / 2 / 4，周日为首行）。
-        foreach (var (row, text) in new[] { (0, "日"), (2, "二"), (4, "四") })
+        // 左侧星期标签：一 / 三 / 五（行号 1 / 3 / 5，周一为首行）。
+        foreach (var (row, text) in new[] { (1, "一"), (3, "三"), (5, "五") })
         {
             var label = ReviewDraw.Text(text, 8.5, Palette.Text3);
             var y = top + row * (cell + gap) + (cell - label.Height) / 2;

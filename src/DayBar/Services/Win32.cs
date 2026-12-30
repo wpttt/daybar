@@ -64,6 +64,18 @@ public static class Win32
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+
     /// <summary>常驻条用的句柄缓存，避免每次都反射取 Hwnd。</summary>
     private static IntPtr HandleOf(Window w)
     {
@@ -114,6 +126,25 @@ public static class Win32
                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
         }
         catch { }
+    }
+
+    /// <summary>
+    /// 取窗口在虚拟桌面坐标系里的物理像素矩形（左, 上, 右, 下）。毛玻璃背景要按 HWND 的
+    /// 实际矩形裁壁纸：启动阶段 Position/scaling 的瞬时值与最终窗口可能差一像素。
+    /// </summary>
+    public static bool GetWindowPixelRect(Window w, out int left, out int top, out int right, out int bottom)
+    {
+        left = top = right = bottom = 0;
+        var h = HandleOf(w);
+        if (h == IntPtr.Zero)
+            return false;
+        if (!GetWindowRect(h, out var r))
+            return false;
+        left = r.Left;
+        top = r.Top;
+        right = r.Right;
+        bottom = r.Bottom;
+        return right > left && bottom > top;
     }
 
     /// <summary>不激活 + 不出现在 Alt+Tab（ToolWindow），适合桌面常驻小部件。</summary>

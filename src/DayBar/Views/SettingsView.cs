@@ -95,9 +95,9 @@ public static class SettingsView
         WireSlider(vm, size);
         body.Children.Add(SliderRow("字体大小", size, sizeVal));
 
-        var colorRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(10) };
+        var colorRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(6) };
         colorRow.Children.Add(SettingLabel("配色方案", 72));
-        for (int i = 0; i < Palette.TextChoiceCount; i++)
+        foreach (var i in Palette.TextChoiceDisplayOrder)
             colorRow.Children.Add(ColorSwatch(vm, i));
         body.Children.Add(colorRow);
 
@@ -107,7 +107,7 @@ public static class SettingsView
     /// <summary>字体颜色色块：26 圆 + 选中 3px accent 描边 / 未选中 1px line 描边。</summary>
     private static Control ColorSwatch(MainViewModel vm, int index)
     {
-        var d = Palette.F(26);
+        var d = Palette.F(22);
         var selected = vm.Settings.TextColorIndex == index;
         var cell = new Grid { Width = d, Height = d };
         cell.Children.Add(new Ellipse
@@ -134,8 +134,8 @@ public static class SettingsView
             vm.Settings.TextColorIndex = index;
             vm.SaveSettings();
         }, bg: Colors.Transparent, hoverBg: Palette.A(Palette.Text3, 0.12), radius: 999, help: Palette.TextChoiceNames[index]);
-        b.Width = Palette.F(30);
-        b.Height = Palette.F(30);
+        b.Width = Palette.F(20);
+        b.Height = Palette.F(20);
         return b;
     }
 

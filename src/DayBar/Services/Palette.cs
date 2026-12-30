@@ -47,21 +47,30 @@ public static class Palette
     // ── 字体颜色候选：与 macOS 的 Palette.textChoices 同名同序同色（每项都有浅/深一对）──
     public static readonly string[] TextChoiceNames =
     {
-        "墨黑", "藏蓝", "朱红", "暖橙", "松绿", "黛紫", "中灰", "浅灰",
+        "墨黑", "红", "橙", "黄", "绿", "青", "蓝", "紫", "粉", "棕", "中灰", "浅灰",
     };
 
+    // 存储索引保持与历史版本一致（旧配置里的 textColorIndex 不会因为重排换色）：
+    // 0墨黑 1藏蓝 2朱红 3暖橙 4松绿 5黛紫 6中灰 7浅灰；新增颜色追加在末尾。
+    // 界面展示顺序由实际色相决定，见 DisplayOrder。
     private static readonly (string Light, string Dark)[] _textChoices =
     {
-        ("#1C1F27", "#F2F4FA"), // 墨黑
-        ("#4365F0", "#6E8BFF"), // 藏蓝
-        ("#E24A4A", "#FF6B6B"), // 朱红
-        ("#F08A3C", "#FFA45C"), // 暖橙
-        ("#2FA36B", "#4FC98C"), // 松绿
-        ("#7A5AF8", "#9B83FF"), // 黛紫
-        ("#4A5163", "#A8AFC0"), // 中灰
-        ("#8B92A4", "#767D91"), // 浅灰
+        ("#1C1F27", "#F2F4FA"), // 0 墨黑
+        ("#4365F0", "#6E8BFF"), // 1 藏蓝/蓝
+        ("#E24A4A", "#FF6B6B"), // 2 朱红/红
+        ("#F08A3C", "#FFA45C"), // 3 暖橙/橙
+        ("#2FA36B", "#4FC98C"), // 4 松绿/绿
+        ("#7A5AF8", "#9B83FF"), // 5 黛紫/紫
+        ("#4A5163", "#A8AFC0"), // 6 中灰
+        ("#8B92A4", "#767D91"), // 7 浅灰
+        ("#EAB308", "#FACC15"), // 8 黄
+        ("#14B8A6", "#2DD4BF"), // 9 青
+        ("#EC4899", "#F472B6"), // 10 粉
+        ("#92400E", "#C08552"), // 11 棕
     };
 
+    // 设置页里圆饼的展示顺序（色相排列）：墨黑 / 红 / 橙 / 黄 / 绿 / 青 / 蓝 / 紫 / 粉 / 棕 / 中灰 / 浅灰。
+    public static readonly int[] TextChoiceDisplayOrder = { 0, 2, 3, 8, 4, 9, 1, 5, 10, 11, 6, 7 };
     public static int TextChoiceCount => _textChoices.Length;
 
     /// <summary>第 index 个字体颜色候选（0 起）；dark 决定取深色对里的那一半。</summary>

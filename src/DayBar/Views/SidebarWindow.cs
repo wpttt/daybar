@@ -254,11 +254,20 @@ public class SidebarWindow : Window
                 _backdropStrength = -1;   // 下次开模糊时必须重新截屏
                 return;
             }
-            var b = Screens.Primary?.Bounds ?? new PixelRect(0, 0, 1920, 1080);
-            var sc = Screens.Primary?.Scaling ?? 1.0;
-            var pw = (int)Math.Round(Bounds.Width * sc);
-            var ph = (int)Math.Round(Bounds.Height * sc);
-            var rect = new PixelRect(Position.X - b.X, Position.Y - b.Y, pw, ph);
+            var scr = Screens.ScreenFromWindow(this) ?? Screens.Primary;
+            var b = scr?.Bounds ?? new PixelRect(0, 0, 1920, 1080);
+            var sc = scr?.Scaling ?? 1.0;
+            PixelRect rect;
+            // 优先用 HWND 真实矩形：启动/拖拽时 Avalonia 的 Position、Bounds 和屏幕缩放可能还差一帧，
+            // 用错的值裁壁纸会让整块毛玻璃在窗口内偏上/偏下，看起来像壁纸位移。
+            if (Win32.GetWindowPixelRect(this, out var wl, out var wt, out var wr, out var wb))
+                rect = new PixelRect(wl - b.X, wt - b.Y, wr - wl, wb - wt);
+            else
+            {
+                var pw = (int)Math.Round(Bounds.Width * sc);
+                var ph = (int)Math.Round(Bounds.Height * sc);
+                rect = new PixelRect(Position.X - b.X, Position.Y - b.Y, pw, ph);
+            }
             var screen = new PixelSize(b.Width, b.Height);
             // 位置/尺寸/屏幕/模糊度都没变就复用上一张：勾一下任务不该重新截屏再模糊整屏。
             if (_backdropStrength == strength && _backdropRect == rect && _backdropScreen == screen)
