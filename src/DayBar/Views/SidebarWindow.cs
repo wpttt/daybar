@@ -174,15 +174,18 @@ public class SidebarWindow : Window
             if (_kind == PressKind.None)
                 KeepDown();
         };
-        Closed += (_, _) => { SaveSize(); RemoveMenuHook(); };
+        Closed += (_, _) => { SaveSize(); RemoveMenuHook(); Win32.ReleaseBottom(this); };
 
-        // 定期重新声明置顶：WIN+D、显示桌面、全屏应用等会清掉置顶状态（锁定状态下同样需要）
+        // 定期重新声明置顶：WIN+D、显示桌面、全屏应用等会清掉置顶状态（锁定状态下同样需要）；
+        // 同时盯一下桌面壁纸有没有换（壁纸变了要重裁毛玻璃背景）。
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         timer.Tick += (_, _) =>
         {
             if (!IsVisible || _kind != PressKind.None)
                 return;   // 拖动/缩放中别去重新压底层，否则会卡顿
             KeepDown();
+            if (Backdrop.WallpaperSignature() != _wallpaperSig)
+                UpdateBackdrop();
         };
         timer.Start();
     }
@@ -216,6 +219,7 @@ public class SidebarWindow : Window
         try
         {
             Win32.MakeNonActivating(this);
+            Win32.KeepAtBottom(this);
             Win32.Sink(this);
             UpdateBackdrop();
         }
@@ -229,6 +233,7 @@ public class SidebarWindow : Window
     private PixelRect _backdropRect;
     private PixelSize _backdropScreen;
     private double _backdropStrength = -1;
+    private string? _wallpaperSig;
 
     private void UpdateBackdrop()
     {
@@ -236,6 +241,13 @@ public class SidebarWindow : Window
         var strength = Math.Clamp(s.SidebarBlur / 100.0, 0, 1);
         try
         {
+            // 换了壁纸（桌面背景变了）就作废上次的「位置/尺寸/模糊度没变」缓存，强制重裁新壁纸。
+            var sig = Backdrop.WallpaperSignature();
+            if (sig != _wallpaperSig)
+            {
+                _wallpaperSig = sig;
+                _backdropStrength = -1;
+            }
             if (strength <= 0.02 || Bounds.Width < 40 || Bounds.Height < 40)
             {
                 _bg.Source = null;

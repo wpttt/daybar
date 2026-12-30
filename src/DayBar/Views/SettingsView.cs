@@ -324,7 +324,7 @@ public static class SettingsView
         if (cloud.LastSyncAt is { } at)
             body.Children.Add(KvRow("上次同步", at.ToString("MM-dd HH:mm")));
         if (!string.IsNullOrWhiteSpace(cloud.LastError))
-            body.Children.Add(Kit.Text(cloud.LastError!, 10.5, Palette.Red, wrap: true));
+            body.Children.Add(Kit.Text(cloud.LastError!, 11, Palette.Red, wrap: true));
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(8) };
         if (cloud.AuthExpired)
@@ -373,7 +373,7 @@ public static class SettingsView
         foreach (var r in rows)
             body.Children.Add(ConflictRow(r));
         if (total > rows.Count)
-            body.Children.Add(Kit.Text($"只显示最近 {rows.Count} 条，导出可查看全部 {total} 条。", 10.5, Palette.Text3, wrap: true));
+            body.Children.Add(Kit.Text($"只显示最近 {rows.Count} 条，导出可查看全部 {total} 条。", 11, Palette.Text3, wrap: true));
 
         var hint = Hint();
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(8) };
@@ -534,14 +534,6 @@ public static class SettingsView
         return t;
     }
 
-    /// <summary>表单标签列：11pt text3，宽 72（macOS 的 frame(width:72)）。</summary>
-    private static TextBlock Label(string text)
-    {
-        var t = Kit.Text(text, 11, Palette.Text3);
-        t.Width = Palette.F(72);
-        return t;
-    }
-
     /// <summary>macOS sliderRow：标签（+说明图标）固定 72 宽，再接 260 宽滑块 + 56 宽 accent 读数。</summary>
     private static Control SliderRow(string label, Kit.Slider slider, TextBlock display, string? info = null)
     {
@@ -596,11 +588,11 @@ public static class SettingsView
         return grid;
     }
 
-    /// <summary>macOS kvRow：键 11pt text3 宽 72，值 12pt 单行截断。</summary>
+    /// <summary>macOS kvRow：键沿用设置项标题规格（12pt Medium 宽 72），值 12pt 单行截断。</summary>
     private static Control KvRow(string key, string value, Color? tint = null)
     {
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = Palette.F(8) };
-        var k = Label(key);
+        var k = SettingLabel(key, 72);
         Grid.SetColumn(k, 0);
         var v = Kit.Text(value, 12, tint ?? Palette.Text2, maxLines: 1);
         Grid.SetColumn(v, 1);
@@ -621,7 +613,7 @@ public static class SettingsView
     /// <summary>结果提示行：默认隐藏，出结果时才出现（成功 green，失败 text3）。</summary>
     private static TextBlock Hint()
     {
-        var t = Kit.Text("", 10.5, Palette.Text3, wrap: true);
+        var t = Kit.Text("", 11, Palette.Text3, wrap: true);
         t.IsVisible = false;
         return t;
     }

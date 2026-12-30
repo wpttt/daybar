@@ -435,6 +435,9 @@ public static class Kit
 
         private double ThumbR => Palette.F(ThumbDiameter / 2);
 
+        /// <summary>圆钮走到两端时，描边（half pen）+ 投影会伸出轨道范围，留出这点安全边距避免被裁。</summary>
+        private double EdgePad => Palette.F(2);
+
         public override void Render(DrawingContext ctx)
         {
             base.Render(ctx);
@@ -444,10 +447,11 @@ public static class Kit
                 return;
 
             var r = ThumbR;
+            var pad = EdgePad;
             var trackH = Palette.F(TrackHeight);
             var y = (h - trackH) / 2;
-            var x0 = r;
-            var x1 = w - r;
+            var x0 = r + pad;
+            var x1 = w - r - pad;
             if (x1 <= x0)
                 return;
 
@@ -462,6 +466,7 @@ public static class Kit
                     new Rect(x0, y, thumbX - x0, trackH), trackH / 2, trackH / 2);
 
             // 白色小圆钮：方案色描边 + 轻微投影，避免在浅色轨道上看不清。
+            // 投影只往下偏一丁点，整体都落在 Bounds 内（端点处也不会被裁）。
             var cy = h / 2;
             ctx.DrawEllipse(Palette.BA(Colors.Black, Palette.IsDark ? 0.30 : 0.14), null,
                 new Rect(thumbX - r, cy - r + Palette.F(1), r * 2, r * 2));
@@ -500,8 +505,9 @@ public static class Kit
         private void UpdateFromPointer(Point p)
         {
             var r = ThumbR;
-            var x0 = r;
-            var x1 = Math.Max(x0 + 1, Bounds.Width - r);
+            var pad = EdgePad;
+            var x0 = r + pad;
+            var x1 = Math.Max(x0 + 1, Bounds.Width - r - pad);
             var t = Math.Clamp((p.X - x0) / (x1 - x0), 0, 1);
             var v = Minimum + t * (Maximum - Minimum);
             if (IsSnapToTickEnabled && TickFrequency > 0)

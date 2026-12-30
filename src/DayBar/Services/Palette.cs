@@ -28,7 +28,7 @@ public static class Palette
     public static Color Purple { get; private set; } = Color.Parse("#7A5AF8");
 
     // ── 配色方案（设置-外观）：沿用原「字体颜色」的 8 个色板 ──
-    /// <summary>当前配色方案色（选中的色板颜色）：用于正文/常驻条任务标题/热力图/选项选中态等。</summary>
+    /// <summary>当前配色方案色（选中的色板颜色）：只用于选中/强调态（选中的选项、滑块、导航激活项、热力图、常驻条任务标题等）。</summary>
     public static Color Scheme { get; private set; } = Color.Parse("#4365F0");
     /// <summary>压在配色方案色上的文字/图标色（浅色方案上用深字，深色方案上用白字）。</summary>
     public static Color OnScheme { get; private set; } = Colors.White;
@@ -153,18 +153,19 @@ public static class Palette
             Hover = Color.Parse("#F0F2F7");
             Title = Color.Parse("#1C1F27");
         }
+        _text = Color.Parse(dark ? "#F2F4FA" : "#1C1F27");
         _text2 = Text2For(dark);
         _text3 = Text3For(dark);
     }
 
-    /// <summary>设置正文字色与配色方案色；次级文字固定取 macOS 的 text2/text3（不再跟随正文字色染色）。</summary>
+    /// <summary>
+    /// 设置配色方案色：只影响选中/强调状态（选中的选项、滑块、导航激活项等），
+    /// 正文与次级文字不跟着配色变——它们只跟随明暗主题（见 <see cref="ApplyTheme"/>）。
+    /// </summary>
     public static void ApplyTextColor(Color c)
     {
-        _text = c;
         Scheme = c;
         OnScheme = Luminance(c) > 0.30 ? Color.Parse("#1C1F27") : Colors.White;
-        _text2 = Text2For(IsDark);
-        _text3 = Text3For(IsDark);
     }
 
     /// <summary>按字号缩放。字号类保留一位小数。</summary>

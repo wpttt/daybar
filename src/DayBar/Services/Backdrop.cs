@@ -17,7 +17,7 @@ public static class Backdrop
 {
     private static byte[]? _src;
     private static int _sw, _sh;
-    private static bool _tried;
+    private static string? _sig = "\0";
 
     private static string? WallpaperPath()
     {
@@ -39,12 +39,32 @@ public static class Backdrop
         return null;
     }
 
+    /// <summary>
+    /// 当前壁纸文件的指纹（路径 + 大小 + 修改时间）：用户换了壁纸（或系统轮换壁纸更新了 TranscodedWallpaper），
+    /// 指纹就会变。调用方据此判断要不要重裁背景。
+    /// </summary>
+    public static string? WallpaperSignature() => SignatureOf(WallpaperPath());
+
+    private static string? SignatureOf(string? path)
+    {
+        if (path == null)
+            return null;
+        try
+        {
+            var fi = new FileInfo(path);
+            return fi.Exists ? $"{path}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}" : path;
+        }
+        catch { return path; }
+    }
+
     private static void Ensure()
     {
-        if (_tried)
-            return;
-        _tried = true;
         var path = WallpaperPath();
+        var sig = SignatureOf(path);
+        if (sig == _sig)
+            return;   // 壁纸没变，复用已解码的缓存
+        _sig = sig;
+        _src = null;
         if (path == null)
             return;
         try

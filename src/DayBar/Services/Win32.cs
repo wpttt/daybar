@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
@@ -180,6 +181,120 @@ public static class Win32
             return hr != 0;
         }
         catch { return false; }
+    }
+
+    // ── 钉死在 z 序最底 ─────────────────────────────────────────────
+    private const uint WM_WINDOWPOSCHANGING = 0x0046;
+    private const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+    private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WINDOWPOS
+    {
+        public IntPtr hwnd;
+        public IntPtr hwndInsertAfter;
+        public int x;
+        public int y;
+        public int cx;
+        public int cy;
+        public uint flags;
+    }
+
+    private delegate IntPtr SubclassProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr uIdSubclass, IntPtr dwRefData);
+
+    private delegate void WinEventProc(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
+
+    [DllImport("comctl32.dll", SetLastError = true)]
+    private static extern bool SetWindowSubclass(IntPtr hWnd, SubclassProc pfnSubclass, UIntPtr uIdSubclass, IntPtr dwRefData);
+
+    [DllImport("comctl32.dll", SetLastError = true)]
+    private static extern bool RemoveWindowSubclass(IntPtr hWnd, SubclassProc pfnSubclass, UIntPtr uIdSubclass);
+
+    [DllImport("comctl32.dll")]
+    private static extern IntPtr DefSubclassProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc, WinEventProc lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr hWnd);
+
+    // 委托要保引用：被 GC 回收后原生回调会指向已释放的存根。
+    private static readonly SubclassProc _bottomProc = OnWindowPosChanging;
+    private static readonly WinEventProc _foregroundProc = OnForegroundChanged;
+    private static readonly HashSet<IntPtr> _bottomWindows = new();
+    private static IntPtr _foregroundHook;
+
+    /// <summary>
+    /// 把常驻条钉死在 z 序最底（桌面壁纸之上、所有普通窗口之下）：
+    ///  · 子类化窗口，拦截 WM_WINDOWPOSCHANGING——任何想把窗口往上提的 z 序变更都改回 HWND_BOTTOM；
+    ///  · 挂一个前台窗口钩子，用户切换程序（含右键托盘菜单把焦点交给系统托盘）后立刻重新压底。
+    /// 只靠 3 秒定时器兜底的话，这期间常驻条会露到别的窗口上面。
+    /// </summary>
+    public static void KeepAtBottom(Window w)
+    {
+        var h = HandleOf(w);
+        if (h == IntPtr.Zero)
+            return;
+        // 隐藏再显示后平台句柄会换新：先把已销毁的旧句柄清掉，免得名单越积越多。
+        _bottomWindows.RemoveWhere(x => !IsWindow(x));
+        _bottomWindows.Add(h);
+        try
+        { SetWindowSubclass(h, _bottomProc, (UIntPtr)1, IntPtr.Zero); }
+        catch { }
+        if (_foregroundHook == IntPtr.Zero)
+        {
+            try
+            {
+                _foregroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero,
+                    _foregroundProc, 0, 0, WINEVENT_OUTOFCONTEXT);
+            }
+            catch { _foregroundHook = IntPtr.Zero; }
+        }
+    }
+
+    /// <summary>窗口关闭时调用：把句柄从「钉底」名单里摘掉（子类化随窗口销毁自动失效）。</summary>
+    public static void ReleaseBottom(Window w)
+    {
+        var h = HandleOf(w);
+        if (h == IntPtr.Zero)
+            return;
+        _bottomWindows.Remove(h);
+        try
+        { RemoveWindowSubclass(h, _bottomProc, (UIntPtr)1); }
+        catch { }
+    }
+
+    private static IntPtr OnWindowPosChanging(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr uIdSubclass, IntPtr dwRefData)
+    {
+        if (msg == WM_WINDOWPOSCHANGING && lParam != IntPtr.Zero)
+        {
+            try
+            {
+                var pos = Marshal.PtrToStructure<WINDOWPOS>(lParam);
+                // 只拦会改 z 序的请求；SWP_NOZORDER（拖动/改尺寸用的）保持原样。
+                if ((pos.flags & SWP_NOZORDER) == 0 && pos.hwndInsertAfter != HWND_BOTTOM)
+                {
+                    pos.hwndInsertAfter = HWND_BOTTOM;
+                    Marshal.StructureToPtr(pos, lParam, false);
+                }
+            }
+            catch { }
+        }
+        return DefSubclassProc(hWnd, msg, wParam, lParam);
+    }
+
+    private static void OnForegroundChanged(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
+    {
+        foreach (var h in _bottomWindows)
+        {
+            try
+            {
+                SetWindowPos(h, HWND_BOTTOM, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            }
+            catch { }
+        }
     }
 
     public static bool ClearBlur(Window w)
