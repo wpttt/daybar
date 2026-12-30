@@ -282,12 +282,12 @@ internal sealed class TaskEditorDatePicker
             {
                 var d = new DateTime(_display.Year, _display.Month, n);
                 var sel = d.Date == _picked.Date;
-                cell.Content = Ui.Txt(n.ToString(), 11, sel ? Colors.White : Palette.Text);
+                cell.Content = Ui.Txt(n.ToString(), 11, sel ? Palette.OnScheme : Palette.Text);
                 if (sel)
-                    cell.Background = Palette.B(Palette.Accent);
+                    cell.Background = Palette.B(Palette.Scheme);
                 else if (d.Date == DateTime.Today)
                 {
-                    cell.BorderBrush = Palette.B(Palette.Accent);
+                    cell.BorderBrush = Palette.B(Palette.Scheme);
                     cell.BorderThickness = new Thickness(1);
                 }
                 if (!sel)

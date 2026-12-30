@@ -32,7 +32,7 @@ public static class SettingsView
     {
         var vm = ctx.Vm;
         var root = new StackPanel { Spacing = Palette.F(14) };
-        root.Children.Add(Kit.Text("设置", 22, Palette.Text, FontWeight.Bold));
+        root.Children.Add(Kit.Text("设置", 22, Palette.Title, FontWeight.Bold));
         root.Children.Add(Kit.Text("所有修改自动保存。", 11.5, Palette.Text3));
 
         root.Children.Add(AppearanceCard(vm));
@@ -70,14 +70,14 @@ public static class SettingsView
 
         var mode = vm.Settings.ThemeMode;
         var themeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(8) };
-        themeRow.Children.Add(Label("主题"));
+        themeRow.Children.Add(SettingLabel("主题", 72));
         themeRow.Children.Add(ThemeButton("跟随系统", string.IsNullOrEmpty(mode) || mode == "system", () => SetTheme(vm, "system")));
         themeRow.Children.Add(ThemeButton("浅色", mode == "light", () => SetTheme(vm, "light")));
         themeRow.Children.Add(ThemeButton("深色", mode == "dark", () => SetTheme(vm, "dark")));
         body.Children.Add(themeRow);
 
-        var sizeVal = Kit.Text(ScaleText(vm.Settings.FontScale), 12, Palette.Accent, FontWeight.SemiBold);
-        var size = new Slider
+        var sizeVal = Kit.Text(ScaleText(vm.Settings.FontScale), 12, Palette.Scheme, FontWeight.SemiBold);
+        var size = new Kit.Slider
         {
             Minimum = 0.85,
             Maximum = 1.5,
@@ -96,7 +96,7 @@ public static class SettingsView
         body.Children.Add(SliderRow("字体大小", size, sizeVal));
 
         var colorRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(10) };
-        colorRow.Children.Add(Label("字体颜色"));
+        colorRow.Children.Add(SettingLabel("配色方案", 72));
         for (int i = 0; i < Palette.TextChoiceCount; i++)
             colorRow.Children.Add(ColorSwatch(vm, i));
         body.Children.Add(colorRow);
@@ -143,10 +143,10 @@ public static class SettingsView
 
     private static Control SidebarCard(MainViewModel vm)
     {
-        var body = new StackPanel { Spacing = Palette.F(6) };
+        var body = new StackPanel { Spacing = Palette.F(10) };
 
-        var gapVal = Kit.Text($"{vm.Settings.SidebarRowGap:0}", 12, Palette.Accent, FontWeight.SemiBold);
-        var gap = new Slider
+        var gapVal = Kit.Text($"{vm.Settings.SidebarRowGap:0}", 12, Palette.Scheme, FontWeight.SemiBold);
+        var gap = new Kit.Slider
         {
             Minimum = 0,
             Maximum = 12,
@@ -164,8 +164,8 @@ public static class SettingsView
         WireSlider(vm, gap);
         body.Children.Add(SliderRow("行距", gap, gapVal));
 
-        var opVal = Kit.Text($"{vm.Settings.SidebarOpacity * 100:0}%", 12, Palette.Accent, FontWeight.SemiBold);
-        var op = new Slider
+        var opVal = Kit.Text($"{vm.Settings.SidebarOpacity * 100:0}%", 12, Palette.Scheme, FontWeight.SemiBold);
+        var op = new Kit.Slider
         {
             Minimum = 0.10,
             Maximum = 1.0,
@@ -183,8 +183,8 @@ public static class SettingsView
         WireSlider(vm, op);
         body.Children.Add(SliderRow("不透明度", op, opVal));
 
-        var blurVal = Kit.Text($"{vm.Settings.SidebarBlur:0}", 12, Palette.Accent, FontWeight.SemiBold);
-        var blur = new Slider
+        var blurVal = Kit.Text($"{vm.Settings.SidebarBlur:0}", 12, Palette.Scheme, FontWeight.SemiBold);
+        var blur = new Kit.Slider
         {
             Minimum = 0,
             Maximum = 100,
@@ -203,7 +203,7 @@ public static class SettingsView
         body.Children.Add(SliderRow("模糊度", blur, blurVal));
 
         var tintRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(8) };
-        tintRow.Children.Add(Label("底色"));
+        tintRow.Children.Add(SettingLabel("底色", 72));
         tintRow.Children.Add(ThemeButton("跟随主题", vm.Settings.SidebarTintMode == 0, () => SetBarTint(vm, 0)));
         tintRow.Children.Add(ThemeButton("亮底", vm.Settings.SidebarTintMode == 1, () => SetBarTint(vm, 1)));
         tintRow.Children.Add(ThemeButton("暗底", vm.Settings.SidebarTintMode == 2, () => SetBarTint(vm, 2)));
@@ -486,7 +486,7 @@ public static class SettingsView
     {
         var sp = new StackPanel { Spacing = Palette.F(8) };
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(4) };
-        head.Children.Add(Kit.Text(title, 14, Palette.Text, FontWeight.SemiBold));
+        head.Children.Add(Kit.Text(title, 14, Palette.Title, FontWeight.SemiBold));
         if (!string.IsNullOrEmpty(info))
             head.Children.Add(Info(info!));
         sp.Children.Add(head);
@@ -525,6 +525,15 @@ public static class SettingsView
         ToolTip.SetTip(control, tip);
     }
 
+    /// <summary>设置项标题：12pt 主文字 Medium，与 11pt 说明文字区分开；所有设置行共用同一规格。</summary>
+    private static TextBlock SettingLabel(string text, double width = 0)
+    {
+        var t = Kit.Text(text, 12, Palette.Text, FontWeight.Medium);
+        if (width > 0)
+            t.Width = Palette.F(width);
+        return t;
+    }
+
     /// <summary>表单标签列：11pt text3，宽 72（macOS 的 frame(width:72)）。</summary>
     private static TextBlock Label(string text)
     {
@@ -534,7 +543,7 @@ public static class SettingsView
     }
 
     /// <summary>macOS sliderRow：标签（+说明图标）固定 72 宽，再接 260 宽滑块 + 56 宽 accent 读数。</summary>
-    private static Control SliderRow(string label, Slider slider, TextBlock display, string? info = null)
+    private static Control SliderRow(string label, Kit.Slider slider, TextBlock display, string? info = null)
     {
         slider.Width = Palette.F(260);
         slider.VerticalAlignment = VerticalAlignment.Center;
@@ -548,7 +557,7 @@ public static class SettingsView
             Width = Palette.F(72),
             VerticalAlignment = VerticalAlignment.Center,
         };
-        labelBox.Children.Add(Kit.Text(label, 11, Palette.Text3));
+        labelBox.Children.Add(SettingLabel(label));
         if (!string.IsNullOrEmpty(info))
         {
             var icon = Info(info!);
@@ -569,7 +578,7 @@ public static class SettingsView
     private static Control SwitchRow(string label, bool on, Action<bool> toggle, string? info = null)
     {
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
-        var text = Kit.Text(label, 12, Palette.Text2);
+        var text = SettingLabel(label);
         Grid.SetColumn(text, 0);
         grid.Children.Add(text);
         if (!string.IsNullOrEmpty(info))
@@ -600,13 +609,13 @@ public static class SettingsView
         return grid;
     }
 
-    /// <summary>macOS themeButton：12pt，h18/v6，圆角 8；选中 accent 底白字 semibold，未选中 grayLight 底 text2。</summary>
+    /// <summary>macOS themeButton：12pt，h18/v6，圆角 8；选中使用当前配色方案、文字用对比色，未选中 grayLight 底 text2。</summary>
     private static Border ThemeButton(string label, bool active, Action click)
         => Kit.Plain(
-            Kit.Text(label, 12, active ? Colors.White : Palette.Text2, active ? FontWeight.SemiBold : null),
+            Kit.Text(label, 12, active ? Palette.OnScheme : Palette.Text2, active ? FontWeight.SemiBold : null),
             click,
-            bg: active ? Palette.Accent : Palette.GrayLight,
-            hoverBg: active ? Palette.Blend(Palette.Accent, Colors.Black, 0.08) : Palette.Hover,
+            bg: active ? Palette.Scheme : Palette.GrayLight,
+            hoverBg: active ? Palette.Blend(Palette.Scheme, Colors.Black, 0.08) : Palette.Hover,
             padX: 18, padY: 6, radius: 8);
 
     /// <summary>结果提示行：默认隐藏，出结果时才出现（成功 green，失败 text3）。</summary>
@@ -663,7 +672,7 @@ public static class SettingsView
     /// 若每个 tick 都 SaveSettings() 就会触发 SettingsChanged → 工作台 Render() 重建整个设置页，
     /// 正在拖的 Slider 被移出视觉树、Thumb 收到 PointerCaptureLost，拖动因此在第一下之后失效
     /// （表现：只能点轨道，拖不动滑块）。</summary>
-    private static void WireSlider(MainViewModel vm, Slider s)
+    private static void WireSlider(MainViewModel vm, Kit.Slider s)
     {
         var armed = false;
         void Commit()

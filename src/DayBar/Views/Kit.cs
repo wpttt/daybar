@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Animation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -219,8 +220,8 @@ public static class Kit
         row.Children.Add(Text(text, size, active ? Palette.Text : Palette.Text2,
             active ? FontWeight.SemiBold : FontWeight.Normal));
         return Plain(row, click,
-            bg: active ? Palette.A(Palette.Accent, 0.14) : Colors.Transparent,
-            hoverBg: active ? Palette.A(Palette.Accent, 0.20) : Palette.A(Palette.Text3, 0.10),
+            bg: active ? Palette.A(Palette.Scheme, 0.14) : Colors.Transparent,
+            hoverBg: active ? Palette.A(Palette.Scheme, 0.20) : Palette.A(Palette.Text3, 0.10),
             padX: padX, padY: padY, radius: radius, help: help);
     }
 
@@ -247,10 +248,10 @@ public static class Kit
         foreach (var (label, active, click, help) in items)
         {
             row.Children.Add(Plain(
-                Text(label, 11, active ? Colors.White : Palette.Text2, active ? FontWeight.SemiBold : FontWeight.Normal),
+                Text(label, 11, active ? Palette.OnScheme : Palette.Text2, active ? FontWeight.SemiBold : FontWeight.Normal),
                 click,
-                bg: active ? Palette.Accent : Colors.Transparent,
-                hoverBg: active ? Palette.Accent : Palette.A(Palette.Text3, 0.12),
+                bg: active ? Palette.Scheme : Colors.Transparent,
+                hoverBg: active ? Palette.Scheme : Palette.A(Palette.Text3, 0.12),
                 padX: 9, padY: 3, radius: 999, help: help));
         }
         return new Border
@@ -315,7 +316,7 @@ public static class Kit
             Width = w,
             Height = h,
             CornerRadius = new CornerRadius(h / 2),
-            Background = Palette.B(on ? Palette.Accent : Palette.Line),
+            Background = Palette.B(on ? Palette.Scheme : Palette.Line),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
             Cursor = new Cursor(StandardCursorType.Hand),
@@ -325,7 +326,7 @@ public static class Kit
         {
             Width = knob,
             Height = knob,
-            Fill = Brushes.White,
+            Fill = Palette.B(on ? Palette.OnScheme : Colors.White),
             HorizontalAlignment = on ? HorizontalAlignment.Right : HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(Palette.F(2)),
@@ -381,5 +382,132 @@ public static class Kit
         stack.Children.Add(Ui.Icon(icon, Palette.Text3, iconSize, 1.3));
         stack.Children.Add(Text(text, textSize, Palette.Text3, wrap: true));
         return stack;
+    }
+
+    /// <summary>
+    /// 设置页滑块：自绘细轨道 + 蓝色描边白色小圆钮。比 Fluent 默认滑块矮很多，
+    /// 避免设置行被大圆钮撑高；拖动时通过 Value 属性变化驱动物理预览，松手由 WireSlider 落盘。
+    /// </summary>
+    public sealed class Slider : RangeBase
+    {
+        private const double ThumbDiameter = 12;
+        private const double TrackHeight = 4;
+
+        private bool _dragging;
+
+        public double TickFrequency { get; set; } = 1;
+        public bool IsSnapToTickEnabled { get; set; }
+
+        public Slider()
+        {
+            Height = Palette.F(18);
+            Cursor = new Cursor(StandardCursorType.Hand);
+            Focusable = true;
+            Minimum = 0;
+            Maximum = 1;
+
+            PropertyChanged += (_, e) =>
+            {
+                if (e.Property == ValueProperty || e.Property == MinimumProperty || e.Property == MaximumProperty)
+                    InvalidateVisual();
+            };
+            PointerPressed += OnPressed;
+            PointerMoved += OnMoved;
+            PointerReleased += OnReleased;
+            PointerCaptureLost += (_, _) => _dragging = false;
+            KeyDown += (_, e) =>
+            {
+                var step = IsSnapToTickEnabled && TickFrequency > 0
+                    ? TickFrequency
+                    : Math.Max(0.001, (Maximum - Minimum) / 100);
+                if (e.Key == Key.Left)
+                {
+                    SetCurrentValue(ValueProperty, Math.Max(Minimum, Value - step));
+                    e.Handled = true;
+                }
+                else if (e.Key == Key.Right)
+                {
+                    SetCurrentValue(ValueProperty, Math.Min(Maximum, Value + step));
+                    e.Handled = true;
+                }
+            };
+        }
+
+        private double ThumbR => Palette.F(ThumbDiameter / 2);
+
+        public override void Render(DrawingContext ctx)
+        {
+            base.Render(ctx);
+            var w = Bounds.Width;
+            var h = Bounds.Height;
+            if (w <= 2 || h <= 2)
+                return;
+
+            var r = ThumbR;
+            var trackH = Palette.F(TrackHeight);
+            var y = (h - trackH) / 2;
+            var x0 = r;
+            var x1 = w - r;
+            if (x1 <= x0)
+                return;
+
+            var track = new Rect(x0, y, x1 - x0, trackH);
+            ctx.DrawRectangle(Palette.B(Palette.GrayLight), null, track, trackH / 2, trackH / 2);
+
+            var range = Maximum - Minimum;
+            var t = range <= 0 ? 0 : Math.Clamp((Value - Minimum) / range, 0, 1);
+            var thumbX = x0 + (x1 - x0) * t;
+            if (thumbX > x0)
+                ctx.DrawRectangle(Palette.B(Palette.Scheme), null,
+                    new Rect(x0, y, thumbX - x0, trackH), trackH / 2, trackH / 2);
+
+            // 白色小圆钮：方案色描边 + 轻微投影，避免在浅色轨道上看不清。
+            var cy = h / 2;
+            ctx.DrawEllipse(Palette.BA(Colors.Black, Palette.IsDark ? 0.30 : 0.14), null,
+                new Rect(thumbX - r, cy - r + Palette.F(1), r * 2, r * 2));
+            ctx.DrawEllipse(Palette.B(Colors.White),
+                new Pen(Palette.B(Palette.Scheme), Palette.F(1.6)),
+                new Rect(thumbX - r, cy - r, r * 2, r * 2));
+        }
+
+        private void OnPressed(object? sender, PointerPressedEventArgs e)
+        {
+            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+                return;
+            _dragging = true;
+            e.Pointer.Capture(this);
+            UpdateFromPointer(e.GetPosition(this));
+            e.Handled = true;
+        }
+
+        private void OnMoved(object? sender, PointerEventArgs e)
+        {
+            if (!_dragging)
+                return;
+            UpdateFromPointer(e.GetPosition(this));
+            e.Handled = true;
+        }
+
+        private void OnReleased(object? sender, PointerReleasedEventArgs e)
+        {
+            if (!_dragging)
+                return;
+            _dragging = false;
+            e.Pointer.Capture(null);
+            e.Handled = true;
+        }
+
+        private void UpdateFromPointer(Point p)
+        {
+            var r = ThumbR;
+            var x0 = r;
+            var x1 = Math.Max(x0 + 1, Bounds.Width - r);
+            var t = Math.Clamp((p.X - x0) / (x1 - x0), 0, 1);
+            var v = Minimum + t * (Maximum - Minimum);
+            if (IsSnapToTickEnabled && TickFrequency > 0)
+                v = Minimum + Math.Round((v - Minimum) / TickFrequency) * TickFrequency;
+            v = Math.Clamp(v, Minimum, Maximum);
+            SetCurrentValue(ValueProperty, v);
+        }
     }
 }

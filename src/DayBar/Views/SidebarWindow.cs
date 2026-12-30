@@ -39,25 +39,38 @@ public class SidebarWindow : Window
     private readonly Border _tint;
     private bool _sinking;
 
-    /// <summary>本次运行中用户拖过右下角缩放手柄：之后设置刷新不再用公式覆盖用户尺寸（重启才重算）。</summary>
+    /// <summary>本次运行中用户拖过缩放边缘：之后设置刷新不再用公式覆盖用户尺寸（重启才重算）。</summary>
     private bool _userSized;
     private GlobalMouseHook? _menuHook;
+    private Border? _lockBtn;
+    private bool _pointerInside;
 
     // 手动拖动/缩放
     private PressKind _kind;
+    private ResizeEdges _edges;
     private bool _moved;
-    private Point _pressAt;
     private PixelPoint _posOrigin;
     private PixelPoint _lastMove;
+    private PixelPoint _resizePos;
     private PixelPoint _pressScreen;
     private PixelPoint _lastGoodPos = new(-1, -1);
     private Size _sizeOrigin;
 
+    private const double CardRadius = 8;
+
     private static readonly Cursor CurArrow = new(StandardCursorType.Arrow);
     private static readonly Cursor CurMove = new(StandardCursorType.SizeAll);
-    private static readonly Cursor CurResize = new(StandardCursorType.BottomRightCorner);
+    private static readonly Cursor CurSizeNS = new(StandardCursorType.SizeNorthSouth);
+    private static readonly Cursor CurSizeWE = new(StandardCursorType.SizeWestEast);
+    private static readonly Cursor CurNW = new(StandardCursorType.TopLeftCorner);
+    private static readonly Cursor CurNE = new(StandardCursorType.TopRightCorner);
+    private static readonly Cursor CurSW = new(StandardCursorType.BottomLeftCorner);
+    private static readonly Cursor CurSE = new(StandardCursorType.BottomRightCorner);
 
     private enum PressKind { None, Move, Resize }
+
+    [Flags]
+    private enum ResizeEdges { None = 0, N = 1, S = 2, E = 4, W = 8 }
 
     public SidebarWindow(MainViewModel vm)
     {
@@ -112,7 +125,7 @@ public class SidebarWindow : Window
 
         _card = new Border
         {
-            CornerRadius = new CornerRadius(Palette.F(12)),
+            CornerRadius = new CornerRadius(Palette.F(CardRadius)),
             ClipToBounds = true,
             Padding = new Thickness(0),
             Background = Brushes.Transparent,
@@ -125,7 +138,7 @@ public class SidebarWindow : Window
         {
             if (_card.Bounds.Width < 2 || _card.Bounds.Height < 2)
                 return;
-            var r = Palette.F(12);
+            var r = Palette.F(CardRadius);
             _card.Clip = new RectangleGeometry(new Rect(0, 0, _card.Bounds.Width, _card.Bounds.Height), r, r);
         }
         _card.SizeChanged += (_, _) => ClipCard();
@@ -134,6 +147,8 @@ public class SidebarWindow : Window
         var root = new Grid();
         root.Children.Add(_card);
         root.Children.Add(_menu);
+        root.PointerEntered += (_, _) => { _pointerInside = true; ApplyLockVisibility(); };
+        root.PointerExited += (_, _) => { _pointerInside = false; ApplyLockVisibility(); };
         Content = root;
         HookPointer();
 
@@ -266,7 +281,7 @@ public class SidebarWindow : Window
         _card.BorderThickness = new Thickness(0);
         _card.BorderBrush = Brushes.Transparent;
         _card.BoxShadow = default;
-        _card.CornerRadius = new CornerRadius(Palette.F(12));
+        _card.CornerRadius = new CornerRadius(Palette.F(CardRadius));
         if (Math.Abs(s.SidebarBlur) < 0.5)
             _bg.Source = null;
         else
@@ -397,7 +412,7 @@ public class SidebarWindow : Window
         Grid.SetColumn(title, 1);
         _top.Children.Add(title);
 
-        var add = Ui.Ghost(Logo.Plus(Palette.SidebarText2, 13), () => _ = Edit(null), 5, 3, 0.12);
+        var add = Ui.Ghost(Logo.Plus(Palette.SidebarText2, 11, 1.7), () => _ = Edit(null), 4, 2, 0.12);
         ToolTip.SetTip(add, "新建任务");
         add.HorizontalAlignment = HorizontalAlignment.Right;
         add.VerticalAlignment = VerticalAlignment.Center;
@@ -438,7 +453,7 @@ public class SidebarWindow : Window
                 new BrushTransition { Property = Border.BackgroundProperty, Duration = TimeSpan.FromMilliseconds(120) },
             },
         };
-        ToolTip.SetTip(lockBtn, Locked ? "已锁定：点击解锁（解锁后可拖顶栏移动、拖右下角缩放）" : "未锁定：点击重新锁定");
+        ToolTip.SetTip(lockBtn, Locked ? "已锁定：点击解锁（解锁后可拖顶栏移动、拖边缘或四角缩放）" : "未锁定：点击重新锁定");
         lockBtn.PointerEntered += (_, _) => lockBtn.Background = Palette.BA(Palette.Text3, 0.14);
         lockBtn.PointerExited += (_, _) => lockBtn.Background = Brushes.Transparent;
         lockBtn.Tapped += (_, e) =>
@@ -448,16 +463,27 @@ public class SidebarWindow : Window
             ToggleLock();
         };
         left.Children.Add(lockBtn);
+        _lockBtn = lockBtn;
+        ApplyLockVisibility();
 
         if (!Locked)
         {
-            var hint = Ui.Flat("拖顶栏移动 · 拖右下角缩放", 9.5, Palette.SidebarText3);
+            var hint = Ui.Flat("拖顶栏移动 · 拖边缘或四角缩放", 9.5, Palette.SidebarText3);
             hint.VerticalAlignment = VerticalAlignment.Center;
             hint.TextTrimming = TextTrimming.CharacterEllipsis;
             left.Children.Add(hint);
         }
         Grid.SetColumn(left, 0);
         _bottom.Children.Add(left);
+    }
+
+    /// <summary>小锁默认隐藏，只有光标进入常驻条范围才显示；隐藏时保留占位，避免文字跳动。</summary>
+    private void ApplyLockVisibility()
+    {
+        if (_lockBtn == null)
+            return;
+        _lockBtn.Opacity = _pointerInside ? 1 : 0;
+        _lockBtn.IsHitTestVisible = _pointerInside;
     }
 
     /// <summary>
@@ -471,9 +497,54 @@ public class SidebarWindow : Window
         PointerCaptureLost += (_, _) => { _kind = PressKind.None; _moved = false; };
     }
 
-    private bool InCorner(Point p) =>
-        Bounds.Width > 0 && Bounds.Height > 0 &&
-        p.X >= Bounds.Width - Palette.F(16) && p.Y >= Bounds.Height - Palette.F(16);
+    private ResizeEdges HitEdges(Point p)
+    {
+        if (Bounds.Width <= 0 || Bounds.Height <= 0)
+            return ResizeEdges.None;
+        var edge = Palette.F(8);
+        var corner = Palette.F(16);
+        var nearL = p.X <= corner;
+        var nearR = p.X >= Bounds.Width - corner;
+        var nearT = p.Y <= corner;
+        var nearB = p.Y >= Bounds.Height - corner;
+        if (nearL && nearT)
+            return ResizeEdges.N | ResizeEdges.W;
+        if (nearR && nearT)
+            return ResizeEdges.N | ResizeEdges.E;
+        if (nearL && nearB)
+            return ResizeEdges.S | ResizeEdges.W;
+        if (nearR && nearB)
+            return ResizeEdges.S | ResizeEdges.E;
+        var e = ResizeEdges.None;
+        if (p.X <= edge)
+            e |= ResizeEdges.W;
+        else if (p.X >= Bounds.Width - edge)
+            e |= ResizeEdges.E;
+        if (p.Y <= edge)
+            e |= ResizeEdges.N;
+        else if (p.Y >= Bounds.Height - edge)
+            e |= ResizeEdges.S;
+        return e;
+    }
+
+    private static Cursor CursorFor(ResizeEdges e)
+    {
+        var left = e.HasFlag(ResizeEdges.W);
+        var right = e.HasFlag(ResizeEdges.E);
+        var top = e.HasFlag(ResizeEdges.N);
+        var bottom = e.HasFlag(ResizeEdges.S);
+        if (top && left)
+            return CurNW;
+        if (top && right)
+            return CurNE;
+        if (bottom && left)
+            return CurSW;
+        if (bottom && right)
+            return CurSE;
+        if (top || bottom)
+            return CurSizeNS;
+        return CurSizeWE;
+    }
 
     private static bool IsButton(object? src)
     {
@@ -487,32 +558,45 @@ public class SidebarWindow : Window
         return false;
     }
 
+    private static bool IsInteractive(object? src) => Ui.IsInsideTag(src, "lock") || IsButton(src);
+
     private void OnBarPressed(object? sender, PointerPressedEventArgs e)
     {
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
             return;
         if (Locked)
             return;   // 锁定：不拖动、不缩放；左下角的小锁自己处理点击
+        if (IsInteractive(e.Source))
+            return;   // 小锁/新建按钮自己处理点击，不当作拖拽
 
         var p = e.GetPosition(this);
-        if (InCorner(p))
+        var edges = HitEdges(p);
+        if (edges != ResizeEdges.None)
+        {
             _kind = PressKind.Resize;
-        else if (p.Y <= TopBarH() + 4 && !IsButton(e.Source))
+            _edges = edges;
+        }
+        else if (p.Y <= TopBarH() + 4)
+        {
             _kind = PressKind.Move;
+            _edges = ResizeEdges.None;
+        }
         else
+        {
             return;
+        }
 
-        _pressAt = p;
         // 移动用「屏幕物理像素」做基准：Position 就是物理像素，和 Avalonia 的
         // 逻辑像素位移混用会在 DPI≠100% 或坐标回写滞后时产生来回抖动。
         _pressScreen = CursorPos();
         _posOrigin = Position;
         _lastMove = _posOrigin;
+        _resizePos = _posOrigin;
         _sizeOrigin = new Size(Width, Height);
         _moved = false;
         e.Pointer.Capture(this);
         e.Handled = true;
-        Cursor = _kind == PressKind.Move ? CurMove : CurResize;
+        Cursor = _kind == PressKind.Move ? CurMove : CursorFor(_edges);
     }
 
     private void OnBarMoved(object? sender, PointerEventArgs e)
@@ -520,10 +604,14 @@ public class SidebarWindow : Window
         if (_kind == PressKind.None)
         {
             var p = e.GetPosition(this);
-            var want = Locked ? CurArrow
-                : InCorner(p) ? CurResize
-                : p.Y <= TopBarH() + 4 && !IsButton(e.Source) ? CurMove
-                : CurArrow;
+            var want = CurArrow;
+            if (!Locked && !IsInteractive(e.Source))
+            {
+                var edges = HitEdges(p);
+                want = edges != ResizeEdges.None ? CursorFor(edges)
+                    : p.Y <= TopBarH() + 4 ? CurMove
+                    : CurArrow;
+            }
             if (!ReferenceEquals(Cursor, want))
                 Cursor = want;
             return;
@@ -546,23 +634,51 @@ public class SidebarWindow : Window
             return;
         }
 
-        // 右下角缩放：用窗口内逻辑坐标做增量，拖右边/下边改变尺寸。
-        var p2 = e.GetPosition(this);
-        var dx = p2.X - _pressAt.X;
-        var dy = p2.Y - _pressAt.Y;
-        if (Math.Abs(dx) > 3 || Math.Abs(dy) > 3)
-            _moved = true;
+        // 八向缩放：按边/角移动对应边界，另一侧边界保持不动；整窗始终留在工作区内。
+        var nowPos = CursorPos();
         var scr = Screens.ScreenFromWindow(this) ?? Screens.Primary;
         var wa = scr?.WorkingArea ?? new PixelRect(0, 0, 1920, 1080);
         var scale = scr?.Scaling ?? 1.0;
-        var maxW = Math.Max(300, wa.Width / scale - Position.X / scale - 8);
-        var maxH = Math.Max(260, wa.Height / scale - Position.Y / scale - 8);
-        var nw = Math.Clamp(_sizeOrigin.Width + dx, 280, maxW);
-        var nh = Math.Clamp(_sizeOrigin.Height + dy, 240, maxH);
-        Width = nw;
-        Height = nh;
+        var dx = nowPos.X - _pressScreen.X;
+        var dy = nowPos.Y - _pressScreen.Y;
+        if (Math.Abs(dx) > 2 || Math.Abs(dy) > 2)
+            _moved = true;
+
+        var minW = 280 * scale;
+        var minH = 240 * scale;
+        var margin = 8 * scale;
+        double l = _posOrigin.X;
+        double t = _posOrigin.Y;
+        double r = l + _sizeOrigin.Width * scale;
+        double b = t + _sizeOrigin.Height * scale;
+        if (_edges.HasFlag(ResizeEdges.W))
+            l += dx;
+        if (_edges.HasFlag(ResizeEdges.E))
+            r += dx;
+        if (_edges.HasFlag(ResizeEdges.N))
+            t += dy;
+        if (_edges.HasFlag(ResizeEdges.S))
+            b += dy;
+        if (_edges.HasFlag(ResizeEdges.W))
+            l = Math.Max(wa.X, Math.Min(l, r - minW));
+        else if (_edges.HasFlag(ResizeEdges.E))
+            r = Math.Min(wa.X + wa.Width - margin, Math.Max(r, l + minW));
+        if (_edges.HasFlag(ResizeEdges.N))
+            t = Math.Max(wa.Y, Math.Min(t, b - minH));
+        else if (_edges.HasFlag(ResizeEdges.S))
+            b = Math.Min(wa.Y + wa.Height - margin, Math.Max(b, t + minH));
+
+        var nw = Math.Max(minW, r - l);
+        var nh = Math.Max(minH, b - t);
+        var rx = (int)Math.Round(l);
+        var ry = (int)Math.Round(t);
+        if (rx != _posOrigin.X || ry != _posOrigin.Y)
+            Win32.MoveTo(this, rx, ry);
+        _resizePos = new PixelPoint(rx, ry);
+        Width = nw / scale;
+        Height = nh / scale;
         // 不激活的无边框窗口对 Width/Height 的响应有延迟，直接推 HWND 才能跟手。
-        Win32.ResizeTo(this, (int)Math.Round(nw * scale), (int)Math.Round(nh * scale));
+        Win32.ResizeTo(this, (int)Math.Round(nw), (int)Math.Round(nh));
         e.Handled = true;
     }
 
@@ -573,6 +689,7 @@ public class SidebarWindow : Window
         var kind = _kind;
         var moved = _moved;
         _kind = PressKind.None;
+        _edges = ResizeEdges.None;
         _moved = false;
         Cursor = CurArrow;
         try
@@ -587,7 +704,10 @@ public class SidebarWindow : Window
         if (kind == PressKind.Move)
             Position = _lastMove;   // 同步给 Avalonia 的位置状态
         if (kind == PressKind.Resize)
+        {
             _userSized = true;    // 本次运行锁定用户尺寸
+            Position = _resizePos;
+        }
         SaveSize();
         KeepDown();
         Dispatcher.UIThread.Post(() => { Rebuild(); UpdateBackdrop(); }, DispatcherPriority.Background);
@@ -632,7 +752,7 @@ public class SidebarWindow : Window
         var sp = new StackPanel { Spacing = 1 + RowGap };
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(2, 2, 0, 2) };
         head.Children.Add(new Border { Width = 4, Height = 4, CornerRadius = new CornerRadius(2), Background = Palette.B(color), VerticalAlignment = VerticalAlignment.Center });
-        head.Children.Add(Ui.Flat($"{title} · {list.Count}", 10.5, Palette.SidebarText2, FontWeight.SemiBold));
+        head.Children.Add(Ui.Flat($"{title} · {list.Count}", 10.5, Palette.SidebarCategoryTitle(color, BarDark), FontWeight.SemiBold));
         sp.Children.Add(head);
 
         if (list.Count == 0 && emptyHint != null)
@@ -699,14 +819,14 @@ public class SidebarWindow : Window
             BorderThickness = new Thickness(1),
             BorderBrush = Palette.BA(Palette.IsDark ? Colors.White : Colors.Black, 0.10),
             Padding = new Thickness(4),
-            BoxShadow = BoxShadows.Parse("0 8 26 2 #3B000000"),
+            BoxShadow = BoxShadows.Parse("0 4 12 0 #2E000000"),
             Child = panel,
         };
-        // 外圈留 8px 透明边：Popup 宿主窗口的直角底不会贴到圆角上（否则圆角外能看到直角痕迹）。
+        // 外圈留 16px 透明边：给阴影留足扩散空间，Popup 宿主窗口的直角底也不会贴到圆角上。
         _menu.Child = new Border
         {
             Background = Brushes.Transparent,
-            Padding = new Thickness(8),
+            Padding = new Thickness(16),
             Child = card,
         };
         _menu.IsOpen = false;

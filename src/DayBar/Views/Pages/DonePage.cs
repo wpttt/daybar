@@ -35,7 +35,7 @@ public static class DonePage
             ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*"),
             Margin = new Thickness(Palette.F(16), Palette.F(10)),
         };
-        var title = Kit.Text("已完成", 18, Palette.Text, FontWeight.Bold);
+        var title = Kit.Text("已完成", 18, Palette.Title, FontWeight.Bold);
         Grid.SetColumn(title, 0);
         header.Children.Add(title);
 

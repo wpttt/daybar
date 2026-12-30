@@ -60,14 +60,14 @@ public static class TasksPage
         foreach (var name in Categories)
         {
             var category = name;
-            chips.Add(Kit.Chip(category, vm.FilterCategory == category,
+            chips.Add(Kit.Chip(category == "全部" ? "全部分类" : category, vm.FilterCategory == category,
                 () =>
                 {
                     vm.FilterCategory = category;
                     vm.FilterProject = "全部"; // 分类与项目二选一
                     ctx.Refresh();
                 },
-                dot: category == "全部" ? Palette.Text3 : Palette.CategoryColor(category),
+                dot: category == "全部" ? null : Palette.CategoryColor(category),
                 help: category == "全部" ? "显示全部分类" : $"只看「{category}」分类"));
         }
         var chipBar = Kit.ChipBar(chips);

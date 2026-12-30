@@ -88,7 +88,7 @@ public sealed class WeeklyBarChart : Control
             var dateTop = h - dateText.Height;
             var barTop = dateTop - gap - barH;
 
-            var brush = count == 0 ? Palette.B(Palette.Line) : Palette.B(Palette.Accent);
+            var brush = count == 0 ? Palette.B(Palette.Line) : Palette.B(Palette.Scheme);
             ctx.DrawRectangle(brush, null, new Rect(cx - barW / 2, barTop, barW, barH), radius, radius);
 
             // 30 天只给有数据的日子标数字；日期从今天往前每 step 天标一个，今天必标。
@@ -137,7 +137,7 @@ public sealed class YearHeatmap : Control
         _heat = heat;
         _onPick = onPick;
         _yearStart = new DateTime(year, 1, 1);
-        _offset = ((int)_yearStart.DayOfWeek + 6) % 7;   // 周一 = 0
+        _offset = (int)_yearStart.DayOfWeek;   // 周日 = 0
         _days = DateTime.IsLeapYear(year) ? 366 : 365;
         _weeks = (_offset + _days + 6) / 7;
 
@@ -225,10 +225,10 @@ public sealed class YearHeatmap : Control
             var brush = count switch
             {
                 <= 0 => Palette.B(Palette.Line),
-                1 => Palette.BA(Palette.Accent, 0.30),
-                2 => Palette.BA(Palette.Accent, 0.55),
-                3 => Palette.BA(Palette.Accent, 0.80),
-                _ => Palette.B(Palette.Accent),
+                1 => Palette.BA(Palette.Scheme, 0.30),
+                2 => Palette.BA(Palette.Scheme, 0.55),
+                3 => Palette.BA(Palette.Scheme, 0.80),
+                _ => Palette.B(Palette.Scheme),
             };
             ctx.DrawRectangle(brush, null, new Rect(x, y, cell, cell), radius, radius);
         }
@@ -247,8 +247,8 @@ public sealed class YearHeatmap : Control
             lastRight = x + label.Width;
         }
 
-        // 左侧星期标签：一 / 三 / 五（行号 0 / 2 / 4，周一为首行）。
-        foreach (var (row, text) in new[] { (0, "一"), (2, "三"), (4, "五") })
+        // 左侧星期标签：日 / 二 / 四（行号 0 / 2 / 4，周日为首行）。
+        foreach (var (row, text) in new[] { (0, "日"), (2, "二"), (4, "四") })
         {
             var label = ReviewDraw.Text(text, 8.5, Palette.Text3);
             var y = top + row * (cell + gap) + (cell - label.Height) / 2;

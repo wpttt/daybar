@@ -27,6 +27,9 @@ public static class OverviewPage
     /// <summary>整页会被重建（vm.Changed 等），滚动位置存在这里，恢复时用。</summary>
     private static double _scrollY;
 
+    /// <summary>热力图年份：0 = 跟随今年；整页重建后保留。</summary>
+    private static int _heatYear;
+
     /// <summary>统计时段：7 / 30 天，0 = 全部时间。整页重建后保留。</summary>
     private static int _rangeDays = 7;
 
@@ -81,14 +84,21 @@ public static class OverviewPage
             Margin = new Thickness(Palette.F(16)),
         };
         root.Children.Add(Header(today, todayDone));
-        root.Children.Add(Panel("全年任务日历", $"{today.Year} 年 · 按任务覆盖的日期计数",
-            new YearHeatmap(today.Year, stats.YearHeat,
+        var heatYear = _heatYear == 0 ? today.Year : _heatYear;
+        var minYear = Math.Min(today.Year - 5, vm.Tasks.Select(t => t.StartAt?.Year ?? t.CreatedAt.Year).DefaultIfEmpty(today.Year).Min());
+        var maxYear = Math.Max(today.Year + 1, vm.Tasks.Select(t => t.StartAt?.Year ?? t.CreatedAt.Year).DefaultIfEmpty(today.Year).Max());
+        heatYear = Math.Clamp(heatYear, minYear, maxYear);
+        var heatMap = CalendarQuery.Build(vm.Tasks, new DateTime(heatYear, 1, 1), new DateTime(heatYear, 12, 31)).Days
+            .ToDictionary(d => d.Date, d => d.Items.Count);
+        root.Children.Add(Panel("任务分布", null,
+            new YearHeatmap(heatYear, heatMap,
                 day =>
                 {
                     ctx.SelectedDate = day;
-                    ctx.MonthOffset = day.Month - today.Month;
+                    ctx.MonthOffset = (day.Year - today.Year) * 12 + day.Month - today.Month;
                     ctx.Navigate("日历");
-                })));
+                }),
+            YearPicker(ctx, heatYear, minYear, maxYear)));
         root.Children.Add(RangeChips(ctx));
         root.Children.Add(KpiRow(doneCount, overdueCount, pendingCount,
             () => Jump(donePanel), () => Jump(overduePanel), () => Jump(pendingPanel)));
@@ -163,7 +173,7 @@ public static class OverviewPage
             Spacing = Palette.F(2),
             HorizontalAlignment = HorizontalAlignment.Left,
         };
-        stack.Children.Add(Kit.Text("概览", 16, Palette.Text, FontWeight.SemiBold));
+        stack.Children.Add(Kit.Text("概览", 16, Palette.Title, FontWeight.SemiBold));
         stack.Children.Add(Kit.Text(
             $"今天 · {today.ToString("M月d日", ReviewDraw.Zh)} · 今日已完成 {todayDone} 项", 11, Palette.Text3));
         return stack;
@@ -239,19 +249,43 @@ public static class OverviewPage
 
     // ── 通用面板 ────────────────────────────────────────────────────────
 
-    /// <summary>macOS <c>ReviewPanel</c>：标题 12 semibold + 可选副标题 10，内边距 14，卡片圆角 12。</summary>
-    private static Border Panel(string title, string? subtitle, Control content)
+    /// <summary>macOS <c>ReviewPanel</c>：标题 12 semibold + 可选副标题 10，内边距 14，卡片圆角 12；right 放到标题行右端。</summary>
+    private static Border Panel(string title, string? subtitle, Control content, Control? right = null)
     {
-        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(6) };
-        head.Children.Add(Kit.Text(title, 12, Palette.Text, FontWeight.SemiBold));
+        var head = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        var titles = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(6), VerticalAlignment = VerticalAlignment.Center };
+        titles.Children.Add(Kit.Text(title, 12, Palette.Title, FontWeight.SemiBold));
         if (subtitle != null)
-            head.Children.Add(Kit.Text(subtitle, 10, Palette.Text3));
+            titles.Children.Add(Kit.Text(subtitle, 10, Palette.Text3));
+        Grid.SetColumn(titles, 0);
+        head.Children.Add(titles);
+        if (right != null)
+        {
+            right.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(right, 1);
+            head.Children.Add(right);
+        }
 
         var stack = new StackPanel { Spacing = Palette.F(10) };
         stack.Children.Add(head);
         stack.Children.Add(content);
 
         return Kit.Panel(stack, pad: 14, radius: 12);
+    }
+
+    private static Control YearPicker(WorkbenchContext ctx, int year, int minYear, int maxYear)
+    {
+        var prev = Kit.IconButton("左", () => { _heatYear = Math.Max(minYear, year - 1); ctx.Refresh(); }, 10, "上一年", Palette.Text2);
+        var next = Kit.IconButton("右", () => { _heatYear = Math.Min(maxYear, year + 1); ctx.Refresh(); }, 10, "下一年", Palette.Text2);
+        var label = Kit.Plain(
+            Kit.Text($"{year} 年", 12, Palette.Text2, FontWeight.Medium),
+            () => { _heatYear = 0; ctx.Refresh(); },
+            help: "回到今年");
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Palette.F(2), VerticalAlignment = VerticalAlignment.Center };
+        row.Children.Add(prev);
+        row.Children.Add(label);
+        row.Children.Add(next);
+        return row;
     }
 
     private static Control EmptyHint()
@@ -419,7 +453,7 @@ public static class OverviewPage
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0, max - kv.Value), GridUnitType.Star) });
             var fill = new Border
             {
-                Background = Palette.B(Palette.Accent),
+                Background = Palette.B(Palette.Scheme),
                 CornerRadius = new CornerRadius(Palette.F(3)),
             };
             Grid.SetColumn(fill, 0);

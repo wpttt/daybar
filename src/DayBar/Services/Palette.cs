@@ -27,6 +27,14 @@ public static class Palette
     public static Color Green { get; private set; } = Color.Parse("#2FA36B");
     public static Color Purple { get; private set; } = Color.Parse("#7A5AF8");
 
+    // ── 配色方案（设置-外观）：沿用原「字体颜色」的 8 个色板 ──
+    /// <summary>当前配色方案色（选中的色板颜色）：用于正文/常驻条任务标题/热力图/选项选中态等。</summary>
+    public static Color Scheme { get; private set; } = Color.Parse("#4365F0");
+    /// <summary>压在配色方案色上的文字/图标色（浅色方案上用深字，深色方案上用白字）。</summary>
+    public static Color OnScheme { get; private set; } = Colors.White;
+    /// <summary>页面/板块标题固定文字色：不随配色方案改变，始终跟随明暗主题。</summary>
+    public static Color Title { get; private set; } = Color.Parse("#1C1F27");
+
     // ── 表面（浅 / 深）──
     public static Color Bg { get; private set; } = Color.Parse("#F6F7FA");
     public static Color Card { get; private set; } = Colors.White;
@@ -75,6 +83,17 @@ public static class Palette
     private static Color Text2For(bool dark) => Color.Parse(dark ? "#A8AFC0" : "#4A5163");
     private static Color Text3For(bool dark) => Color.Parse(dark ? "#767D91" : "#8B92A4");
 
+    /// <summary>相对亮度（sRGB 线性化），用来给方案色挑选对比文字色。</summary>
+    private static double Luminance(Color c)
+    {
+        static double Lin(byte v)
+        {
+            var s = v / 255.0;
+            return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+        }
+        return 0.2126 * Lin(c.R) + 0.7152 * Lin(c.G) + 0.0722 * Lin(c.B);
+    }
+
     // ── 常驻条专用配色（可以独立于工作台，按桌面壁纸深浅选亮底/暗底）──
     public static bool SidebarDark { get; private set; }
     public static Color SidebarText { get; private set; } = Color.Parse("#1A1D24");
@@ -83,16 +102,21 @@ public static class Palette
     public static Color SidebarSurface { get; private set; } = Color.Parse("#F4F6FB");
 
     /// <param name="dark">常驻条是否为暗底（卡片用深色玻璃）。</param>
-    /// <param name="textOverride">用户在设置里挑的字体颜色；null 表示自动。</param>
+    /// <param name="textOverride">用户在设置里挑的配色方案颜色；null 表示自动。</param>
     public static void ApplySidebar(bool dark, Color? textOverride)
     {
         SidebarDark = dark;
         var t = textOverride ?? (dark ? Color.Parse("#F2F4FA") : Color.Parse("#1A1D24"));
         SidebarText = t;
-        SidebarText2 = Blend(t, dark ? Color.Parse("#11141A") : Colors.White, dark ? 0.30 : 0.26);
-        SidebarText3 = Blend(t, dark ? Color.Parse("#11141A") : Colors.White, dark ? 0.52 : 0.48);
+        // 次级文字固定取默认色，不随配色方案染色；只有任务标题用 SidebarText。
+        SidebarText2 = Text2For(dark);
+        SidebarText3 = Text3For(dark);
         SidebarSurface = dark ? Color.Parse("#161A21") : Color.Parse("#F2F4FA");
     }
+
+    /// <summary>常驻条分类标题色：与分类颜色同一色系的深色（暗底则提亮），不随配色方案变化。</summary>
+    public static Color SidebarCategoryTitle(Color color, bool dark)
+        => dark ? Blend(color, Colors.White, 0.22) : Blend(color, Colors.Black, 0.28);
 
     public static void ApplyTheme(bool dark)
     {
@@ -111,6 +135,7 @@ public static class Palette
             SidebarTint = Color.Parse("#12151B");
             AccentLight = Color.Parse("#2A3450");
             Hover = Color.Parse("#2E3440");
+            Title = Color.Parse("#F2F4FA");
         }
         else
         {
@@ -126,15 +151,18 @@ public static class Palette
             SidebarTint = Color.Parse("#F7F8FD");
             AccentLight = Color.Parse("#E9EDFE");
             Hover = Color.Parse("#F0F2F7");
+            Title = Color.Parse("#1C1F27");
         }
         _text2 = Text2For(dark);
         _text3 = Text3For(dark);
     }
 
-    /// <summary>设置正文字色；次级文字固定取 macOS 的 text2/text3（不再跟随正文字色染色）。</summary>
+    /// <summary>设置正文字色与配色方案色；次级文字固定取 macOS 的 text2/text3（不再跟随正文字色染色）。</summary>
     public static void ApplyTextColor(Color c)
     {
         _text = c;
+        Scheme = c;
+        OnScheme = Luminance(c) > 0.30 ? Color.Parse("#1C1F27") : Colors.White;
         _text2 = Text2For(IsDark);
         _text3 = Text3For(IsDark);
     }
