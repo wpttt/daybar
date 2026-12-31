@@ -58,11 +58,11 @@ internal sealed class TaskEditorDatePicker
     private TextBlock? _hourText;
     private TextBlock? _minuteText;
     private bool _filling;
-    private string? _appliedTime;
-    // 日历内部（选日期 / 点时间箭头）写回输入框时置位：此时 TextChanged 可能异步触发，
-    // 单靠同步的 _filling 会在回调时已复位，导致浮层被误收起。仅用户手输才收起浮层。
-    private bool _writingDate;
-    private bool _writingTime;
+    // 日历内部写回输入框时记录“刚写进去的文本”。TextChanged 可能在写回之后才异步回调，
+    // 任何同步标志（_filling / 布尔位）那时都已复位，浮层会被误收起；
+    // 改为比对文本本身：只要当前文本等于我们刚写入的值，就是程序写回，不收起，与回调时机无关。
+    private string? _lastDate;
+    private string? _lastTime;
 
     public TaskEditorDatePicker(TextBox date, TextBox? time, string? defTime)
     {
@@ -113,25 +113,31 @@ internal sealed class TaskEditorDatePicker
             Placement = PlacementMode.BottomEdgeAlignedLeft,
             IsLightDismissEnabled = true,
             Topmost = true,
-            Child = new Border
-            {
-                Background = Palette.B(Palette.Bg),
-                BorderBrush = Palette.B(Palette.Line),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(8, 7),
-                BoxShadow = new BoxShadows(new BoxShadow
-                {
-                    OffsetX = 0,
-                    OffsetY = 6,
-                    Blur = 16,
-                    Color = Palette.A(Colors.Black, Palette.IsDark ? 0.25 : 0.16),
-                }),
-                Child = body,
-            },
         };
+        var border = new Border
+        {
+            Background = Palette.B(Palette.Bg),
+            BorderBrush = Palette.B(Palette.Line),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(8, 7),
+            BoxShadow = new BoxShadows(new BoxShadow
+            {
+                OffsetX = 0,
+                OffsetY = 6,
+                Blur = 16,
+                Color = Palette.A(Colors.Black, Palette.IsDark ? 0.25 : 0.16),
+            }),
+            Child = body,
+        };
+        Pop.Child = border;
         // Pop 创建完成后再订阅，避免构造过程中的 TextChanged 访问未初始化字段。
-        date.TextChanged += (_, _) => { if (!_filling && !_writingDate) Pop.IsOpen = false; };
+        date.TextChanged += (_, _) =>
+        {
+            if (_filling || string.Equals(_date.Text, _lastDate, StringComparison.Ordinal))
+                return;
+            Pop.IsOpen = false;
+        };
         // TextBox 会吞掉 PointerPressed，用隧道事件保证点击输入框即弹出悬浮日历。
         date.AddHandler(InputElement.PointerReleasedEvent, (_, _) => Open(), RoutingStrategies.Tunnel);
         // 时间框与日期框行为完全一致：点它同样弹出同一个悬浮日历（仍锚在日期框下方，
@@ -140,11 +146,7 @@ internal sealed class TaskEditorDatePicker
         {
             time.TextChanged += (_, _) =>
             {
-                if (_filling || _writingTime)
-                    return;
-                // 拨时/分由 ApplyTime 写回输入框（TextChanged 会异步触发，此时 _filling 已复位），
-                // 不能因此收起浮层；只有用户手输时间才收起。
-                if (string.Equals(time.Text, _appliedTime, StringComparison.Ordinal))
+                if (_filling || string.Equals(time.Text, _lastTime, StringComparison.Ordinal))
                     return;
                 Pop.IsOpen = false;
             };
@@ -203,12 +205,10 @@ internal sealed class TaskEditorDatePicker
         var text = $"{_hour:00}:{_minute:00}";
         if (string.Equals(_time.Text, text, StringComparison.Ordinal))
             return;
-        _writingTime = true;
-        _appliedTime = text;
+        _lastTime = text;
         _filling = true;
         _time.Text = text;
         _filling = false;
-        _writingTime = false;
     }
 
     private static Control Arrows(Action up, Action down)
@@ -314,15 +314,13 @@ internal sealed class TaskEditorDatePicker
     private void Pick(DateTime d)
     {
         var when = d.Date.AddHours(_hour).AddMinutes(_minute);
-        _writingDate = true;
-        _writingTime = true;
+        _lastDate = when.ToString("yyyy-MM-dd");
+        _lastTime = when.ToString("HH:mm");
         _filling = true;
-        _date.Text = when.ToString("yyyy-MM-dd");
+        _date.Text = _lastDate;
         if (_time != null)
-            _time.Text = when.ToString("HH:mm");
+            _time.Text = _lastTime;
         _filling = false;
-        _writingDate = false;
-        _writingTime = false;
         _picked = d.Date;
         _display = d.Date;
         Repaint();
