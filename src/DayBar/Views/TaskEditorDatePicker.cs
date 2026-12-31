@@ -59,6 +59,10 @@ internal sealed class TaskEditorDatePicker
     private TextBlock? _minuteText;
     private bool _filling;
     private string? _appliedTime;
+    // 日历内部（选日期 / 点时间箭头）写回输入框时置位：此时 TextChanged 可能异步触发，
+    // 单靠同步的 _filling 会在回调时已复位，导致浮层被误收起。仅用户手输才收起浮层。
+    private bool _writingDate;
+    private bool _writingTime;
 
     public TaskEditorDatePicker(TextBox date, TextBox? time, string? defTime)
     {
@@ -127,7 +131,7 @@ internal sealed class TaskEditorDatePicker
             },
         };
         // Pop 创建完成后再订阅，避免构造过程中的 TextChanged 访问未初始化字段。
-        date.TextChanged += (_, _) => { if (!_filling) Pop.IsOpen = false; };
+        date.TextChanged += (_, _) => { if (!_filling && !_writingDate) Pop.IsOpen = false; };
         // TextBox 会吞掉 PointerPressed，用隧道事件保证点击输入框即弹出悬浮日历。
         date.AddHandler(InputElement.PointerReleasedEvent, (_, _) => Open(), RoutingStrategies.Tunnel);
         // 时间框与日期框行为完全一致：点它同样弹出同一个悬浮日历（仍锚在日期框下方，
@@ -136,7 +140,7 @@ internal sealed class TaskEditorDatePicker
         {
             time.TextChanged += (_, _) =>
             {
-                if (_filling)
+                if (_filling || _writingTime)
                     return;
                 // 拨时/分由 ApplyTime 写回输入框（TextChanged 会异步触发，此时 _filling 已复位），
                 // 不能因此收起浮层；只有用户手输时间才收起。
@@ -199,10 +203,12 @@ internal sealed class TaskEditorDatePicker
         var text = $"{_hour:00}:{_minute:00}";
         if (string.Equals(_time.Text, text, StringComparison.Ordinal))
             return;
+        _writingTime = true;
         _appliedTime = text;
         _filling = true;
         _time.Text = text;
         _filling = false;
+        _writingTime = false;
     }
 
     private static Control Arrows(Action up, Action down)
@@ -308,11 +314,17 @@ internal sealed class TaskEditorDatePicker
     private void Pick(DateTime d)
     {
         var when = d.Date.AddHours(_hour).AddMinutes(_minute);
+        _writingDate = true;
+        _writingTime = true;
         _filling = true;
         _date.Text = when.ToString("yyyy-MM-dd");
         if (_time != null)
             _time.Text = when.ToString("HH:mm");
         _filling = false;
-        Pop.IsOpen = false;
+        _writingDate = false;
+        _writingTime = false;
+        _picked = d.Date;
+        _display = d.Date;
+        Repaint();
     }
 }
