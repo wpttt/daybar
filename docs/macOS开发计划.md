@@ -815,7 +815,7 @@ swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 -typech
 |---|---|
 | 新增 `Scheme` / `OnScheme` / `Title` 三个颜色 | `Palette.scheme` / `Palette.onScheme` / `Palette.title`；`Palette.text` 改为固定跟随明暗主题 |
 | 色板扩到 12 色、按色相排列 | PR #41 已同步（`Palette.textChoices` + `textChoicesDisplayOrder`），本次只沿用 |
-| 色板名称（朱红→红、暖橙→橙 等） | **不改**：macOS 端保留「朱红 / 暖橙 / 松绿 / 黛紫 / 藏蓝」。色值与存储索引两端一致，只是显示名不同 |
+| 色板名称（朱红→红、暖橙→橙 等） | **已统一**：macOS 端也改成「蓝 / 红 / 橙 / 绿 / 紫」，与 Windows 端 `Palette.TextChoiceNames` 同名。色值与存储索引两端一致，已保存的配置不会换色 |
 | 选中态（chip / 分段按钮 / 开关 / 柱状图 / 热力图 / 今天标记）改用方案色 | 26 处 `Palette.accent` → `Palette.scheme`；语义状态色（同步中）保持固定色 |
 | 页面标题用标题色 | 6 处页面 / 板块标题 → `Palette.title` |
 | 概览「全年任务日历」→「任务分布」+ 年份切换器 | 同名改法。年份切换需要 `tasks.overview` 支持按年 → Core `OverviewStats` 加 `year` 参数（**只增不改**），老客户端不传参数仍是当前年 |
