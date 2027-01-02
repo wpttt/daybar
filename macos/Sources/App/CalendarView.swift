@@ -32,7 +32,7 @@ struct CalendarMonthView: View {
     ///
     /// 两者必须一样高：右边的日期标题才会和星期头落在同一条线上；
     /// 而下面那行的卡片顶又会和月格顶对齐。
-    private let headerRowHeight: CGFloat = 20
+    private static let headerRowHeight: CGFloat = 20
 
     // ── 月格内部的几何 ──
     //
@@ -49,9 +49,9 @@ struct CalendarMonthView: View {
     /// 圆点行的高度。
     private static let dotsRowHeight: CGFloat = 8
 
-    /// 横条区留几道：agent 算出来的泳道数（整个月统一），有上限。
-    private static func barLaneCount(for laneCount: Int) -> Int {
-        min(max(0, laneCount), maxBarLanes)
+    /// 横条区留几道：agent 算出来的泳道数（整个月统一），再受高度限制。
+    private static func barLaneCount(for laneCount: Int, cap: Int) -> Int {
+        min(min(max(0, laneCount), maxBarLanes), max(0, cap))
     }
 
     /// 横条区的总高度（固定）：几道条 + 间隔 + 一行「+N」。
@@ -63,29 +63,65 @@ struct CalendarMonthView: View {
             + overflowRowHeight
     }
 
+    /// 当前可用高度下，月格最多还能画几道横条。
+    ///
+    /// 窗口较矮时如果仍按 3 道排，6 行格子的最小内容高度会超过窗口，
+    /// 把整页顶出屏幕（内容顶到标题栏下面、和「DayBar」重叠）。
+    /// 这里按每行实际能分到的高度倒推还能放几道，放不下的条收进「+N」。
+    private static func laneCap(forAvailableHeight height: CGFloat) -> Int {
+        let fontScale = max(1, Palette.fontScale)
+        let headerHeight = 19 * fontScale + 10          // 月份导航行（16pt 文字 + 下边距 10）
+        let gridHeight = height
+            - PageMetrics.inset * 2                     // 页面上下留白
+            - headerHeight
+            - headerRowHeight                           // 星期头
+        let rowHeight = (max(0, gridHeight) - 5) / 6    // 6 行之间的 5 条 1pt 间隔
+        // 每格固定占位：日期号（含上下 padding）+ 圆点行 + 两个 3pt 间隔 + 格子上下内边距。
+        let fixed = (13 * fontScale + 4) + dotsRowHeight + 6 + 8
+        for lanes in stride(from: maxBarLanes, through: 0, by: -1) {
+            if fixed + barBandHeight(laneCount: lanes) <= rowHeight {
+                return lanes
+            }
+        }
+        return 0
+    }
+
     // MARK: - 主体
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            HStack(alignment: .top, spacing: 12) {
-                // 星期头必须和格子在同一个 HStack 里，宽度才会一致。
-                // 放在外面的话它会横跨整个内容区（含右侧面板），必然对不齐。
+        GeometryReader { geo in
+            // GeometryReader 拿到的高度**已经**扣掉了顶栏安全区（实测窗口 692 高时
+            // 这里给 640 = 692 − 52，760 高时给 708），直接当可用高度用：
+            // 格子填满它，横条道数按它收缩。若再减一次 safeAreaInsets.top 会多出 52pt 底部空白。
+            // 万一内容仍超过窗口（比如字号很大），ScrollView 负责滚动，
+            // WorkbenchChrome 的滚动监听随后会把顶栏渐变显示出来，不会重叠。
+            let available = max(0, geo.size.height)
+            let laneCap = Self.laneCap(forAvailableHeight: available)
+            ScrollView {
                 VStack(spacing: 0) {
-                    weekdayHeader
-                    monthGrid
+                    header
+                    HStack(alignment: .top, spacing: 12) {
+                        // 星期头必须和格子在同一个 HStack 里，宽度才会一致。
+                        // 放在外面的话它会横跨整个内容区（含右侧面板），必然对不齐。
+                        VStack(spacing: 0) {
+                            weekdayHeader
+                            monthGrid(laneCap: laneCap)
+                        }
+                        VStack(spacing: 0) {
+                            // 日期标题单独一行：与星期头同一水平线
+                            panelTitle
+                            // 卡片：顶边与月格顶边对齐
+                            dayPanel
+                        }
+                        .frame(width: panelWidth)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                VStack(spacing: 0) {
-                    // 日期标题单独一行：与星期头同一水平线
-                    panelTitle
-                    // 卡片：顶边与月格顶边对齐
-                    dayPanel
-                }
-                .frame(width: panelWidth)
+                .padding(PageMetrics.inset)
+                .frame(minHeight: available, alignment: .top)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Palette.bg)
         .onAppear { syncAnchor() }
         .onChange(of: selectedDate) { _, _ in syncAnchor() }
@@ -108,12 +144,7 @@ struct CalendarMonthView: View {
             navButton("chevron.right", help: "下个月") { shiftMonth(1) }
 
             Button("今天") { jumpToToday() }
-                .buttonStyle(.plain)
-                .font(Palette.font(11.5, weight: .medium))
-                .foregroundStyle(Palette.scheme)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(Palette.scheme.opacity(0.10), in: Capsule())
+                .buttonStyle(TodayButtonStyle())
                 .padding(.leading, 2)
 
             Spacer(minLength: 12)
@@ -145,7 +176,7 @@ struct CalendarMonthView: View {
             }
         }
         // 固定高度：右边那一行的日期标题要跟这一行对齐
-        .frame(height: headerRowHeight)
+        .frame(height: Self.headerRowHeight)
     }
 
     /// 右侧面板的标题行：与星期头同一水平线。
@@ -157,17 +188,17 @@ struct CalendarMonthView: View {
                 .lineLimit(1)
             Spacer(minLength: 0)
         }
-        .frame(height: headerRowHeight)
+        .frame(height: Self.headerRowHeight)
     }
 
     // MARK: - 月网格
 
-    private var monthGrid: some View {
+    private func monthGrid(laneCap: Int) -> some View {
         VStack(spacing: 1) {
             ForEach(0..<6, id: \.self) { row in
                 HStack(spacing: 1) {
                     ForEach(0..<7, id: \.self) { col in
-                        dayCell(gridDays[row * 7 + col])
+                        dayCell(gridDays[row * 7 + col], row: row, col: col, laneCap: laneCap)
                     }
                 }
                 .frame(maxHeight: .infinity)
@@ -182,7 +213,7 @@ struct CalendarMonthView: View {
         )
     }
 
-    private func dayCell(_ day: Date) -> some View {
+    private func dayCell(_ day: Date, row: Int, col: Int, laneCap: Int) -> some View {
         let inMonth = cal.isDate(day, equalTo: monthStart, toGranularity: .month)
         let isToday = cal.isDateInToday(day)
         let isSelected = cal.isDate(day, inSameDayAs: selectedDate)
@@ -201,7 +232,7 @@ struct CalendarMonthView: View {
             // 于是条的位置也跟着上下浮动——跨天的任务条在格与格之间错位，
             // 看起来就是「一条任务被拆成了好几段」。
             // 把条挪到点上面，条的位置就只跟日期号那一行有关了。
-            barBand(barsHere, day: day)
+            barBand(barsHere, day: day, laneCap: laneCap)
 
             // 点行固定高度：整张月历的圆点落在同一条线上。
             dotsRow(dotsHere)
@@ -213,8 +244,9 @@ struct CalendarMonthView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(cellBackground(inMonth: inMonth, isToday: isToday))
         .overlay(
-            Rectangle()
-                .strokeBorder(isSelected ? Palette.scheme : Color.clear, lineWidth: 1.5)
+            selectionShape(row: row, col: col)
+                .stroke(isSelected ? Palette.scheme : Color.clear, lineWidth: 1.5)
+                .padding(Self.selectionInset)
         )
         .contentShape(Rectangle())
         // 单击选日期 + 双击空白格新建。
@@ -258,6 +290,27 @@ struct CalendarMonthView: View {
         return inMonth ? Palette.card : Palette.grayLight.opacity(0.45)
     }
 
+    // ── 选中框 ──
+    //
+    // 月格整块是圆角矩形（10，见 monthGrid）并被 clipShape 裁切，格子本身却是直角：
+    // 选中框画在格子边界上时，落在四个角上的那一格会被切掉一个角，
+    // 与月格边缘重合的那条边还会被月格自己的 1pt 边框压住一半，看起来变细。
+    // 所以选中框**内缩 2pt**（外沿落在月格边框之内），
+    // 四个角上的格子再按同心圆角（10 − 2 = 8）收圆——圆心与月格圆角重合，不会被裁。
+    private static let selectionInset: CGFloat = 2
+    private static let gridCornerRadius: CGFloat = 10
+
+    private func selectionShape(row: Int, col: Int) -> UnevenRoundedRectangle {
+        let r = Self.gridCornerRadius - Self.selectionInset
+        return UnevenRoundedRectangle(
+            topLeadingRadius: (row == 0 && col == 0) ? r : 0,
+            bottomLeadingRadius: (row == 5 && col == 0) ? r : 0,
+            bottomTrailingRadius: (row == 5 && col == 6) ? r : 0,
+            topTrailingRadius: (row == 0 && col == 6) ? r : 0,
+            style: .continuous
+        )
+    }
+
     /// 圆点行：单日任务。
     ///
     /// 固定高度——这一行永远落在横条区下面同一个位置，
@@ -288,8 +341,8 @@ struct CalendarMonthView: View {
     /// （agent 那边算好，见 Core 的 CalendarQuery 的泳道分配），
     /// 所以逐格拼起来是连续的一条。某天没有更靠前的道，那一道就空着——
     /// 空着比跳行好看着。
-    private func barBand(_ bars: [CalendarBarDTO], day: Date) -> some View {
-        let monthLanes = Self.barLaneCount(for: client.calendarLaneCount)
+    private func barBand(_ bars: [CalendarBarDTO], day: Date, laneCap: Int) -> some View {
+        let monthLanes = Self.barLaneCount(for: client.calendarLaneCount, cap: laneCap)
         var slots: [Int: CalendarBarDTO] = [:]
         var overflow = 0
         // 这一格要画几道：整个月统一（这样每格一样高）。
@@ -304,14 +357,22 @@ struct CalendarMonthView: View {
                 }
             }
         } else if !bars.isEmpty {
-            // 没有泳道信息（老版本 agent）：退回按顺序紧凑排，最多两根。
-            bandLanes = Self.fallbackSlotCount
-            for (i, bar) in bars.prefix(Self.fallbackSlotCount).enumerated() {
-                slots[i] = bar
+            if laneCap <= 0 {
+                // 高度连一道横条都放不下：全部收成「+N」，别把格子撑高。
+                overflow = bars.count
+            } else {
+                // 没有泳道信息（老版本 agent）：退回按顺序紧凑排，最多两根。
+                bandLanes = min(Self.fallbackSlotCount, laneCap)
+                for (i, bar) in bars.prefix(bandLanes).enumerated() {
+                    slots[i] = bar
+                }
+                overflow = bars.count - bandLanes
             }
-            overflow = bars.count - Self.fallbackSlotCount
         }
 
+        let height = bandLanes > 0
+            ? Self.barBandHeight(laneCount: bandLanes)
+            : (overflow > 0 ? Self.overflowRowHeight : 0)
         return VStack(alignment: .leading, spacing: 3) {
             ForEach(0..<bandLanes, id: \.self) { lane in
                 if let bar = slots[lane] {
@@ -330,7 +391,7 @@ struct CalendarMonthView: View {
                 Color.clear.frame(height: Self.overflowRowHeight)
             }
         }
-        .frame(height: Self.barBandHeight(laneCount: bandLanes), alignment: .top)
+        .frame(height: height, alignment: .top)
     }
 
     /// 一格里的那段任务条：整条任务在首日/末日才做圆角，中间段是直角矩形，跨格拼起来就是一条。

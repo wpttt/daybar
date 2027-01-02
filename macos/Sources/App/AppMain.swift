@@ -24,7 +24,11 @@ struct DayBarApp: App {
         // id "main"：菜单栏要能把已关闭的工作台窗口叫回来（openWindow(id:)）
         WindowGroup(id: "main") {
             WorkbenchView(client: client)
-                .frame(minWidth: 980, minHeight: 640)
+                // 不再在根视图上写 minWidth：SwiftUI 会把它压给详情列，
+                // 侧栏 176 + 详情 980 = 1156，窄窗口展开侧栏时约束冲突，
+                // 工具栏条目被清空、冒出 `»` 溢出按钮并打断展开动画。
+                // 窗口最小尺寸改由 WorkbenchChrome 直接设到窗口的 contentMinSize。
+                .frame(minHeight: 640)
                 .onAppear {
                     delegate.client = client
                     // 深链/通知点击时，窗口可能已经被用户关掉了——
@@ -40,6 +44,12 @@ struct DayBarApp: App {
                     // （否则切到深色后工作台还是浅色）。
                     ThemeRuntime.reapplyAppearance()
                 }
+                // 顶栏背景默认隐藏、光标进入时渐变为顶栏着色；标题始终显示。
+                // 用视图自取窗口：按标题 / identifier 去 NSApp.windows 里找不可靠
+                // （实测 identifier 是 main-AppWindow-1，不等于 "main"）。
+                .background(WindowAccessor { window in
+                    WorkbenchChrome.shared.apply(to: window)
+                })
         }
         .windowToolbarStyle(.unified)
         .defaultSize(width: 1180, height: 760)
@@ -85,7 +95,7 @@ enum WorkbenchWindow {
     /// 但不同系统版本不一定都有，所以再按标题兜一次。
     @MainActor
     static func existing() -> NSWindow? {
-        let candidates = NSApp.windows.filter { $0.isVisible || $0.canBecomeMain }
+        let candidates = NSApp.windows.filter { ($0.isVisible || $0.canBecomeMain) && $0.sheetParent == nil }
         return candidates.first { window in
             if let id = window.identifier?.rawValue, id == "main" { return true }
             return window.title == WorkbenchWindow.title
@@ -93,7 +103,7 @@ enum WorkbenchWindow {
     }
 
     /// 工作台窗口标题（与 Info.plist 的 CFBundleDisplayName 一致）。
-    static let title = "DayBar 桌面日历"
+    static let title = "DayBar"
 
     /// 屏幕上只留一个工作台窗口：多出来的关掉。
     ///
@@ -103,11 +113,15 @@ enum WorkbenchWindow {
     /// （实测：关掉窗口后点 Dock 图标 → 2 个工作台。）
     /// 不变量比「谁来开的」重要：用户永远只该看到一个工作台。
     ///
+    /// ⚠️ 必须排除 sheet：标题从「DayBar 桌面日历」缩成「DayBar」之后，
+    /// 登录 / 快速录入 / 任务编辑器这些 sheet 挂着的窗口也可能带同一个标题，
+    /// 不排除的话「只留一个」会把正在用的 sheet 关掉。
+    ///
     /// - Parameter delays: 延迟多少秒后各检查一次（异步开窗可能比一次检查晚）。
     @MainActor
     static func keepSingle(after delays: [TimeInterval] = []) {
         func sweep() {
-            let wins = NSApp.windows.filter { $0.title == title }
+            let wins = NSApp.windows.filter { $0.title == title && $0.sheetParent == nil }
             guard wins.count > 1 else { return }
             let keep = wins.first(where: { $0.isKeyWindow })
                 ?? wins.first(where: { $0.isMainWindow })

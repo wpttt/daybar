@@ -3,12 +3,15 @@ import SwiftUI
 // 「概览」（对齐 Windows 端 OverviewPage，原「回顾与总结」）。
 //
 // 版式（自上而下）：
-//   概览标题 → 任务分布热力图（可左右切换年份）→ 时段选择 → KPI 三卡（点击定位到对应面板）
+//   日期摘要 → 任务热力图（可左右切换年份）→ 时段选择 → KPI 三卡（点击定位到对应面板）
 //   → 近 N 天完成柱状图 → 时间分布 + 项目统计（宽屏并排、窄屏竖排）
 //   → 已完成 / 逾期 / 待办三面板（宽屏三列、窄屏竖排）。
 //
+// 顶部不放「概览」大标题：六个视图只有设置保留大标题（用户 2027-01-02 要求），
+// 其余视图都以工具行 / 内容首行开头，切页时版面高度不跳。
+//
 // 数据分工（都在 agent 侧算好，Swift 只渲染，不重复实现业务判定）：
-//   · 三面板任务列表 + 任务分布每日计数 → tasks.overview（Core 的 OverviewStats）
+//   · 三面板任务列表 + 任务热力图每日计数 → tasks.overview（Core 的 OverviewStats）
 //   · 柱状图 / 分类占比 / 项目统计   → tasks.stats  （Core 的 TaskStats）
 // 两边用的是同一个统计时段，KPI 数字直接取面板条数，所以卡片与面板永远对得上。
 
@@ -26,7 +29,7 @@ struct OverviewView: View {
 
     /// 统计时段（天）：0 = 全部时间。
     private var rangeDays: Int { client.overviewRangeDays }
-    /// 三面板与任务分布热力图（tasks.overview）。
+    /// 三面板与任务热力图（tasks.overview）。
     private var overview: OverviewDTO { client.overview }
     /// 柱状图 / 分类 / 项目（tasks.stats，与 overview 用同一个时段）。
     private var stats: TaskStatsDTO { client.reviewStats }
@@ -39,7 +42,7 @@ struct OverviewView: View {
         // 外层拿一次宽度：热力图的格子大小、柱状图的抽稀间隔、
         // 两栏 / 三栏的断点都用它算——省得每个子视图再套一层 GeometryReader。
         GeometryReader { geo in
-            let content = max(0, geo.size.width - 32)   // 外层 padding 16 × 2
+            let content = max(0, geo.size.width - PageMetrics.inset * 2)   // 外层 padding × 2
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
@@ -51,7 +54,7 @@ struct OverviewView: View {
                         twoColumns(width: content)
                         threeColumns(width: content)
                     }
-                    .padding(16)
+                    .padding(PageMetrics.inset)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -62,15 +65,11 @@ struct OverviewView: View {
 
     // MARK: - 头部
 
+    /// 顶部日期摘要（大标题「概览」已按用户要求去掉：只有设置保留大标题）。
     private var header: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("概览")
-                .font(Palette.font(16, weight: .semibold))
-                .foregroundStyle(Palette.title)
-            Text("今天 · \(DayBarFormat.monthDay.string(from: Date())) · 今日已完成 \(todayDone) 项")
-                .font(Palette.font(11))
-                .foregroundStyle(Palette.text3)
-        }
+        Text("今天 · \(DayBarFormat.monthDay.string(from: Date())) · 今日已完成 \(todayDone) 项")
+            .font(Palette.font(11))
+            .foregroundStyle(Palette.text3)
     }
 
     // MARK: - 时段选择
@@ -138,7 +137,7 @@ struct OverviewView: View {
         }
     }
 
-    // MARK: - 任务分布（全年热力图）
+    // MARK: - 任务热力图（全年）
 
     /// 热力图当前显示的年份（0 = 今天所在年，客户端持有，切页面不丢）。
     private var heatYear: Int { client.overviewYear }
@@ -186,7 +185,9 @@ struct OverviewView: View {
             .help("上一年")
 
             Button { Task { await client.reloadOverviewYear(0) } } label: {
-                Text("\(year) 年")
+                // ⚠️ 必须用 verbatim：`Text("\(year) 年")` 走的是 LocalizedStringKey，
+                // 整数会被按当前 locale 格式化，2027 会变成「2,027 年」。
+                Text(verbatim: "\(year) 年")
                     .font(Palette.font(12, weight: .medium))
                     .foregroundStyle(Palette.text2)
             }
@@ -209,7 +210,7 @@ struct OverviewView: View {
 
     private func heatmapPanel(width: CGFloat) -> some View {
         let year = shownHeatYear
-        return OverviewPanel("任务分布", right: { yearPicker(year: year) }) {
+        return OverviewPanel("任务热力图", right: { yearPicker(year: year) }) {
             YearHeatmap(year: year,
                         heat: heatMap,
                         width: max(0, width),
@@ -586,11 +587,11 @@ private struct WeeklyBarChart: View {
     }
 }
 
-// MARK: - 任务分布热力图
+// MARK: - 任务热力图
 
-/// 任务分布热力图（GitHub 贡献图样式）。
+/// 任务热力图（GitHub 贡献图样式）。
 ///
-/// 周一为每周首日，约 53 列 × 7 行；顶部中文月份，左侧一/三/五；
+/// 周日为每周首日，约 53 列 × 7 行；顶部中文月份，左侧一/三/五；
 /// 格子边长随宽度在 6–14pt 之间自适应。
 /// 0 = 灰；1 / 2 / 3 / ≥4 分别用配色方案色的 30% / 55% / 80% / 100%。
 /// 悬停显示「M月d日 · N 项任务」；点击回调节点（由页面跳到日历并选中该日）。
@@ -616,10 +617,10 @@ private struct YearHeatmap: View {
         cal.date(from: DateComponents(year: year, month: 1, day: 1)) ?? Date()
     }
 
-    /// 周一 = 0 的偏移（1 月 1 日落在这一周的第几格）。
+    /// 周日 = 0 的偏移（1 月 1 日落在这一周的第几格）。
     private var offset: Int {
         let weekday = cal.component(.weekday, from: yearStart)   // 1 = 周日 … 7 = 周六
-        return (weekday + 5) % 7
+        return weekday - 1
     }
 
     private var dayCount: Int {
@@ -695,13 +696,14 @@ private struct YearHeatmap: View {
             lastRight = x + textWidth
         }
 
-        // 左侧星期标签：一 / 三 / 五（行号 0 / 2 / 4，周一为首行）。
-        for (row, text) in [(0, "一"), (2, "三"), (4, "五")] {
+        // 左侧星期标签：一 / 三 / 五（行号 1 / 3 / 5，周日为首行）。
+        // `.leading` 锚点的 y 是文本的垂直中心，所以直接取对应行的格子中心
+        //（之前多减了半个字高，标签整体偏上）。
+        for (row, text) in [(1, "一"), (3, "三"), (5, "五")] {
             let label = ctx.resolve(Text(text)
                 .font(Palette.font(8.5))
                 .foregroundStyle(Palette.text3))
-            let textHeight = label.measure(in: size).height
-            let y = gridTop + CGFloat(row) * (cell + cellGap) + (cell - textHeight) / 2
+            let y = gridTop + CGFloat(row) * (cell + cellGap) + cell / 2
             ctx.draw(label, at: CGPoint(x: gridLeft - leftGutter, y: y), anchor: .leading)
         }
 
