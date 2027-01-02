@@ -9,7 +9,7 @@ import SwiftUI
 //
 // 现在：
 //   · 字体大小 → Palette.fontScale，所有走 Palette.font(...) 的视图一起缩放；
-//   · 字体颜色 → Palette.textColorOverride；
+//   · 配色方案 → Palette.scheme / Palette.onScheme（只驱动强调与选中态）；
 //   · 外观模式 → NSApp.appearance（nil = 跟随系统）。
 //
 // 由 DayBarClient 在设置加载/变更时调用。
@@ -37,12 +37,11 @@ enum ThemeRuntime {
             Palette.fontScale = CGFloat(clamped)
         }
 
-        // 字体颜色：用下标比较，避免 Color 的相等判断不可靠。
+        // 配色方案：用下标比较，避免 Color 的相等判断不可靠。
         let idx = Palette.textChoices.indices.contains(textColorIndex) ? textColorIndex : -1
         if Palette.textColorIndex != idx {
             Palette.textColorIndex = idx
-            Palette.textColorOverride = idx < 0 ? nil : Palette.textChoices[idx].color
-            Palette.text = idx < 0 ? Palette.defaultText : Palette.textChoices[idx].color
+            applySchemeColor(idx < 0 ? Palette.accent : Palette.textChoices[idx].color)
         }
 
         if self.themeMode != themeMode {
@@ -65,13 +64,26 @@ enum ThemeRuntime {
         Palette.fontScale = CGFloat(clamped)
     }
 
-    /// 只改字体颜色（色板点击时即时预览用）。
+    /// 只改配色方案（色板点击时即时预览用）。
     static func applyTextColorIndex(_ index: Int) {
         let idx = Palette.textChoices.indices.contains(index) ? index : -1
         guard Palette.textColorIndex != idx else { return }
         Palette.textColorIndex = idx
-        Palette.textColorOverride = idx < 0 ? nil : Palette.textChoices[idx].color
-        Palette.text = idx < 0 ? Palette.defaultText : Palette.textChoices[idx].color
+        applySchemeColor(idx < 0 ? Palette.accent : Palette.textChoices[idx].color)
+    }
+
+    /// 当前配色方案色（动态色：浅色/深色两套值，切主题时要重算对比字色）。
+    private static var currentScheme: Color = Palette.accent
+
+    /// 把配色方案色落到运行时。
+    ///
+    /// ⚠️ 方案色是**动态色**，深浅主题各有一套值，所以切换主题后必须重算一次
+    /// onScheme —— 否则会留着旧主题下算出来的对比字色
+    /// （症状：切到深色后，黄色方案上还是白字，看不清）。
+    static func applySchemeColor(_ color: Color) {
+        currentScheme = color
+        Palette.scheme = color
+        Palette.onScheme = Palette.contrastColor(for: color)
     }
 
     // MARK: - 外观
@@ -91,6 +103,8 @@ enum ThemeRuntime {
             NSApp.appearance = target
         }
         syncWindows(to: target)
+        // 主题变了 → 方案色（动态色）也跟着变了 → 对比字色要按新外观重算。
+        applySchemeColor(currentScheme)
     }
 
     /// 把窗口的外观也同步一次。

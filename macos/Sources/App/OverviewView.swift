@@ -3,12 +3,12 @@ import SwiftUI
 // 「概览」（对齐 Windows 端 OverviewPage，原「回顾与总结」）。
 //
 // 版式（自上而下）：
-//   概览标题 → 全年任务日历热力图 → 时段选择 → KPI 三卡（点击定位到对应面板）
+//   概览标题 → 任务分布热力图（可左右切换年份）→ 时段选择 → KPI 三卡（点击定位到对应面板）
 //   → 近 N 天完成柱状图 → 时间分布 + 项目统计（宽屏并排、窄屏竖排）
 //   → 已完成 / 逾期 / 待办三面板（宽屏三列、窄屏竖排）。
 //
 // 数据分工（都在 agent 侧算好，Swift 只渲染，不重复实现业务判定）：
-//   · 三面板任务列表 + 全年每日计数 → tasks.overview（Core 的 OverviewStats）
+//   · 三面板任务列表 + 任务分布每日计数 → tasks.overview（Core 的 OverviewStats）
 //   · 柱状图 / 分类占比 / 项目统计   → tasks.stats  （Core 的 TaskStats）
 // 两边用的是同一个统计时段，KPI 数字直接取面板条数，所以卡片与面板永远对得上。
 
@@ -26,7 +26,7 @@ struct OverviewView: View {
 
     /// 统计时段（天）：0 = 全部时间。
     private var rangeDays: Int { client.overviewRangeDays }
-    /// 三面板与全年热力图（tasks.overview）。
+    /// 三面板与任务分布热力图（tasks.overview）。
     private var overview: OverviewDTO { client.overview }
     /// 柱状图 / 分类 / 项目（tasks.stats，与 overview 用同一个时段）。
     private var stats: TaskStatsDTO { client.reviewStats }
@@ -66,7 +66,7 @@ struct OverviewView: View {
         VStack(alignment: .leading, spacing: 2) {
             Text("概览")
                 .font(Palette.font(16, weight: .semibold))
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(Palette.title)
             Text("今天 · \(DayBarFormat.monthDay.string(from: Date())) · 今日已完成 \(todayDone) 项")
                 .font(Palette.font(11))
                 .foregroundStyle(Palette.text3)
@@ -90,7 +90,7 @@ struct OverviewView: View {
                         .padding(.vertical, 4)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(active ? Palette.accent.opacity(0.14) : Color.clear)
+                                .fill(active ? Palette.scheme.opacity(0.14) : Color.clear)
                         )
                         .contentShape(Rectangle())
                 }
@@ -115,7 +115,7 @@ struct OverviewView: View {
                     icon: "checkmark.circle") { jump(.done) }
             KPICard(value: overview.overdue.count, label: "逾期", tint: Palette.red,
                     icon: "exclamationmark.triangle") { jump(.overdue) }
-            KPICard(value: overview.pending.count, label: "待办", tint: Palette.accent,
+            KPICard(value: overview.pending.count, label: "待办", tint: Palette.scheme,
                     icon: "list.bullet") { jump(.pending) }
         }
     }
@@ -138,11 +138,78 @@ struct OverviewView: View {
         }
     }
 
-    // MARK: - 全年热力图
+    // MARK: - 任务分布（全年热力图）
+
+    /// 热力图当前显示的年份（0 = 今天所在年，客户端持有，切页面不丢）。
+    private var heatYear: Int { client.overviewYear }
+
+    /// 热力图实际显示的年份（0 表示今年，要换成具体数字）。
+    private var shownHeatYear: Int {
+        heatYear == 0 ? Calendar.current.component(.year, from: Date()) : heatYear
+    }
+
+    /// 可切换的年份范围：今年往前 5 年、往后 1 年；
+    /// 若任务里还有更早 / 更晚的年份，把范围撑开（与 Windows 端同一套规则）。
+    private var heatYearRange: ClosedRange<Int> {
+        let cal = Calendar.current
+        let thisYear = cal.component(.year, from: Date())
+        var minYear = thisYear - 5
+        var maxYear = thisYear + 1
+        for t in client.tasks {
+            let year = t.start.map { cal.component(.year, from: $0) }
+                ?? t.createdAt.map { cal.component(.year, from: Date(timeIntervalSince1970: Double($0) / 1000)) }
+                ?? thisYear
+            minYear = min(minYear, year)
+            maxYear = max(maxYear, year)
+        }
+        return minYear...maxYear
+    }
+
+    private func shiftHeatYear(_ delta: Int) {
+        let range = heatYearRange
+        let next = min(range.upperBound, max(range.lowerBound, shownHeatYear + delta))
+        Task { await client.reloadOverviewYear(next) }
+    }
+
+    /// 年份切换器：左右箭头 + 年份（点年份回到今年）。
+    private func yearPicker(year: Int) -> some View {
+        HStack(spacing: 2) {
+            Button { shiftHeatYear(-1) } label: {
+                Image(systemName: "chevron.left")
+                    .font(Palette.font(10, weight: .semibold))
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .foregroundStyle(Palette.text2)
+            .help("上一年")
+
+            Button { Task { await client.reloadOverviewYear(0) } } label: {
+                Text("\(year) 年")
+                    .font(Palette.font(12, weight: .medium))
+                    .foregroundStyle(Palette.text2)
+            }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .help("回到今年")
+
+            Button { shiftHeatYear(1) } label: {
+                Image(systemName: "chevron.right")
+                    .font(Palette.font(10, weight: .semibold))
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .foregroundStyle(Palette.text2)
+            .help("下一年")
+        }
+    }
 
     private func heatmapPanel(width: CGFloat) -> some View {
-        let year = Calendar.current.component(.year, from: Date())
-        return OverviewPanel("全年任务日历", subtitle: "\(year) 年 · 按任务覆盖的日期计数") {
+        let year = shownHeatYear
+        return OverviewPanel("任务分布", right: { yearPicker(year: year) }) {
             YearHeatmap(year: year,
                         heat: heatMap,
                         width: max(0, width),
@@ -285,7 +352,7 @@ struct OverviewView: View {
         }
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Palette.accent, lineWidth: 1.5)
+                .strokeBorder(Palette.scheme, lineWidth: 1.5)
                 .opacity(flash == kind ? 1 : 0)
         )
         .id(kind)
@@ -401,11 +468,23 @@ private struct KPICard: View {
 private struct OverviewPanel<Content: View>: View {
     private let title: String
     private let subtitle: String?
+    private let right: AnyView?
     private let content: Content
 
     init(_ title: String, subtitle: String? = nil, @ViewBuilder content: () -> Content) {
         self.title = title
         self.subtitle = subtitle
+        self.right = nil
+        self.content = content()
+    }
+
+    /// 带右侧控件的面板（年份切换器放在标题行右端）。
+    init<Right: View>(_ title: String, subtitle: String? = nil,
+                       @ViewBuilder right: () -> Right,
+                       @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.subtitle = subtitle
+        self.right = AnyView(right())
         self.content = content()
     }
 
@@ -414,13 +493,16 @@ private struct OverviewPanel<Content: View>: View {
             HStack(spacing: 6) {
                 Text(title)
                     .font(Palette.font(12, weight: .semibold))
-                    .foregroundStyle(Palette.text)
+                    .foregroundStyle(Palette.title)
                 if let subtitle {
                     Text(subtitle)
                         .font(Palette.font(10))
                         .foregroundStyle(Palette.text3)
                 }
                 Spacer(minLength: 0)
+                if let right {
+                    right
+                }
             }
             content
         }
@@ -448,7 +530,7 @@ private struct DayCount: Identifiable {
 /// 近 N 天完成柱状图。
 ///
 /// 7 天用星期标注，30 天用 M/d 并按可用宽度抽稀（今天必标）；
-/// 所有非零柱统一 accent 色，今天不再特殊着色（与 Windows 端 0.2.0 一致）。
+/// 所有非零柱统一用配色方案色，今天不再特殊着色（与 Windows 端一致）。
 private struct WeeklyBarChart: View {
     let days: [DayCount]
     /// 可用宽度（用来算列宽、柱宽与标签抽稀间隔）。
@@ -490,7 +572,7 @@ private struct WeeklyBarChart: View {
                 .font(Palette.font(10))
                 .foregroundStyle(Palette.text3)
             RoundedRectangle(cornerRadius: 3, style: .continuous)
-                .fill(item.count == 0 ? Palette.line : Palette.accent)
+                .fill(item.count == 0 ? Palette.line : Palette.scheme)
                 .frame(width: barW, height: barHeight)
             Text(showDate ? dateLabel(item.day) : "")
                 .font(Palette.font(10))
@@ -504,13 +586,13 @@ private struct WeeklyBarChart: View {
     }
 }
 
-// MARK: - 全年任务日历热力图
+// MARK: - 任务分布热力图
 
-/// 全年任务日历热力图（GitHub 贡献图样式）。
+/// 任务分布热力图（GitHub 贡献图样式）。
 ///
 /// 周一为每周首日，约 53 列 × 7 行；顶部中文月份，左侧一/三/五；
 /// 格子边长随宽度在 6–14pt 之间自适应。
-/// 0 = 灰；1 / 2 / 3 / ≥4 分别 accent 30% / 55% / 80% / 100%。
+/// 0 = 灰；1 / 2 / 3 / ≥4 分别用配色方案色的 30% / 55% / 80% / 100%。
 /// 悬停显示「M月d日 · N 项任务」；点击回调节点（由页面跳到日历并选中该日）。
 private struct YearHeatmap: View {
     let year: Int
@@ -656,10 +738,10 @@ private struct YearHeatmap: View {
     private func color(for count: Int) -> Color {
         switch count {
         case ...0: return Palette.line
-        case 1: return Palette.accent.opacity(0.30)
-        case 2: return Palette.accent.opacity(0.55)
-        case 3: return Palette.accent.opacity(0.80)
-        default: return Palette.accent
+        case 1: return Palette.scheme.opacity(0.30)
+        case 2: return Palette.scheme.opacity(0.55)
+        case 3: return Palette.scheme.opacity(0.80)
+        default: return Palette.scheme
         }
     }
 
@@ -847,7 +929,7 @@ private struct ProjectBreakdown: View {
                                 Capsule()
                                     .fill(Palette.grayLight)
                                 Capsule()
-                                    .fill(Palette.accent)
+                                    .fill(Palette.scheme)
                                     .frame(width: max(2, geo.size.width * CGFloat(p.count) / CGFloat(peak)))
                             }
                         }

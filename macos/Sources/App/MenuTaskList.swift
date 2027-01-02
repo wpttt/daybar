@@ -73,7 +73,7 @@ struct MenuTaskList: View {
         HStack(spacing: 6) {
             Image(systemName: "calendar")
                 .font(Palette.font(11, weight: .medium))
-                .foregroundStyle(Palette.accent)
+                .foregroundStyle(Palette.scheme)
             Text("待办")
                 .font(Palette.font(12, weight: .semibold))
                 .foregroundStyle(Palette.text)
@@ -175,7 +175,7 @@ struct MenuTaskList: View {
                     Text("打开工作台")
                         .font(Palette.font(10.5))
                 }
-                .foregroundStyle(Palette.accent)
+                .foregroundStyle(Palette.scheme)
             }
             .buttonStyle(.plain)
             .focusEffectDisabled()
@@ -190,7 +190,7 @@ struct MenuTaskList: View {
                     Text("快速录入")
                         .font(Palette.font(10.5))
                 }
-                .foregroundStyle(Palette.accent)
+                .foregroundStyle(Palette.scheme)
             }
             .buttonStyle(.plain)
             .focusEffectDisabled()

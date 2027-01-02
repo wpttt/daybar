@@ -5,9 +5,9 @@ import SwiftUI
 // 色值与 Windows 端 Services/Palette.cs 基本一致，两端观感统一。
 // SwiftUI 没有「自动适配深浅」的 Color 构造，这里显式给深色变体。
 //
-// 外观设置（字体大小 / 字体颜色）是**运行时全局状态**：
+// 外观设置（字体大小 / 配色方案）是**运行时全局状态**：
 // 设置页改完写进 DayBarClient，DayBarClient 再调 ThemeRuntime.apply 落到这里，
-// 所有用 Palette.font(...) / Palette.text 的视图自动跟着变。
+// 所有用 Palette.font(...) / Palette.scheme 的视图自动跟着变。
 // 视图里不要再写死 `.font(.system(size:))`，统一走 Palette.font。
 //
 // ⚠️ 所有颜色都必须是 `static let`（一次创建、永久复用）：
@@ -34,7 +34,7 @@ enum Palette {
     static let text2 = dynamic(light: 0x4A5163, dark: 0xA8AFC0)
     static let text3 = dynamic(light: 0x8B92A4, dark: 0x767D91)
 
-    /// 默认正文字色（字体颜色选「墨黑」时用它）。
+    /// 默认正文字色（跟随明暗主题）。
     static let defaultText = dynamic(light: 0x1C1F27, dark: 0xF2F4FA)
 
     // MARK: 运行时外观状态（由 ThemeRuntime.apply 写入）
@@ -42,15 +42,51 @@ enum Palette {
     /// 全局字体缩放（设置页「字体大小」）。
     static var fontScale: CGFloat = 1.0
 
-    /// 字体颜色覆盖（设置页「字体颜色」）。nil = 用默认墨黑。
-    static var textColorOverride: Color?
-
-    /// 当前生效的字体颜色下标（-1 = 未选，走默认墨黑）。
+    /// 当前生效的配色方案下标（-1 = 未选，走默认方案色）。
     static var textColorIndex: Int = -1
 
-    /// 正文字色：被设置里的「字体颜色」覆盖。
-    /// 必须是存储属性：计算属性每次访问都会新建 Color，导致 SwiftUI 反复重绘。
-    static var text: Color = defaultText
+    /// 正文字色：**固定跟随明暗主题**，不随配色方案改变。
+    ///
+    /// 配色方案只驱动强调 / 选中态（见 `scheme`），不再改写正文——
+    /// 与 Windows 端 `Palette.ApplyTextColor` 的语义保持一致。
+    static let text = defaultText
+
+    /// 页面 / 板块标题色：同样固定跟随明暗主题。
+    ///
+    /// 之所以和 `text` 分开命名：Windows 端也留了独立的 `Title`，
+    /// 以后想让标题更亮或更粗时改这一处即可，不用逐个视图改。
+    static let title = defaultText
+
+    // MARK: 配色方案（设置-外观「配色方案」）
+
+    /// 配色方案色：用户在设置里挑的那个强调色。
+    ///
+    /// 只驱动**强调 / 选中态**：选中的选项、开关、滑块、导航激活项、
+    /// 柱状图、热力图、日历里「今天」的标记。
+    /// 正文与次级文字**不跟着变**——它们只跟随明暗主题。
+    static var scheme: Color = accent
+
+    /// 压在配色方案色上的文字 / 图标色：浅色方案上用深字，深色方案上用白字。
+    ///
+    /// 必须跟着方案色一起重算（换方案色、切换深浅主题都要重算），
+    /// 否则会出现「黄底白字」这种看不清的组合。
+    static var onScheme: Color = Color.white
+
+    /// 按相对亮度给配色方案色挑一个能看清的字色。
+    ///
+    /// 公式与 Windows 端 `Palette.Luminance` 同一套（sRGB 线性化 + 加权），
+    /// 阈值 0.30 也一致：亮色方案用深字，暗色方案用白字。
+    static func contrastColor(for color: Color) -> Color {
+        let ns = NSColor(color).usingColorSpace(.sRGB) ?? NSColor.white
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        ns.getRed(&r, green: &g, blue: &b, alpha: &a)
+        func lin(_ v: CGFloat) -> Double {
+            let s = Double(v)
+            return s <= 0.03928 ? s / 12.92 : pow((s + 0.055) / 1.055, 2.4)
+        }
+        let l = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+        return l > 0.30 ? Color(nsColor: NSColor(rgb: 0x1C1F27)) : Color.white
+    }
 
     /// 按当前缩放比例取字体。视图里一律用它，别再写死 `.system(size:)`。
     static func font(_ size: CGFloat,
@@ -59,11 +95,15 @@ enum Palette {
         .system(size: size * fontScale, weight: weight, design: design)
     }
 
-    /// 字体颜色候选（与 Windows 端一致）：索引 → 名称与颜色。
-    /// 设置页的色板和运行时的覆盖都从这里取，避免两处各写一份。
+    /// 配色方案候选：索引 → 名称与颜色。
+    /// 设置页的色板和运行时的方案色都从这里取，避免两处各写一份。
     // 存储索引与 Windows 端、历史版本一致（旧配置不会因为重排换色）：
     // 0墨黑 1藏蓝 2朱红 3暖橙 4松绿 5黛紫 6中灰 7浅灰；新增颜色追加在末尾。
     // 设置页里的显示顺序按色相排列，见 textChoicesDisplayOrder。
+    //
+    // ⚠️ 色值与 Windows 端完全一致，但**名称保持 macOS 原样**
+    // （朱红 / 暖橙 / 松绿 / 黛紫 / 藏蓝；Windows 那边改叫 红 / 橙 / 绿 / 紫 / 蓝）。
+    // 色板按索引存储，改名不影响已保存的用户配置。
     static let textChoices: [(name: String, color: Color)] = [
         ("墨黑", dynamic(light: 0x1C1F27, dark: 0xF2F4FA)),
         ("藏蓝", dynamic(light: 0x4365F0, dark: 0x6E8BFF)),
