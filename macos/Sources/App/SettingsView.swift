@@ -40,7 +40,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("设置")
                     .font(Palette.font(22, weight: .bold))
-                    .foregroundStyle(Palette.text)
+                    .foregroundStyle(Palette.title)
                 Text("所有修改自动保存。")
                     .font(Palette.font(11.5))
                     .foregroundStyle(Palette.text3)
@@ -105,13 +105,13 @@ struct SettingsView: View {
 
     private var appearanceCard: some View {
         SettingsCard("外观",
-                     subtitle: "主题、字号和字体颜色，改完立即生效。",
+                     subtitle: "主题、字号和配色方案，改完立即生效。配色方案只改强调色，正文颜色跟随主题。",
                      info: "外观设置只存在这台电脑上，登录云同步也不会带走。") {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Text("主题")
-                        .font(Palette.font(11))
-                        .foregroundStyle(Palette.text3)
+                        .font(Palette.font(12, weight: .medium))
+                        .foregroundStyle(Palette.text)
                         .frame(width: 72, alignment: .leading)
                     themeButton("跟随系统", active: themeMode == "system") { themeMode = "system" }
                     themeButton("浅色", active: themeMode == "light") { themeMode = "light" }
@@ -121,9 +121,9 @@ struct SettingsView: View {
                           display: String(format: "%.2f×", fontScale),
                           info: "0.85×–1.5×，拖动即生效；界面与常驻条一起放大。")
                 HStack(spacing: 6) {
-                    Text("字体颜色")
-                        .font(Palette.font(11))
-                        .foregroundStyle(Palette.text3)
+                    Text("配色方案")
+                        .font(Palette.font(12, weight: .medium))
+                        .foregroundStyle(Palette.text)
                         .frame(width: 72, alignment: .leading)
                     ForEach(Palette.textChoicesDisplayOrder, id: \.self) { i in
                         let choice = Palette.textChoices[i]
@@ -135,7 +135,7 @@ struct SettingsView: View {
                                 .frame(width: 22, height: 22)
                                 .overlay(
                                     Circle().stroke(
-                                        textColorIndex == i ? Palette.accent : Palette.line,
+                                        textColorIndex == i ? Palette.scheme : Palette.line,
                                         lineWidth: textColorIndex == i ? 3 : 1
                                     )
                                 )
@@ -159,8 +159,8 @@ struct SettingsView: View {
                 HStack(spacing: 6) {
                     Toggle("到期提醒", isOn: $remindEnabled)
                         .toggleStyle(.switch)
-                        .font(Palette.font(12))
-                        .foregroundStyle(Palette.text2)
+                        .font(Palette.font(12, weight: .medium))
+                        .foregroundStyle(Palette.text)
                     InfoTip(text: "仅起始时间的任务：每天 9:00 提醒一次，直到完成（当天 9:00 后创建从次日 9:00 开始）。设定结束时间的任务：提前 1 天、1 小时、15 分钟、到期各提醒一次；逾期后每小时再提醒一次，共 5 次。")
                 }
 
@@ -378,12 +378,12 @@ struct SettingsView: View {
         Button(action: action) {
             Text(label)
                 .font(Palette.font(12, weight: active ? .semibold : .regular))
-                .foregroundStyle(active ? Color.white : Palette.text2)
+                .foregroundStyle(active ? Palette.onScheme : Palette.text2)
                 .padding(.horizontal, 18)
                 .padding(.vertical, 6)
                 .background(
                     RoundedRectangle(cornerRadius: 8)
-                        .fill(active ? Palette.accent : Palette.grayLight)
+                        .fill(active ? Palette.scheme : Palette.grayLight)
                 )
         }
         .buttonStyle(.plain)
@@ -394,8 +394,8 @@ struct SettingsView: View {
         HStack(spacing: 12) {
             HStack(spacing: 4) {
                 Text(label)
-                    .font(Palette.font(11))
-                    .foregroundStyle(Palette.text3)
+                    .font(Palette.font(12, weight: .medium))
+                    .foregroundStyle(Palette.text)
                 if let info {
                     InfoTip(text: info)
                 }
@@ -405,7 +405,7 @@ struct SettingsView: View {
                 .frame(width: 260)
             Text(display)
                 .font(Palette.font(12, weight: .semibold))
-                .foregroundStyle(Palette.accent)
+                .foregroundStyle(Palette.scheme)
                 .frame(width: 56, alignment: .leading)
             Spacer(minLength: 0)
         }
@@ -414,8 +414,8 @@ struct SettingsView: View {
     private func kvRow(_ key: String, _ value: String, tint: Color = Palette.text2) -> some View {
         HStack(spacing: 8) {
             Text(key)
-                .font(Palette.font(11))
-                .foregroundStyle(Palette.text3)
+                .font(Palette.font(12, weight: .medium))
+                .foregroundStyle(Palette.text)
                 .frame(width: 72, alignment: .leading)
             Text(value)
                 .font(Palette.font(12))
@@ -556,7 +556,7 @@ private struct SettingsCard<Content: View>: View {
             HStack(spacing: 4) {
                 Text(title)
                     .font(Palette.font(14, weight: .semibold))
-                    .foregroundStyle(Palette.text)
+                    .foregroundStyle(Palette.title)
                 if let info {
                     InfoTip(text: info)
                 }

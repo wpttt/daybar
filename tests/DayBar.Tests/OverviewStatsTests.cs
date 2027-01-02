@@ -138,4 +138,33 @@ public class OverviewStatsTests
         var nullList = OverviewStats.Build(null!, Today, 0);
         Assert.Empty(nullList.Pending);
     }
+
+    /// <summary>
+    /// year 参数：热力图可以看指定自然年；0 = 今天所在年（老行为不变）。
+    /// 概览页的「任务分布」靠它左右切年份。
+    /// </summary>
+    [Fact]
+    public void YearHeat_FollowsRequestedYear_AndZeroMeansTodayYear()
+    {
+        var in2025 = Pending("2025 的任务", start: new DateTime(2025, 6, 1));
+        var in2026 = Pending("2026 的任务", start: new DateTime(2026, 6, 1));
+        var tasks = new List<TaskItem> { in2025, in2026 };
+        var today = new DateTime(2026, 12, 15);
+
+        var y2025 = OverviewStats.Build(tasks, today, 0, 2025);
+        Assert.Equal(2025, y2025.HeatYear);
+        Assert.Equal(1, y2025.YearHeat[new DateTime(2025, 6, 1)]);
+        Assert.False(y2025.YearHeat.ContainsKey(new DateTime(2026, 6, 1)));
+
+        var y2026 = OverviewStats.Build(tasks, today, 0, 2026);
+        Assert.Equal(2026, y2026.HeatYear);
+        Assert.Equal(1, y2026.YearHeat[new DateTime(2026, 6, 1)]);
+        Assert.False(y2026.YearHeat.ContainsKey(new DateTime(2025, 6, 1)));
+
+        // 不传 year（0）→ 今天所在年，行为与加参数之前完全一致。
+        var current = OverviewStats.Build(tasks, today, 0);
+        Assert.Equal(2026, current.HeatYear);
+        Assert.Equal(1, current.YearHeat[new DateTime(2026, 6, 1)]);
+        Assert.False(current.YearHeat.ContainsKey(new DateTime(2025, 6, 1)));
+    }
 }

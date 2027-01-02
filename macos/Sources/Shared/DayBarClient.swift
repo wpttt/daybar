@@ -171,6 +171,11 @@ final class DayBarClient: ObservableObject {
     @Published private(set) var overview = OverviewDTO()
     /// 概览页当前的统计时段（天）：0 = 全部时间。
     @Published private(set) var overviewRangeDays = 7
+
+    /// 概览页热力图当前显示的年份（0 = 今天所在年）。
+    ///
+    /// 放在客户端而不是视图里：概览页会整页重建，放视图 @State 会被重置。
+    @Published private(set) var overviewYear: Int = 0
     /// 日历数据（由 agent 按天算好，见 tasks.calendar）。键是「本地自然日零点」的 epoch 毫秒。
     @Published private(set) var calendarDays: [Int64: CalendarDayDTO] = [:]
     /// 日历顶部的统计（待办数、逾期数）。
@@ -640,15 +645,26 @@ final class DayBarClient: ObservableObject {
     ///
     /// 规则在 Core 的 OverviewStats 里，与 Windows 端概览页同一份实现。
     ///
-    /// - Parameter days: 统计时段（天）。0 = 全部时间。
-    func reloadOverview(days: Int) async {
+    /// - Parameters:
+    ///   - days: 统计时段（天）。0 = 全部时间。
+    ///   - year: 热力图的自然年。0 = 今天所在年；nil = 沿用当前选中的年份。
+    func reloadOverview(days: Int, year: Int? = nil) async {
         overviewRangeDays = days
+        let y = year ?? overviewYear
+        overviewYear = y
         do {
-            let v = try await call("tasks.overview", ["days": .of(days)])
+            let v = try await call("tasks.overview", ["days": .of(days), "year": .of(y)])
             if let o = v.decode(OverviewDTO.self) {
                 overview = o
             }
         } catch { lastError = error.localizedDescription }
+    }
+
+    /// 切换概览页热力图的年份（0 = 回到今年）。
+    ///
+    /// 只影响热力图：三面板与 KPI 仍按统计时段算，不会因为切年份而变。
+    func reloadOverviewYear(_ year: Int) async {
+        await reloadOverview(days: overviewRangeDays, year: year)
     }
 
     /// 切换概览页的统计时段（天）。0 = 全部时间。
@@ -746,7 +762,7 @@ final class DayBarClient: ObservableObject {
                 }
                 pendingSettings = nil
                 settings = s
-                // 外观设置要落到运行时（字体缩放 / 字体颜色 / 深浅色），否则存了也不生效
+                // 外观设置要落到运行时（字体缩放 / 配色方案 / 深浅色），否则存了也不生效
                 ThemeRuntime.apply(s)
             }
         } catch { lastError = error.localizedDescription }

@@ -240,6 +240,8 @@ struct OverviewDTO: Codable {
     var pending: [TaskDTO] = []
     /// 全年任务日历：每天的任务数（只含有任务的日子）。
     var yearHeat: [OverviewHeatDTO] = []
+    /// 热力图实际统计的自然年（请求的 year，或今天所在年）。
+    var heatYear: Int = 0
     /// 本次统计用的时段（天）：0 = 全部时间。
     var rangeDays: Int = 0
 }

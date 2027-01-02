@@ -218,6 +218,8 @@ internal sealed class OverviewDTO
     [JsonPropertyName("pending")] public List<TaskDTO> Pending { get; set; } = new();
     /// 全年任务日历：每天的任务数（只含有任务的日子，按日期升序）。
     [JsonPropertyName("yearHeat")] public List<OverviewHeatDTO> YearHeat { get; set; } = new();
+    /// 热力图实际统计的自然年（请求的 year，或今天所在年）。
+    [JsonPropertyName("heatYear")] public int HeatYear { get; set; }
     /// 本次统计用的时段（天）：0 = 全部时间。
     [JsonPropertyName("rangeDays")] public int RangeDays { get; set; }
 }

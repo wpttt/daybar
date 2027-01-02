@@ -27,7 +27,7 @@ struct AllTasksView: View {
     /// 筛选排的「不限」哨兵值。
     ///
     /// 与 Core 的 `TaskQuery.Sorted` 约定一致：分类/项目传「全部」表示不限。
-    /// **显示文字和哨兵值必须分开**：界面上写「全部类别」「全部项目」，
+    /// **显示文字和哨兵值必须分开**：界面上写「全部分类」「全部项目」，
     /// 但传给 agent 的还得是「全部」——之前项目那排直接拿「全部项目」当值传，
     /// Core 当成真项目名去筛，点一下就把列表筛空了。
     static let allValue = "全部"
@@ -42,10 +42,10 @@ struct AllTasksView: View {
     /// 分类筛选项：不限 + agent 给出的分类列表。
     /// 分类表只有一份来源（Core 的 DayBarMeta，经 meta.get 下发）。
     ///
-    /// 「不限」这一项显示成「全部类别」，跟下面项目那排的「全部项目」配成一对，
+    /// 「不限」这一项显示成「全部分类」，跟下面项目那排的「全部项目」配成一对，
     /// 两行各管各的，一看就懂。
     private static var categoryOptions: [FilterChip] {
-        [FilterChip(value: allValue, label: "全部类别")]
+        [FilterChip(value: allValue, label: "全部分类")]
             + DayBarMeta.shared.categories.map { FilterChip(value: $0, label: $0) }
     }
 
@@ -157,7 +157,7 @@ struct AllTasksView: View {
                     .padding(.vertical, 4)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(active ? Palette.accent.opacity(0.14) : Color.clear)
+                            .fill(active ? Palette.scheme.opacity(0.14) : Color.clear)
                     )
                     .contentShape(Rectangle())
                 }
@@ -180,8 +180,11 @@ struct AllTasksView: View {
     /// 分类筛选。
     ///
     /// 原来用系统 segmented Picker，只有文字；新用户看到列表里的蓝点/绿点/红点
-    /// 不知道对应哪个分类。现在每个按钮前面带一个同色的圆点，
-    /// 「全部类别」用中性灰点，跟下面列表里的圆点一一对应。
+    /// 不知道对应哪个分类。现在每个分类按钮前面带一个同色的圆点，
+    /// 跟下面列表里的圆点一一对应。
+    ///
+    /// 「全部分类」是「不限」，不是某个分类，所以**不带圆点**
+    /// （与 Windows 端一致：一个没有对应颜色的项不该有颜色标记）。
     private var categoryFilter: some View {
         HStack(spacing: 3) {
             ForEach(Self.categoryOptions) { chip in
@@ -192,9 +195,11 @@ struct AllTasksView: View {
                     if chip.value != Self.allValue { filterProject = Self.allValue }
                 } label: {
                     HStack(spacing: 5) {
-                        Circle()
-                            .fill(chip.value == Self.allValue ? Palette.text3 : Palette.category(chip.value))
-                            .frame(width: 8, height: 8)
+                        if chip.value != Self.allValue {
+                            Circle()
+                                .fill(Palette.category(chip.value))
+                                .frame(width: 8, height: 8)
+                        }
                         Text(chip.label)
                             .font(Palette.font(11.5, weight: active ? .semibold : .regular))
                             .foregroundStyle(active ? Palette.text : Palette.text2)
@@ -203,7 +208,7 @@ struct AllTasksView: View {
                     .padding(.vertical, 4)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(active ? Palette.accent.opacity(0.14) : Color.clear)
+                            .fill(active ? Palette.scheme.opacity(0.14) : Color.clear)
                     )
                     .contentShape(Rectangle())
                 }
@@ -419,7 +424,7 @@ private struct AllTasksRow: View {
                     .fill(Palette.grayLight)
                     .frame(width: 36, height: 3)
                 Capsule()
-                    .fill(Palette.accent)
+                    .fill(Palette.scheme)
                     .frame(width: 36 * CGFloat(task.progress), height: 3)
             }
             Text("\(Int((task.progress * 100).rounded()))%")

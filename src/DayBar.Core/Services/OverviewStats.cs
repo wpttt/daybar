@@ -23,12 +23,15 @@ public static class OverviewStats
         public List<TaskItem> Pending { get; init; } = new();
         /// <summary>今天所在自然年、每一天上的任务数（按任务覆盖区间计数，含已完成）。</summary>
         public Dictionary<DateTime, int> YearHeat { get; init; } = new();
+        /// <summary>热力图实际统计的自然年（请求的 year，或今天所在年）。</summary>
+        public int HeatYear { get; init; }
     }
 
     /// <param name="tasks">全部任务。</param>
     /// <param name="today">今天（只用日期）。</param>
     /// <param name="rangeDays">7 / 30 / 0（0 = 全部，不按时段过滤）。</param>
-    public static Result Build(IEnumerable<TaskItem> tasks, DateTime today, int rangeDays)
+    /// <param name="year">热力图的自然年；0 = 今天所在年。</param>
+    public static Result Build(IEnumerable<TaskItem> tasks, DateTime today, int rangeDays, int year = 0)
     {
         var list = tasks?.ToList() ?? new List<TaskItem>();
         var day = today.Date;
@@ -58,9 +61,9 @@ public static class OverviewStats
             .ThenBy(t => t.Id)
             .ToList();
 
-        var year = day.Year;
-        var yearStart = new DateTime(year, 1, 1);
-        var yearEnd = new DateTime(year, 12, 31);
+        var heatYear = year > 0 ? year : day.Year;
+        var yearStart = new DateTime(heatYear, 1, 1);
+        var yearEnd = new DateTime(heatYear, 12, 31);
         var yearMap = CalendarQuery.Build(list, yearStart, yearEnd).Days
             .ToDictionary(d => d.Date, d => d.Items.Count);
 
@@ -70,6 +73,7 @@ public static class OverviewStats
             Overdue = overdue,
             Pending = pending,
             YearHeat = yearMap,
+            HeatYear = heatYear,
         };
     }
 }

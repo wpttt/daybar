@@ -102,7 +102,7 @@ struct CalendarMonthView: View {
 
             Text(CalFmt.month.string(from: monthStart))
                 .font(Palette.font(16, weight: .semibold))
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(Palette.title)
                 .frame(minWidth: 110, alignment: .leading)
 
             navButton("chevron.right", help: "下个月") { shiftMonth(1) }
@@ -110,18 +110,13 @@ struct CalendarMonthView: View {
             Button("今天") { jumpToToday() }
                 .buttonStyle(.plain)
                 .font(Palette.font(11.5, weight: .medium))
-                .foregroundStyle(Palette.accent)
+                .foregroundStyle(Palette.scheme)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
-                .background(Palette.accent.opacity(0.10), in: Capsule())
+                .background(Palette.scheme.opacity(0.10), in: Capsule())
                 .padding(.leading, 2)
 
             Spacer(minLength: 12)
-
-            Text(summaryText)
-                .font(Palette.font(11))
-                .foregroundStyle(Palette.text3)
-                .lineLimit(1)
         }
         .padding(.bottom, 10)
     }
@@ -136,10 +131,6 @@ struct CalendarMonthView: View {
         .buttonStyle(.plain)
         .foregroundStyle(Palette.text2)
         .help(help)
-    }
-
-    private var summaryText: String {
-        "共 \(client.calendarSummary.pending) 项待办 · 逾期 \(client.calendarSummary.overdue) 项"
     }
 
     // MARK: - 星期头
@@ -162,7 +153,7 @@ struct CalendarMonthView: View {
         HStack(spacing: 6) {
             Text(CalFmt.day.string(from: selectedDay))
                 .font(Palette.font(13, weight: .semibold))
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(Palette.title)
                 .lineLimit(1)
             Spacer(minLength: 0)
         }
@@ -223,7 +214,7 @@ struct CalendarMonthView: View {
         .background(cellBackground(inMonth: inMonth, isToday: isToday))
         .overlay(
             Rectangle()
-                .strokeBorder(isSelected ? Palette.accent : Color.clear, lineWidth: 1.5)
+                .strokeBorder(isSelected ? Palette.scheme : Color.clear, lineWidth: 1.5)
         )
         .contentShape(Rectangle())
         // 单击选日期 + 双击空白格新建。
@@ -258,12 +249,12 @@ struct CalendarMonthView: View {
             .padding(.vertical, 1)
             .background(
                 Capsule(style: .continuous)
-                    .fill(isToday ? Palette.accent : Color.clear)
+                    .fill(isToday ? Palette.scheme : Color.clear)
             )
     }
 
     private func cellBackground(inMonth: Bool, isToday: Bool) -> Color {
-        if isToday { return Palette.accent.opacity(0.06) }
+        if isToday { return Palette.scheme.opacity(0.06) }
         return inMonth ? Palette.card : Palette.grayLight.opacity(0.45)
     }
 

@@ -26,12 +26,12 @@ struct FlatButton: View {
         Button(action: action) {
             Text(label)
                 .font(Palette.font(fontSize, weight: primary ? .semibold : .regular))
-                .foregroundStyle(primary ? Color.white : tint)
+                .foregroundStyle(primary ? Palette.onScheme : tint)
                 .padding(.horizontal, horizontalPadding)
                 .padding(.vertical, verticalPadding)
                 .background(
                     RoundedRectangle(cornerRadius: cornerRadius)
-                        .fill(primary ? Palette.accent : Palette.card)
+                        .fill(primary ? Palette.scheme : Palette.card)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: cornerRadius)

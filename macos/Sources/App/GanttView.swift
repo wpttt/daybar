@@ -111,12 +111,15 @@ struct GanttChartView: View {
                 rangeStart = anchorForToday()
             } label: {
                 HStack(spacing: 3) {
-                    Image(systemName: "scope")
+                    Image(systemName: "target")
                     Text("今天")
                 }
-                .font(Palette.font(11, weight: .medium))
-                .foregroundStyle(Palette.accent)
-                .contentShape(Rectangle())
+                .font(Palette.font(11, weight: .semibold))
+                .foregroundStyle(Palette.onScheme)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(Palette.scheme))
+                .contentShape(Capsule())
             }
             .buttonStyle(.plain)
             .focusEffectDisabled()
@@ -138,11 +141,11 @@ struct GanttChartView: View {
                 } label: {
                     Text(s.title)
                         .font(Palette.font(11, weight: span == s ? .semibold : .regular))
-                        .foregroundStyle(span == s ? Color.white : Palette.text2)
+                        .foregroundStyle(span == s ? Palette.onScheme : Palette.text2)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 3)
                         .background(
-                            Capsule().fill(span == s ? Palette.accent : Color.clear)
+                            Capsule().fill(span == s ? Palette.scheme : Color.clear)
                         )
                         .contentShape(Capsule())
                 }
