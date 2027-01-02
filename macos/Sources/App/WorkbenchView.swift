@@ -201,7 +201,12 @@ struct WorkbenchView: View {
 
 // MARK: - 已完成列表
 
-/// 「已完成」页：按完成时刻倒序（最近做完的在最前），与 Windows 端一致。
+/// 「已完成」页：按完成时刻倒序（最近做完的在最前），与 Windows 端 DonePage 一致。
+///
+/// 版式跟「全部任务」是同一套（自己画的扁平行 + 1px 分隔线），不用系统 `List`：
+/// 系统 List 的行自带内缩与圆角选中底，行与行之间还夹着它自己的间距，
+/// 十几条已完成任务挤在一起就是「太密」。这里每行给足上下留白，
+/// 时间统一靠右对齐，扫一眼就能看出「什么时候做完的」。
 struct DoneListView: View {
     @ObservedObject var client: DayBarClient
     var onEditTask: (TaskDTO) -> Void
@@ -214,52 +219,127 @@ struct DoneListView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
+            Rectangle().fill(Palette.line).frame(height: 1)
+                .padding(.horizontal, PageMetrics.listInset)
             if done.isEmpty {
-                VStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle")
-                        .font(Palette.font(30))
-                        .foregroundStyle(.tertiary)
-                    Text("还没有完成的任务")
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                emptyState
             } else {
-                List(done) { t in
-                    HStack(spacing: 10) {
-                        DoneCheckbox(isDone: true) {
-                            Task { await client.toggleDone(t) }
-                        }
-                        Text(t.title)
-                            .strikethrough(true, color: .secondary)
-                        CategoryDot(category: t.category)
-                        PriorityLabel(priority: t.priority)
-                        Spacer()
-                        if let doneAt = Epoch.date(t.doneAt) {
-                            Text(doneAt.formatted(date: .abbreviated, time: .shortened))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture { onEditTask(t) }
-                }
-                .listStyle(.inset)
+                list
             }
         }
         .background(Palette.bg)
     }
 
+    /// 顶部工具行：没有大标题后，用一行辅助文字 + 计数开场，
+    /// 与「全部任务」的工具行同高同边距（左 16、上 16）。
     private var header: some View {
-        HStack {
-            Text("已完成")
-                .font(.title3.bold())
-            Text("\(done.count) 项")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Spacer()
+        HStack(spacing: 8) {
+            Text("最近完成的在前")
+                .font(Palette.font(11))
+                .foregroundStyle(Palette.text3)
+            Spacer(minLength: 0)
+            // verbatim：整数走 LocalizedStringKey 会被按 locale 加千分位。
+            Text(verbatim: "共 \(done.count) 项")
+                .font(Palette.font(11))
+                .foregroundStyle(Palette.text3)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        // 列表页左右留白一致：右端给覆盖式滚动条留位，左端同步右移对齐。
+        .padding(.horizontal, PageMetrics.listInset)
+        .padding(.top, PageMetrics.inset)
+        .padding(.bottom, 10)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "checkmark.circle")
+                .font(Palette.font(30, weight: .light))
+                .foregroundStyle(Palette.text3)
+            Text("还没有完成的任务")
+                .font(Palette.font(12))
+                .foregroundStyle(Palette.text3)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(24)
+    }
+
+    private var list: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(done) { t in
+                    DoneRow(task: t) {
+                        Task { await client.toggleDone(t) }
+                    } onOpen: {
+                        onEditTask(t)
+                    }
+                    Rectangle()
+                        .fill(Palette.line)
+                        .frame(height: 1)
+                        .padding(.horizontal, PageMetrics.listInset)
+                }
+            }
+        }
+    }
+}
+
+/// 已完成列表的单行：勾选框（取消完成）→ 标题 → 项目 → 分类圆点 → 优先级 → 完成时间。
+///
+/// 标题用 `Palette.text` 而不是变灰的次级色：已完成靠删除线表达，
+/// 再把字调灰会跟「未读/禁用」混淆，一屏里最该看得清的就是「我做过什么」。
+///
+/// 项目名用浅色（`Palette.text3`）跟标题区分开：它是补充信息，
+/// 不该跟「我做过什么」抢第一眼。没有项目的行不占位，各行标题依然左对齐。
+private struct DoneRow: View {
+    let task: TaskDTO
+    var onToggleDone: () -> Void
+    var onOpen: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        // 间距与左内边距都走 RowMetrics：与「全部任务」共用同一套数，
+        // 两页的勾选圈落在同一条竖线上。
+        HStack(spacing: RowMetrics.checkGap) {
+            DoneCheckbox(isDone: true, onToggle: onToggleDone)
+            Text(task.title)
+                .font(Palette.font(12))
+                .foregroundStyle(Palette.text)
+                .strikethrough(true, color: Palette.text3)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if let project = task.project?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !project.isEmpty {
+                HStack(spacing: 3) {
+                    Image(systemName: "folder")
+                        .font(Palette.font(9))
+                    Text(project)
+                        .font(Palette.font(10))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(Palette.text3)
+            }
+            CategoryDot(category: task.category, size: 8)
+            PriorityLabel(priority: task.priority)
+            Spacer(minLength: 8)
+            Text(doneText)
+                .font(Palette.font(11))
+                .foregroundStyle(Palette.text3)
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // hover 底色与行内容同宽：左右都由外层 listInset 收边，两端留白相等。
+        .background(hovering ? Palette.hover : Color.clear)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .onTapGesture(perform: onOpen)
+        .padding(.horizontal, PageMetrics.listInset)
+    }
+
+    /// 完成时刻：「M月d日 HH:mm」，与 Windows 端 DoneText 同格式；没有时间戳就显示「—」。
+    private var doneText: String {
+        guard let doneAt = Epoch.date(task.doneAt) else { return "—" }
+        return DayBarFormat.stamp.string(from: doneAt)
     }
 }
 

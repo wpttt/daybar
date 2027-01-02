@@ -215,7 +215,7 @@ cat > "${APP}/Contents/Info.plist" <<PLIST
 	<key>CFBundleIdentifier</key><string>${APP_ID}</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 	<key>CFBundleName</key><string>DayBar</string>
-	<key>CFBundleDisplayName</key><string>DayBar 桌面日历</string>
+	<key>CFBundleDisplayName</key><string>DayBar</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>${VERSION}</string>
 	<key>CFBundleVersion</key><string>${VERSION}</string>

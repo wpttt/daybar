@@ -66,14 +66,13 @@ struct GanttChartView: View {
                     .contentShape(Rectangle())
                     .gesture(dragGesture(dayWidth: m.dayW))
             }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 10)
+            .padding(.horizontal, PageMetrics.inset)
+            .padding(.bottom, PageMetrics.inset)
         }
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Palette.line, lineWidth: 1)
-        )
+        // 顶栏改成融入背景之后，最外圈那张「白卡片 + 描边」就多余了：
+        // 整个视图跟别的页面一样直接铺在页面底色上。
+        // 绘图区反过来用卡片白（见 canvas），在页面底色上仍然看得出一块绘图区。
+        .background(Palette.bg)
         .onAppear(perform: anchorTodayIfNeeded)
         // 甘特条由 agent 按时间窗算好（tasks.gantt），这里只做像素排布。
         // 拖动时间轴 / 切换时间窗长度时重新拉一次。
@@ -107,27 +106,16 @@ struct GanttChartView: View {
 
             spanButtons
 
-            Button {
-                rangeStart = anchorForToday()
-            } label: {
-                HStack(spacing: 3) {
-                    Image(systemName: "target")
-                    Text("今天")
-                }
-                .font(Palette.font(11, weight: .semibold))
-                .foregroundStyle(Palette.onScheme)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(Palette.scheme))
-                .contentShape(Capsule())
+            Button { rangeStart = anchorForToday() } label: {
+                Text("今天")
             }
-            .buttonStyle(.plain)
-            .focusEffectDisabled()
+            .buttonStyle(TodayButtonStyle())
+            .padding(.leading, 2)
             .help("把时间窗移回今天")
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 9)
-        .padding(.bottom, 7)
+        .padding(.horizontal, PageMetrics.inset)
+        .padding(.top, PageMetrics.inset)
+        .padding(.bottom, 8)
     }
 
     /// 时间窗长度切换：周 / 双周 / 月 / 季度。
@@ -212,7 +200,9 @@ struct GanttChartView: View {
             }
         }
         .frame(width: m.width, height: m.height, alignment: .topLeading)
-        .background(Palette.bg)
+        // 绘图区用卡片白：外圈那层白卡片去掉之后，绘图区自己得在页面底色上立得住，
+        // 否则网格线（Palette.line）画在页面底色上会跟背景糊成一片。
+        .background(Palette.card)
     }
 
     // MARK: - 图层

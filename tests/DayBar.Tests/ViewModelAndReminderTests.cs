@@ -124,50 +124,107 @@ public sealed class ViewModelAndReminderTests
     }
 
     [Fact]
-    public void FindDue_RepeatsHourlyAfterOverdue_ThenStops()
+    public void FindDue_RepeatsEveryThreeHoursAfterOverdue_UntilDone()
     {
-        var now = new DateTime(2026, 12, 9, 12, 0, 0);
+        // 逾期档位是「每天 06/09/12/15/18/21 点各一次」，一直提醒到任务完成。
+        var due = new DateTime(2026, 12, 9, 7, 0, 0);
 
-        // 逾期第 1 小时
-        var first = TaskReminder.FindDue(new[] { DeadlineTask(now.AddHours(-1)) }, now);
-        Assert.Equal(TaskReminder.StageOverdueFirst, first!.Stage);
-        Assert.Equal("已逾期 1 小时", first.Headline);
+        // 逾期当天 09:00 → 槽位 09:00（06:00 那个槽位早于到期时刻，不算逾期）
+        var nine = TaskReminder.FindDue(new[] { DeadlineTask(due) }, new DateTime(2026, 12, 9, 9, 0, 0));
+        Assert.Equal(TaskReminder.StageOverdueBase + 1, nine!.Stage);
+        Assert.Equal("已逾期 2 小时", nine.Headline);
 
-        // 逾期第 5 小时 = 最后一档
-        var last = TaskReminder.FindDue(new[] { DeadlineTask(now.AddHours(-5)) }, now);
-        Assert.Equal(TaskReminder.StageOverdueLast, last!.Stage);
-        Assert.Equal("已逾期 5 小时", last.Headline);
+        // 12:00 → 下一档
+        var noon = TaskReminder.FindDue(new[] { DeadlineTask(due) }, new DateTime(2026, 12, 9, 12, 0, 0));
+        Assert.Equal(TaskReminder.StageOverdueBase + 2, noon!.Stage);
 
-        // 最后一档提醒过之后就不再提醒了（最多逾期再提醒 5 次）
-        var reminded = DeadlineTask(now.AddHours(-5));
-        reminded.RemindedStage = TaskReminder.StageOverdueLast;
-        Assert.Null(TaskReminder.FindDue(new[] { reminded }, now));
+        // 21:00 = 当天最后一个槽位
+        var last = TaskReminder.FindDue(new[] { DeadlineTask(due) }, new DateTime(2026, 12, 9, 21, 0, 0));
+        Assert.Equal(TaskReminder.StageOverdueBase + 5, last!.Stage);
+
+        // 次日凌晨 02:00：不在提醒时段内，最近一个槽位是前一晚 21:00（5 小时前，
+        // 超过 3 小时补发窗口）→ 不补发。
+        Assert.Null(TaskReminder.FindDue(new[] { DeadlineTask(due) }, new DateTime(2026, 12, 10, 2, 0, 0)));
+
+        // 次日 06:00 = 新的一天第一个槽位，档位更高
+        var nextDay = TaskReminder.FindDue(new[] { DeadlineTask(due) }, new DateTime(2026, 12, 10, 6, 0, 0));
+        Assert.Equal(TaskReminder.StageOverdueBase + 6, nextDay!.Stage);
+        Assert.Equal("已逾期 23 小时", nextDay.Headline);
+
+        // 提醒过的那一档不重弹
+        var reminded = DeadlineTask(due);
+        reminded.RemindedStage = TaskReminder.StageOverdueBase + 5;
+        Assert.Null(TaskReminder.FindDue(new[] { reminded }, new DateTime(2026, 12, 9, 21, 30, 0)));
+
+        // 任务完成 → 不再提醒（哪怕档位还没走完）
+        var done = DeadlineTask(due);
+        done.IsDone = true;
+        Assert.Null(TaskReminder.FindDue(new[] { done }, new DateTime(2026, 12, 10, 6, 0, 0)));
+    }
+
+    [Fact]
+    public void FindDue_OverdueSkipsSlotAtOrBeforeDueMoment()
+    {
+        // 到期时刻正好是 09:00：09:00 那个槽位等于到期时刻，属于「到期」那一档，
+        // 逾期提醒必须**严格**晚于到期，所以第一个逾期槽位是 12:00。
+        var due = new DateTime(2026, 12, 9, 9, 0, 0);
+
+        var atDue = TaskReminder.FindDue(new[] { DeadlineTask(due) }, due);
+        Assert.Equal(TaskReminder.StageDue, atDue!.Stage);
+
+        // 到期后 30 分钟：「到期」那一档还在补发窗口内，弹的是它，**不是**逾期档位。
+        var halfHour = TaskReminder.FindDue(new[] { DeadlineTask(due) }, due.AddMinutes(30));
+        Assert.Equal(TaskReminder.StageDue, halfHour!.Stage);
+
+        var noon = TaskReminder.FindDue(new[] { DeadlineTask(due) }, due.AddHours(3));
+        Assert.Equal(TaskReminder.StageOverdueBase + 2, noon!.Stage);
+    }
+
+    [Fact]
+    public void FindDue_OverdueDoesNotFireBeforeFirstSlot()
+    {
+        // 凌晨 03:00 到期：当天 06:00 还没到，前一天的槽位都早于到期时刻 →
+        // 逾期档位一条都不该有（既不补发，也不提前）。
+        var due = new DateTime(2026, 12, 9, 3, 0, 0);
+
+        // 刚到期：「到期」档位在窗口内，弹的是它。
+        var justAfter = TaskReminder.FindDue(new[] { DeadlineTask(due) }, due.AddMinutes(1));
+        Assert.Equal(TaskReminder.StageDue, justAfter!.Stage);
+
+        // 05:00：「到期」档位已过补发窗口，逾期第一个槽位（06:00）还没到 → 不弹。
+        Assert.Null(TaskReminder.FindDue(new[] { DeadlineTask(due) }, due.AddHours(2)));
+
+        var six = TaskReminder.FindDue(new[] { DeadlineTask(due) }, due.AddHours(3));
+        Assert.Equal(TaskReminder.StageOverdueBase, six!.Stage);
     }
 
     [Fact]
     public void FindDue_DoesNotRefireStageAlreadyReminded()
     {
-        var now = new DateTime(2026, 12, 9, 12, 0, 0);
+        var now = new DateTime(2026, 12, 9, 9, 0, 0);
         var task = DeadlineTask(now);
         task.RemindedStage = TaskReminder.StageDue;
 
-        // 同一档不重复弹；下一档（逾期 1 小时）到了才弹
+        // 同一档不重复弹；下一个逾期槽位（12:00）到了才弹
         Assert.Null(TaskReminder.FindDue(new[] { task }, now));
         Assert.Equal(
-            TaskReminder.StageOverdueFirst,
-            TaskReminder.FindDue(new[] { task }, now.AddHours(1))!.Stage);
+            TaskReminder.StageOverdueBase + 2,
+            TaskReminder.FindDue(new[] { task }, new DateTime(2026, 12, 9, 12, 0, 0))!.Stage);
     }
 
     [Fact]
     public void FindDue_SkipsTaskThatMissedItsWindowLongAgo()
     {
+        // 逾期档位的补发窗口 = 一个提醒间隔（3 小时）。
+        // 到期 13 小时前、现在正好落在 12:00 槽位上 → 必须弹。
         var now = new DateTime(2026, 12, 9, 12, 0, 0);
-        // 逾期 13 小时：早就过了补发窗口。
-        // agent 每次重启都补一遍的话，用户看到的是「一开机就十条通知」。
-        Assert.Null(TaskReminder.FindDue(new[] { DeadlineTask(now.AddHours(-13)) }, now));
+        Assert.NotNull(TaskReminder.FindDue(new[] { DeadlineTask(now.AddHours(-13)) }, now));
 
-        // 刚过触发点不久：补一条
-        Assert.NotNull(TaskReminder.FindDue(new[] { DeadlineTask(now.AddHours(-1)) }, now));
+        // 凌晨 02:00 醒来：最近一个槽位是前一晚 21:00（5 小时前，超过 3 小时窗口）→ 不补。
+        // agent 每次重启都补一遍的话，用户看到的是「一开机就十条通知」。
+        var woke = new DateTime(2026, 12, 9, 2, 0, 0);
+        Assert.Null(TaskReminder.FindDue(
+            new[] { DeadlineTask(new DateTime(2026, 12, 8, 12, 0, 0)) }, woke));
     }
 
     [Fact]

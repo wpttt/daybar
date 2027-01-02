@@ -854,8 +854,16 @@ final class DayBarClient: ObservableObject {
         return v.stringValue
     }
 
-    func openDataDir() async {
-        _ = try? await call("dataDir")
+    /// 数据目录路径（由 agent 给出）。
+    ///
+    /// ⚠️ 只返回路径，**不开目录**：打开访达是 AppKit 的事，而本文件被主程序与
+    /// 小组件两边编译（小组件里不该拉 AppKit）。由调用方（设置页）去打开。
+    ///
+    /// 路径必须问 agent，不能在客户端写死 `~/Library/Application Support/DayBar`：
+    /// agent 支持 `--data-dir` 覆盖（测试、多实例），写死就会打开一个不相干的目录。
+    func dataDirPath() async -> String? {
+        guard let v = try? await call("dataDir") else { return nil }
+        return v.stringValue
     }
 
     private func mutate(_ cmd: String, _ args: [String: JSONValue]? = nil) async {

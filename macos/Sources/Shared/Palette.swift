@@ -98,19 +98,19 @@ enum Palette {
     /// 配色方案候选：索引 → 名称与颜色。
     /// 设置页的色板和运行时的方案色都从这里取，避免两处各写一份。
     // 存储索引与 Windows 端、历史版本一致（旧配置不会因为重排换色）：
-    // 0墨黑 1藏蓝 2朱红 3暖橙 4松绿 5黛紫 6中灰 7浅灰；新增颜色追加在末尾。
+    // 0墨黑 1蓝 2红 3橙 4绿 5紫 6中灰 7浅灰 8黄 9青 10粉 11棕。
     // 设置页里的显示顺序按色相排列，见 textChoicesDisplayOrder。
     //
-    // ⚠️ 色值与 Windows 端完全一致，但**名称保持 macOS 原样**
-    // （朱红 / 暖橙 / 松绿 / 黛紫 / 藏蓝；Windows 那边改叫 红 / 橙 / 绿 / 紫 / 蓝）。
-    // 色板按索引存储，改名不影响已保存的用户配置。
+    // 名称与 Windows 端 `Palette.TextChoiceNames` 统一（原先 macOS 叫
+    // 藏蓝 / 朱红 / 暖橙 / 松绿 / 黛紫）。色值与存储索引都没动，
+    // 已保存的用户配置不会因为改名换色。
     static let textChoices: [(name: String, color: Color)] = [
         ("墨黑", dynamic(light: 0x1C1F27, dark: 0xF2F4FA)),
-        ("藏蓝", dynamic(light: 0x4365F0, dark: 0x6E8BFF)),
-        ("朱红", dynamic(light: 0xE24A4A, dark: 0xFF6B6B)),
-        ("暖橙", dynamic(light: 0xF08A3C, dark: 0xFFA45C)),
-        ("松绿", dynamic(light: 0x2FA36B, dark: 0x4FC98C)),
-        ("黛紫", dynamic(light: 0x7A5AF8, dark: 0x9B83FF)),
+        ("蓝", dynamic(light: 0x4365F0, dark: 0x6E8BFF)),
+        ("红", dynamic(light: 0xE24A4A, dark: 0xFF6B6B)),
+        ("橙", dynamic(light: 0xF08A3C, dark: 0xFFA45C)),
+        ("绿", dynamic(light: 0x2FA36B, dark: 0x4FC98C)),
+        ("紫", dynamic(light: 0x7A5AF8, dark: 0x9B83FF)),
         ("中灰", dynamic(light: 0x4A5163, dark: 0xA8AFC0)),
         ("浅灰", dynamic(light: 0x8B92A4, dark: 0x767D91)),
         ("黄", dynamic(light: 0xEAB308, dark: 0xFACC15)),

@@ -13,11 +13,12 @@ namespace DayBar.Services;
 ///   · macOS 端的 daybar-agent（无 UI，靠 socket 把提醒事件推给主程序弹原生通知）。
 /// 判定规则必须两边一致，所以只保留一份实现。
 ///
-/// 规则（2026-12 用户口径，0.2.0）：
+/// 规则（2027-01 用户口径，0.2.0）：
 ///   · 仅起始（无截止）：从创建日起每天 09:00 提醒一次直到完成；
 ///     创建时刻晚于当天 09:00 则从次日 09:00 开始。
 ///   · 有截止：提前 1 天 / 1 小时 / 15 分钟 / 到期时各提醒一次；
-///   · 过期仍未完成：到期之后再每小时提醒一次，共 5 次。
+///   · 逾期后仍未完成：每天 06:00–21:00 之间每 3 小时提醒一次（06 / 09 / 12 / 15 / 18 / 21 点），
+///     **一直提醒到任务完成**（旧规则是「到期后每小时一次、共 5 次」就停）。
 ///
 /// 「到第几档了」记在 TaskItem.RemindedStage 上（设备本地状态，不进同步）。
 /// </summary>
@@ -31,16 +32,35 @@ public static class TaskReminder
     public const int StageQuarterBefore = 3;
     /// <summary>到期时刻。</summary>
     public const int StageDue = 4;
-    /// <summary>逾期第 1 小时（到期后每小时一次的第一档）。</summary>
-    public const int StageOverdueFirst = 5;
-    /// <summary>逾期第 5 小时（最后一档，之后不再提醒）。</summary>
-    public const int StageOverdueLast = 9;
 
     /// <summary>仅起始任务的每日提醒档位起点（100 + 距首次提醒日的天数）。</summary>
     public const int StageDailyBase = 100;
 
-    /// <summary>逾期后一共再提醒几次（每小时一次）。</summary>
-    public const int OverdueRepeats = 5;
+    /// <summary>
+    /// 逾期提醒档位起点：<c>1000 + 距到期日的天数 × 6 + 当天第几个槽位</c>。
+    ///
+    /// 逾期提醒是**持续**的（每天 6 个槽位直到任务完成），档位必须随时间单调递增，
+    /// 这样「已经提醒到第几档」才比得出先后。必须大于 <see cref="StageDailyBase"/>，
+    /// 两类档位才不会撞号。
+    /// </summary>
+    public const int StageOverdueBase = 1000;
+
+    /// <summary>逾期提醒每天从几点开始（06:00）。</summary>
+    public const int OverdueFirstHour = 6;
+    /// <summary>逾期提醒每隔几小时一次（3 小时）。</summary>
+    public const int OverdueStepHours = 3;
+    /// <summary>逾期提醒每天最后一个钟点（21:00）：06 + 3 × 5。</summary>
+    public const int OverdueLastHour = OverdueFirstHour + OverdueStepHours * (OverdueSlotsPerDay - 1);
+    /// <summary>逾期提醒每天几个槽位（06 / 09 / 12 / 15 / 18 / 21）。</summary>
+    public const int OverdueSlotsPerDay = 6;
+
+    /// <summary>
+    /// 逾期档位的补发窗口 = 一个提醒间隔。
+    ///
+    /// 比一个间隔短，设备睡一小时醒来才补得上；等于一个间隔，保证同一时刻最多补一条，
+    /// 也保证 21:00 那条不会拖到次日 06:00 跟新的一条挤在一起。
+    /// </summary>
+    public static readonly TimeSpan OverdueInterval = TimeSpan.FromHours(OverdueStepHours);
 
     /// <summary>
     /// 一个提醒档位的时间点。
@@ -93,6 +113,13 @@ public static class TaskReminder
                 continue;
             candidate = p;
         }
+
+        // 逾期档位是持续的（每天 6 个槽位直到完成），不能像前四档那样一次枚举完，
+        // 只算「此刻该弹的那一档」——不晚于 now 的最后一个槽位。
+        // 它比前四档都晚，所以算出来就直接盖掉前面的候选。
+        if (TryLatestOverdueSlot(t, now, out var overdue) && overdue.Stage > t.RemindedStage)
+            candidate = overdue;
+
         if (candidate == null)
             return null;
 
@@ -114,11 +141,13 @@ public static class TaskReminder
         StageHourBefore => TimeSpan.FromMinutes(45),
         StageQuarterBefore => TimeSpan.FromMinutes(20),
         StageDue => TimeSpan.FromMinutes(30),
+        // 逾期档位必须排在每日档位前面判断：两者都 >= 100。
+        _ when stage >= StageOverdueBase => OverdueInterval,
         _ when stage >= StageDailyBase => TimeSpan.FromHours(15),   // 09:00 到当日结束
         _ => TimeSpan.FromMinutes(30),
     };
 
-    /// <summary>该任务全部提醒档位（按触发时刻升序）。</summary>
+    /// <summary>该任务的前置提醒档位（按触发时刻升序）。</summary>
     private static List<Point> PointsFor(TaskItem t, DateTime now)
     {
         var points = new List<Point>();
@@ -129,8 +158,7 @@ public static class TaskReminder
             points.Add(new Point(StageHourBefore, due.AddHours(-1)));
             points.Add(new Point(StageQuarterBefore, due.AddMinutes(-15)));
             points.Add(new Point(StageDue, due));
-            for (int i = 1; i <= OverdueRepeats; i++)
-                points.Add(new Point(StageOverdueFirst + i - 1, due.AddHours(i)));
+            // 逾期档位不在这里枚举（持续无限），见 TryLatestOverdueSlot。
         }
         else if (!t.HasDeadline)
         {
@@ -153,6 +181,40 @@ public static class TaskReminder
         return points;
     }
 
+    /// <summary>
+    /// 此刻该弹的逾期档位：不晚于 <paramref name="now"/>、且**严格晚于到期时刻**的最后一个槽位。
+    ///
+    /// 槽位是每天 <see cref="OverdueFirstHour"/> 点起每 <see cref="OverdueStepHours"/> 小时一个。
+    /// 最多只看 now 所在日与前一日：一天 6 个槽位里最早 06:00、最晚 21:00，
+    /// now 最极端是 00:00，那一刻「最后一个不晚于 now 的槽位」必然落在前一天 21:00。
+    /// </summary>
+    private static bool TryLatestOverdueSlot(TaskItem t, DateTime now, out Point slot)
+    {
+        slot = default;
+        if (!t.HasDeadline || !t.DueAt.HasValue)
+            return false;
+        var due = t.DueAt.Value;
+        if (now <= due)
+            return false;
+
+        for (int back = 0; back <= 1; back++)
+        {
+            var day = now.Date.AddDays(-back);
+            for (int s = OverdueSlotsPerDay - 1; s >= 0; s--)
+            {
+                var at = day.AddHours(OverdueFirstHour + s * OverdueStepHours);
+                // 必须严格晚于到期：等于到期那一刻是「到期」那一档，不算逾期。
+                if (at > now || at <= due)
+                    continue;
+                slot = new Point(
+                    StageOverdueBase + (day - due.Date).Days * OverdueSlotsPerDay + s,
+                    at);
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static ReminderEvent Build(TaskItem t, Point p, DateTime now)
     {
         var (headline, detail) = Describe(t, p, now);
@@ -167,6 +229,21 @@ public static class TaskReminder
 
     private static (string headline, string detail) Describe(TaskItem t, Point p, DateTime now)
     {
+        if (p.Stage >= StageOverdueBase)
+        {
+            var due = t.DueAt!.Value;
+            var elapsed = now - due;
+            var stamp = due.ToString("M月d日 HH:mm");
+            if (elapsed.TotalHours < 24)
+            {
+                var hours = (int)Math.Ceiling(elapsed.TotalHours);
+                if (hours < 1)
+                    hours = 1;
+                return ($"已逾期 {hours} 小时", stamp);
+            }
+            return ($"已逾期 {(int)elapsed.TotalDays} 天", stamp);
+        }
+
         if (p.Stage >= StageDailyBase)
         {
             var start = t.StartAt ?? t.CreatedAt;
@@ -174,24 +251,14 @@ public static class TaskReminder
         }
 
         var reference = t.HasDeadline && t.DueAt.HasValue ? t.DueAt.Value : t.StartAt;
-        var stamp = reference?.ToString("M月d日 HH:mm") ?? "";
+        var refStamp = reference?.ToString("M月d日 HH:mm") ?? "";
 
-        switch (p.Stage)
+        return p.Stage switch
         {
-            case StageDayBefore:
-                return ("明天到期", stamp);
-            case StageHourBefore:
-                return ("还有 1 小时到期", stamp);
-            case StageQuarterBefore:
-                return ("还有 15 分钟到期", stamp);
-            case StageDue:
-                return ("已到期", stamp);
-            default:
-                var due = t.DueAt!.Value;
-                var hours = (int)Math.Ceiling((now - due).TotalHours);
-                if (hours < 1)
-                    hours = 1;
-                return ($"已逾期 {hours} 小时", stamp);
-        }
+            StageDayBefore => ("明天到期", refStamp),
+            StageHourBefore => ("还有 1 小时到期", refStamp),
+            StageQuarterBefore => ("还有 15 分钟到期", refStamp),
+            _ => ("已到期", refStamp),
+        };
     }
 }

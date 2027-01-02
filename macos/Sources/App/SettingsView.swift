@@ -1,17 +1,18 @@
 import SwiftUI
+import AppKit
 import Combine
 
 // 设置页 —— 对应 Windows 端 Views/SettingsView.cs。
 //
-// 分组：外观 / 提醒与日历共享 / 云同步 / 冲突归档。
+// 分组：外观 / 提醒与共享 / 云同步 / 冲突归档。
 // 改动走「本地 @State 副本 + onChange 同步」：拖动时只动本地值，停下来才落盘，
 // 避免每个 tick 一次 IPC 把后台刷爆（也避免回灌把正在拖的滑块拽回去）。
 //
 // ⚠️ Windows 端的「常驻条」设置（不透明度/模糊度/行间距/锁定）在 macOS **不适用**——
 // 常驻形态是 WidgetKit 桌面小组件 + 菜单栏，没有贴边悬浮窗，所以这里不再提供。
 //
-// 面板上只留能操作的东西和一行说明，其余解释收进小 i 图标的悬停提示
-// （与 Windows 端 0.1.5 的改法一致）：面板不再被大段说明文字占满。
+// 面板上只留能操作的东西：分组说明直接展开在板块标题下方（不用小 i 悬停提示），
+// 行内的细节解释（如「到期提醒」的档位规则）才收进小 i 图标。
 
 struct SettingsView: View {
     @ObservedObject var client: DayBarClient
@@ -33,6 +34,8 @@ struct SettingsView: View {
     @State private var showLogin = false
     @State private var icsHint = ""
     @State private var backupHint = ""
+    /// 「打开数据目录」失败原因（成功时保持空，不占位置）。
+    @State private var dataDirHint = ""
     @State private var commitTask: Task<Void, Never>?
 
     var body: some View {
@@ -41,7 +44,7 @@ struct SettingsView: View {
                 Text("设置")
                     .font(Palette.font(22, weight: .bold))
                     .foregroundStyle(Palette.title)
-                Text("所有修改自动保存。")
+                Text("所有修改将自动保存。")
                     .font(Palette.font(11.5))
                     .foregroundStyle(Palette.text3)
 
@@ -58,7 +61,7 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.top, 4)
             }
-            .padding(20)
+            .padding(PageMetrics.inset)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(minWidth: 560, idealWidth: 640)
@@ -104,9 +107,9 @@ struct SettingsView: View {
     }
 
     private var appearanceCard: some View {
+        // 说明文字直接展开在标题下方（不再是标题旁的小 i 悬停提示）。
         SettingsCard("外观",
-                     subtitle: "主题、字号和配色方案，改完立即生效。配色方案只改强调色，正文颜色跟随主题。",
-                     info: "外观设置只存在这台电脑上，登录云同步也不会带走。") {
+                     info: "外观设置只保存于本地，不进行云同步。主题、字号和配色方案修改后立即生效。配色方案只改变强调色，正文颜色跟随主题。") {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Text("主题")
@@ -117,9 +120,9 @@ struct SettingsView: View {
                     themeButton("浅色", active: themeMode == "light") { themeMode = "light" }
                     themeButton("深色", active: themeMode == "dark") { themeMode = "dark" }
                 }
+                // macOS 没有常驻条，原来那条悬停说明（含常驻条放大）不适用，按用户要求去掉小 i。
                 sliderRow("字体大小", value: $fontScale, range: ThemeRuntime.fontScaleRange,
-                          display: String(format: "%.2f×", fontScale),
-                          info: "0.85×–1.5×，拖动即生效；界面与常驻条一起放大。")
+                          display: String(format: "%.2f×", fontScale))
                 HStack(spacing: 6) {
                     Text("配色方案")
                         .font(Palette.font(12, weight: .medium))
@@ -149,19 +152,28 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: 提醒与日历共享
+    // MARK: 提醒与共享
 
     private var reminderCard: some View {
-        SettingsCard("提醒与日历共享",
-                     subtitle: "到期提醒、日历导出和数据备份。",
-                     info: "提醒在本机弹出；和 Outlook / 手机日历共享时导出 .ics 导入或订阅即可。") {
+        // 板块名按用户确认改回「提醒与共享」；标题下方的说明只留一句定位，
+        // 详细规则在各设置项里（不再写一大段）。
+        SettingsCard("提醒与共享",
+                     info: "任务提醒与数据共享。") {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
-                    Toggle("到期提醒", isOn: $remindEnabled)
-                        .toggleStyle(.switch)
+                // 「到期提醒」一行：标题 → 悬停小 i → 间隔 → 开关。
+                //
+                // 标题与开关之间的空隙由 Spacer 撑开；小 i 紧跟标题、离开关有一段距离，
+                // 免得鼠标在小 i 上悬停时手一抖就压到开关。
+                HStack(spacing: 4) {
+                    Text("到期提醒")
                         .font(Palette.font(12, weight: .medium))
                         .foregroundStyle(Palette.text)
-                    InfoTip(text: "仅起始时间的任务：每天 9:00 提醒一次，直到完成（当天 9:00 后创建从次日 9:00 开始）。设定结束时间的任务：提前 1 天、1 小时、15 分钟、到期各提醒一次；逾期后每小时再提醒一次，共 5 次。")
+                    InfoTip(text: "未设定结束时间的任务：每日09:00提醒，直至完成。设定结束时间的任务：提前 1 天、1 小时、15 分钟、到期各提醒一次，逾期后每日06:00-21:00期间每3小时提醒一次。")
+                    Spacer(minLength: 0)
+                    Toggle("", isOn: $remindEnabled)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .accessibilityLabel("到期提醒")
                 }
 
                 // 系统通知没授权的话，提醒一条都不会响——必须让用户看见。
@@ -184,15 +196,18 @@ struct SettingsView: View {
                     )
                 }
 
+                // 四个按钮自己就是提示区（按钮上悬停即出说明），旁边不再摆小 i 图标。
                 HStack(spacing: 10) {
-                    withInfo(plainButton("发送测试通知") {
+                    plainButton("发送测试通知",
+                                help: "先确认系统通知已授权，否则到期时不会响。") {
                         NotificationPresenter.postTest()
                         Task {
                             try? await Task.sleep(nanoseconds: 600_000_000)
                             await refreshNotifyAuthorization()
                         }
-                    }, "先确认系统通知已授权，否则到期时不会响。")
-                    withInfo(plainButton("导出日历 .ics") {
+                    }
+                    plainButton("导出日历 .ics",
+                                help: "Outlook：文件 → 打开 → 导入 .ics。想双向同步就订阅这个文件，之后重新导出覆盖即可。") {
                         Task {
                             icsHint = "正在导出…"
                             if let path = await client.exportICS() {
@@ -201,8 +216,9 @@ struct SettingsView: View {
                                 icsHint = "导出失败，请确认后台服务已启动。"
                             }
                         }
-                    }, "Outlook：文件 → 打开 → 导入 .ics。想双向同步就订阅这个文件，之后重新导出覆盖即可。")
-                    withInfo(plainButton("备份数据") {
+                    }
+                    plainButton("备份数据",
+                                help: "备份写在数据目录里。恢复时先退出 DayBar，用备份文件覆盖 daybar.db 再打开。") {
                         Task {
                             backupHint = "正在备份…"
                             if let path = await client.backup() {
@@ -211,10 +227,11 @@ struct SettingsView: View {
                                 backupHint = "备份失败，请确认后台服务已启动。"
                             }
                         }
-                    }, "备份写在数据目录里。恢复时先退出 DayBar，用备份文件覆盖 daybar.db 再打开。")
-                    withInfo(plainButton("打开数据目录") {
-                        Task { await client.openDataDir() }
-                    }, dataDirPath)
+                    }
+                    plainButton("打开数据目录",
+                                help: "在访达中打开数据目录（数据库、备份、导出的 .ics 都在这里）。") {
+                        openDataDir()
+                    }
                     Spacer(minLength: 0)
                 }
 
@@ -230,6 +247,12 @@ struct SettingsView: View {
                         .foregroundStyle(backupHint.hasPrefix("已备份") ? Palette.green : Palette.text3)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if !dataDirHint.isEmpty {
+                    Text(dataDirHint)
+                        .font(Palette.font(10.5))
+                        .foregroundStyle(Palette.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
@@ -237,9 +260,9 @@ struct SettingsView: View {
     // MARK: 云同步
 
     private var syncCard: some View {
+        // 说明文字直接展开在标题下方（不再是标题旁的小 i 悬停提示）。
         SettingsCard("云同步",
-                     subtitle: "多台电脑之间同步任务。",
-                     info: "登录你自己部署的 DayBar 服务器，凭据只存在本机。不登录就完全本地使用，数据不上传。") {
+                     info: "登录自部署的 DayBar 服务器，实现任务数据多端同步。仅本地使用，则无需登录。") {
             VStack(alignment: .leading, spacing: 10) {
                 kvRow("状态", statusLabel, tint: statusTint)
                 kvRow("服务器", client.syncStatus.serverUrl ?? "—")
@@ -362,11 +385,6 @@ struct SettingsView: View {
         return d.formatted(date: .abbreviated, time: .shortened)
     }
 
-    /// 数据目录（原来单独一行文字，现在收进「打开数据目录」的悬停提示）。
-    private var dataDirPath: String {
-        "数据目录：~/Library/Application Support/DayBar"
-    }
-
     private func conflictTime(_ c: ConflictDTO) -> String {
         guard let d = Epoch.date(c.at) else { return "时间未知" }
         return d.formatted(date: .abbreviated, time: .shortened)
@@ -427,25 +445,47 @@ struct SettingsView: View {
     }
 
     /// 设置页的小按钮（共享样式见 DayBarStyle）。
-    private func plainButton(_ label: String, tint: Color = Palette.text2, primary: Bool = false, action: @escaping () -> Void) -> some View {
+    ///
+    /// - Parameter help: 悬停提示，非空时按钮本身就是提示区。
+    private func plainButton(_ label: String, tint: Color = Palette.text2, primary: Bool = false,
+                             help: String? = nil, action: @escaping () -> Void) -> some View {
         FlatButton(label: label,
                    tint: tint,
                    primary: primary,
                    fontSize: 11.5,
                    horizontalPadding: 14,
                    verticalPadding: 5,
-                   cornerRadius: 7) {
+                   cornerRadius: 7,
+                   help: help) {
             action()
         }
     }
 
-    /// 控件 + 说明小图标：解释性文字收进悬停提示，面板上只留能操作的东西。
-    private func withInfo<C: View>(_ control: C, _ info: String) -> some View {
-        HStack(spacing: 3) {
-            control
-            InfoTip(text: info)
+    /// 在访达里打开数据目录。
+    ///
+    /// ⚠️ 以前这里只向 agent 要了一下 `dataDir` 的路径就把结果丢了，
+    /// 没有任何打开动作——按钮「点了没反应」就是这个原因。
+    ///
+    /// 路径必须问 agent（`--data-dir` 可以把数据目录指到别处），不能写死
+    /// `~/Library/Application Support/DayBar`；拿不到路径、或目录不存在时给一行红字，
+    /// 不再静默失败。
+    private func openDataDir() {
+        Task {
+            guard let path = await client.dataDirPath() else {
+                dataDirHint = "拿不到数据目录路径，请确认后台服务已启动。"
+                return
+            }
+            let url = URL(fileURLWithPath: path)
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else {
+                dataDirHint = "数据目录不存在：\(path)"
+                return
+            }
+            // activateFileViewerSelecting 会把访达窗口拿到最前并选中该目录
+            // （用户刚点了按钮，期望看到窗口弹出来，而不是在后台悄悄打开）。
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+            dataDirHint = ""
         }
-        .fixedSize()
     }
 
     // MARK: 设置回写
@@ -537,6 +577,11 @@ struct InfoTip: View {
 
 // MARK: - 设置卡片
 
+/// 设置页的分组卡片。
+///
+/// `info` 不再挂在标题旁的小 i 图标上，而是**直接展开在标题下方**：
+/// 解释性文字藏着不写，用户根本不知道「配色方案只改强调色」这类前提；
+/// 展开占一行，换来的是不用悬停就能读到。
 private struct SettingsCard<Content: View>: View {
     private let title: String
     private let subtitle: String?
@@ -553,13 +598,14 @@ private struct SettingsCard<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 4) {
-                Text(title)
-                    .font(Palette.font(14, weight: .semibold))
-                    .foregroundStyle(Palette.title)
-                if let info {
-                    InfoTip(text: info)
-                }
+            Text(title)
+                .font(Palette.font(14, weight: .semibold))
+                .foregroundStyle(Palette.title)
+            if let info {
+                Text(info)
+                    .font(Palette.font(11))
+                    .foregroundStyle(Palette.text3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let subtitle {
                 Text(subtitle)

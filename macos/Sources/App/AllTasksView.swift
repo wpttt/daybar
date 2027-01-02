@@ -68,6 +68,7 @@ struct AllTasksView: View {
                 projectFilter
             }
             Rectangle().fill(Palette.line).frame(height: 1)
+                .padding(.horizontal, PageMetrics.listInset)
             if visibleTasks.isEmpty {
                 emptyState
             } else {
@@ -95,19 +96,28 @@ struct AllTasksView: View {
     private var toolbar: some View {
         HStack(spacing: 12) {
             categoryFilter
-            Toggle("显示已完成", isOn: $showDone)
-                .toggleStyle(.switch)
-                .font(Palette.font(11))
-                .foregroundStyle(Palette.text2)
-
             Spacer(minLength: 8)
-
-            Text("共 \(visibleTasks.count) 项")
-                .font(Palette.font(11))
-                .foregroundStyle(Palette.text3)
+            // 「显示已完成」在这一行的最右端；计数在它下面——
+            // 有项目筛选排时计数在那一排的最右端（见 projectFilter），没有就挂在这里。
+            VStack(alignment: .trailing, spacing: 3) {
+                Toggle("显示已完成", isOn: $showDone)
+                    .toggleStyle(.switch)
+                    .font(Palette.font(11))
+                    .foregroundStyle(Palette.text2)
+                if !hasProjects { countText }
+            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        // 列表页左右留白一致：右端给覆盖式滚动条留位，左端同步右移对齐。
+        .padding(.horizontal, PageMetrics.listInset)
+        .padding(.top, PageMetrics.inset)
+        .padding(.bottom, 8)
+    }
+
+    /// 列表条数。用 verbatim：整数走 LocalizedStringKey 会被按 locale 加千分位。
+    private var countText: some View {
+        Text(verbatim: "共 \(visibleTasks.count) 项")
+            .font(Palette.font(11))
+            .foregroundStyle(Palette.text3)
     }
 
     /// 项目筛选项：不限 + 全部任务里用过的项目名（去空白、去重、按名字排序）。
@@ -137,43 +147,54 @@ struct AllTasksView: View {
     ///
     /// 左对齐（跟上面的分类筛选排一样）：这一排是 VStack 里的直接子元素，
     /// 而 VStack 默认横向居中，不显式撑满的话整排 chip 会飘到中间去。
+    ///
+    /// 「全部项目」是「不限」，**不带图标**；具体项目前面带 folder 图标——
+    /// 与分类那排「全部分类」不带圆点、具体分类带圆点是同一套规则。
+    /// 「共 N 项」放在这一排的最右端（正好落在上面「显示已完成」开关的下方）。
     private var projectFilter: some View {
-        HStack(spacing: 3) {
-            ForEach(projectOptions) { chip in
-                let active = filterProject == chip.value
-                Button {
-                    // 选了某个项目就清掉分类筛选（反过来也一样）：两边互斥。
-                    filterProject = chip.value
-                    if chip.value != Self.allValue { filterCategory = Self.allValue }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "folder")
-                            .font(Palette.font(9))
-                        Text(chip.label)
-                            .font(Palette.font(11.5, weight: active ? .semibold : .regular))
-                            .foregroundStyle(active ? Palette.text : Palette.text2)
+        HStack(spacing: 8) {
+            HStack(spacing: 3) {
+                ForEach(projectOptions) { chip in
+                    let active = filterProject == chip.value
+                    Button {
+                        // 选了某个项目就清掉分类筛选（反过来也一样）：两边互斥。
+                        filterProject = chip.value
+                        if chip.value != Self.allValue { filterCategory = Self.allValue }
+                    } label: {
+                        HStack(spacing: 5) {
+                            if chip.value != Self.allValue {
+                                Image(systemName: "folder")
+                                    .font(Palette.font(9))
+                            }
+                            Text(chip.label)
+                                .font(Palette.font(11.5, weight: active ? .semibold : .regular))
+                                .foregroundStyle(active ? Palette.text : Palette.text2)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(active ? Palette.scheme.opacity(0.14) : Color.clear)
+                        )
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(active ? Palette.scheme.opacity(0.14) : Color.clear)
-                    )
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+                    .help(chip.value == Self.allValue ? "显示全部项目" : "只看「\(chip.label)」项目")
                 }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .help(chip.value == Self.allValue ? "显示全部项目" : "只看「\(chip.label)」项目")
             }
+            .padding(2)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Palette.grayLight)
+            )
+
+            Spacer(minLength: 8)
+            countText
         }
-        .padding(2)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Palette.grayLight)
-        )
         // 撑满一行并靠左：这一排是 VStack 的子元素，默认会被横向居中。
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, PageMetrics.listInset)
         .padding(.bottom, 8)
     }
 
@@ -251,7 +272,7 @@ struct AllTasksView: View {
                     Rectangle()
                         .fill(Palette.line)
                         .frame(height: 1)
-                        .padding(.leading, 12)
+                        .padding(.horizontal, PageMetrics.listInset)
                 }
             }
         }
@@ -309,12 +330,19 @@ private struct AllTasksRow: View {
 
     @State private var hovering = false
 
+    /// 勾选圆圈两侧的留白。
+    ///
+    /// 与「已完成」页共用同一个值（`RowMetrics.checkGap`）：两个页面的勾选圈
+    /// 必须在同一条竖线上，否则来回切换视图会看到勾选圈左右跳。
+    private static let checkGap = RowMetrics.checkGap
+    /// 勾选圆圈自身的宽度（`DoneCheckbox` 用 13pt 字号画 systemName 圆圈）。
+    private static let checkboxSize = RowMetrics.checkboxSize
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .top, spacing: Self.checkGap) {
                 DoneCheckbox(isDone: task.isDone, onToggle: onToggleDone)
                     .padding(.top, 1)
-                expandButton
                 mainContent
                 Spacer(minLength: 0)
             }
@@ -322,32 +350,38 @@ private struct AllTasksRow: View {
                 subtaskList
             }
         }
-        .padding(.horizontal, 10)
         .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // hover 底色与行内容同宽：左右都由外层 listInset 收边，两端留白相等。
         .background(hovering ? Palette.hover : Color.clear)
+        .contentShape(Rectangle())
         .onHover { hovering = $0 }
+        .padding(.horizontal, PageMetrics.listInset)
     }
 
-    /// 「▶ 2 / ▼ 2」：无子任务时留同宽占位，保证标题左边缘对齐。
-    @ViewBuilder
+    /// 「▶ 2」：子任务数量 + 展开/收起，跟在**标题后面**。
+    ///
+    /// 原来夹在勾选圆圈和标题之间，没子任务时还得放一个 18pt 透明占位，
+    /// 各行标题左边缘才能对齐——代价是圆圈到标题永远多出 18pt，怎么调都不对称。
+    /// 挪到标题后面：所有行标题前都没有元素，天然对齐，圆圈两侧留白才能相等。
     private var expandButton: some View {
-        if task.subtasks.isEmpty {
-            Color.clear.frame(width: 18, height: 14)
-        } else {
-            Button(action: onToggleExpand) {
-                HStack(spacing: 2) {
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(Palette.font(8, weight: .bold))
-                    Text("\(task.subtasks.count)")
-                        .font(Palette.font(10))
-                }
-                .foregroundStyle(Palette.text3)
-                .frame(width: 18, height: 14, alignment: .leading)
-                .contentShape(Rectangle())
+        Button(action: onToggleExpand) {
+            HStack(spacing: 2) {
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    .font(Palette.font(8, weight: .bold))
+                // verbatim：整数走 LocalizedStringKey 会被按 locale 加千分位。
+                Text(verbatim: "\(task.subtasks.count)")
+                    .font(Palette.font(10))
             }
-            .buttonStyle(.plain)
-            .help(isExpanded ? "收起子任务" : "展开子任务")
+            .foregroundStyle(Palette.text3)
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        // 不参与压缩：标题再长也是标题自己换行/截断，按钮不能被挤没。
+        .fixedSize()
+        .help(isExpanded ? "收起子任务" : "展开子任务")
     }
 
     private var mainContent: some View {
@@ -359,6 +393,7 @@ private struct AllTasksRow: View {
                     .strikethrough(task.isDone, color: Palette.text3)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
+                if !task.subtasks.isEmpty { expandButton }
                 CategoryDot(category: task.category, size: 7)
                 PriorityLabel(priority: task.priority)
             }
@@ -449,7 +484,8 @@ private struct AllTasksRow: View {
                 }
             }
         }
-        .padding(.leading, 34)
+        // 与上一行标题左边缘对齐：行左内边距 + 圆圈 + 圆圈到标题的间距。
+        .padding(.leading, Self.checkGap + Self.checkboxSize + Self.checkGap)
         .padding(.top, 2)
     }
 }
