@@ -137,6 +137,9 @@ struct AllTasksView: View {
     ///
     /// 左对齐（跟上面的分类筛选排一样）：这一排是 VStack 里的直接子元素，
     /// 而 VStack 默认横向居中，不显式撑满的话整排 chip 会飘到中间去。
+    ///
+    /// chip 里只有文字、不带 folder 图标（与 Windows 端一致）：
+    /// 项目名本身就是标签，再加个图标只是多占宽度、并不增加信息。
     private var projectFilter: some View {
         HStack(spacing: 3) {
             ForEach(projectOptions) { chip in
@@ -146,20 +149,16 @@ struct AllTasksView: View {
                     filterProject = chip.value
                     if chip.value != Self.allValue { filterCategory = Self.allValue }
                 } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "folder")
-                            .font(Palette.font(9))
-                        Text(chip.label)
-                            .font(Palette.font(11.5, weight: active ? .semibold : .regular))
-                            .foregroundStyle(active ? Palette.text : Palette.text2)
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(active ? Palette.scheme.opacity(0.14) : Color.clear)
-                    )
-                    .contentShape(Rectangle())
+                    Text(chip.label)
+                        .font(Palette.font(11.5, weight: active ? .semibold : .regular))
+                        .foregroundStyle(active ? Palette.text : Palette.text2)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(active ? Palette.scheme.opacity(0.14) : Color.clear)
+                        )
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .focusEffectDisabled()

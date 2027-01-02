@@ -834,7 +834,18 @@ swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 -typech
 **两端仍存在的差异**（留给后续统一，本次未擅自改 Windows 端）：
 
 1. Windows 端色板选中描边仍用固定主题蓝 `Palette.Accent`，macOS 端用的是方案色 `Palette.scheme`（选了哪个方案，描边就跟着变）。
-2. macOS 端项目筛选项前有 `folder` 图标，Windows 端没有图标。
+
+**已消除的差异**（2027-01-02 追加，macOS 端主动向 Windows 端看齐）：
+
+- **色板名称**：macOS 端原先叫「藏蓝 / 朱红 / 暖橙 / 松绿 / 黛紫」，现统一为「蓝 / 红 / 橙 / 绿 / 紫」，
+  与 Windows 端 `Palette.TextChoiceNames` 同名。**色值与存储索引都没动**，已保存的配置不会换色。
+- **项目筛选项的 `folder` 图标**：已去掉，chip 里只留文字（与 Windows 端 `Kit.Chip` 一致）。
+  任务行里的项目标签仍带 `folder` 图标——那是列表内容，不是筛选控件。
+
+**Windows 端待修（本次未动 Windows 文件）**：`Palette.TextChoiceNames` 按**显示顺序**排列，
+但唯一使用点 `SettingsView.cs` 的 `help: Palette.TextChoiceNames[index]` 传的是**存储索引**，
+导致设置页色板悬停提示 12 个里错 10 个。色块颜色本身是对的（走 `TextChoiceColor(index)`）。
+修法：把名称数组改回存储顺序，或加一个按存储索引取名的方法。
 
 **兼容性提醒**：配色方案的语义变了。老用户升级后，原来选的「字体颜色」不再染正文——
 正文恢复跟随主题，只有强调色跟着变（与 Windows 端行为一致）。
