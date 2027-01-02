@@ -804,4 +804,41 @@ swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 -typech
 - **构建与平台**：Windows 上无法编译 Swift，macOS 改动必须靠 Mac 本地或 CI 的 `build-test-macos` 验证；改 Core / Agent 时两端都要跑 `dotnet test`。
 - **版本号与锁文件**：升级版本只改 `macos/build.sh` 的 `VERSION` 与文档中的安装包名；不要顺手改 `packages.lock.json`。
 
+### 6.10 Windows 端第二轮 UI 优化对齐（0.2.1）
+
+> 对应 Windows 端的 PR #41 / #42 / #43（2026-12-30 ~ 12-31）。
+> **已于 2027-01-02 在 Mac 上实施完毕**（分支 `feat/macos-color-scheme-align`）。
+
+**核心变化：「字体颜色」→「配色方案」，语义从「改所有正文字色」改成「只驱动强调色」。**
+
+| Windows 端改动 | macOS 端处理 |
+|---|---|
+| 新增 `Scheme` / `OnScheme` / `Title` 三个颜色 | `Palette.scheme` / `Palette.onScheme` / `Palette.title`；`Palette.text` 改为固定跟随明暗主题 |
+| 色板扩到 12 色、按色相排列 | PR #41 已同步（`Palette.textChoices` + `textChoicesDisplayOrder`），本次只沿用 |
+| 色板名称（朱红→红、暖橙→橙 等） | **不改**：macOS 端保留「朱红 / 暖橙 / 松绿 / 黛紫 / 藏蓝」。色值与存储索引两端一致，只是显示名不同 |
+| 选中态（chip / 分段按钮 / 开关 / 柱状图 / 热力图 / 今天标记）改用方案色 | 26 处 `Palette.accent` → `Palette.scheme`；语义状态色（同步中）保持固定色 |
+| 页面标题用标题色 | 6 处页面 / 板块标题 → `Palette.title` |
+| 概览「全年任务日历」→「任务分布」+ 年份切换器 | 同名改法。年份切换需要 `tasks.overview` 支持按年 → Core `OverviewStats` 加 `year` 参数（**只增不改**），老客户端不传参数仍是当前年 |
+| 日历页移除顶部「共 N 项待办 · 逾期 N 项」 | 已移除 |
+| 全部任务「全部分类」去掉前导圆点 | 已改：分类色圆点保留在具体分类上；「全部分类」没有对应颜色，不带圆点 |
+| 设置项标签统一 12pt Medium | 5 处行标签 + Toggle 标签已改 |
+| 滑块自绘细轨小圆钮 | **不做**：保留 macOS 原生 `Slider`（系统控件更符合平台习惯） |
+| 甘特「今天」改胶囊 + 靶心图标 | 已改（`target` 图标 + 方案色胶囊 + 对比字色） |
+
+**明确不适用的部分**（macOS 端没有对应形态）：
+
+- **常驻条那套改动**：圆角 8、八方向缩放、锁按钮悬停才显示、+ 按钮更小、跟随壁纸更新、托盘沉底 —— macOS 桌面形态是 WidgetKit 小组件，没有可拖拽的悬浮条。
+- **侧栏分类标题用分类色系** —— macOS 菜单栏列表没有分类标题分组。
+- **PR #42 / #43 的悬浮日历浮层** —— macOS 用的是系统 `DatePicker(.compact)`，没有这个浮层。
+
+**两端仍存在的差异**（留给后续统一，本次未擅自改 Windows 端）：
+
+1. Windows 端色板选中描边仍用固定主题蓝 `Palette.Accent`，macOS 端用的是方案色 `Palette.scheme`（选了哪个方案，描边就跟着变）。
+2. macOS 端项目筛选项前有 `folder` 图标，Windows 端没有图标。
+
+**兼容性提醒**：配色方案的语义变了。老用户升级后，原来选的「字体颜色」不再染正文——
+正文恢复跟随主题，只有强调色跟着变（与 Windows 端行为一致）。
+色板按索引存储、索引没动，所以不会换色，只是同一个色从「染字」变成「染强调」。
+
+
 
