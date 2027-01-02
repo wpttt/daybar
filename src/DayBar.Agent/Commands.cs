@@ -150,6 +150,7 @@ internal sealed class AgentCore
     ///   · 全年热力图 = 按任务覆盖日计数（含已完成，仅起始只计起始日当天）。
     ///
     /// args：days = 统计时段（天）。0 = 全部时间；7 / 30 = 近 N 天。缺省 7。
+    ///       year = 热力图的自然年。缺省 0 = 今天所在年。
     ///
     /// ⚠️ 这是**只增不改**的新命令：tasks.stats 的语义一个字没动，
     /// 老客户端连上来照样能用。
@@ -157,10 +158,12 @@ internal sealed class AgentCore
     private OverviewDTO TasksOverview(IpcRequest req)
     {
         var rangeDays = (int)(ReadLongOrNull(req, "days") ?? 7);
-        var stats = OverviewStats.Build(_vm.Tasks, DateTime.Today, rangeDays);
+        var year = (int)(ReadLongOrNull(req, "year") ?? 0);
+        var stats = OverviewStats.Build(_vm.Tasks, DateTime.Today, rangeDays, year);
         var dto = new OverviewDTO
         {
             RangeDays = rangeDays,
+            HeatYear = stats.HeatYear,
             Done = stats.Done.Select(ToDto).ToList(),
             Overdue = stats.Overdue.Select(ToDto).ToList(),
             Pending = stats.Pending.Select(ToDto).ToList(),
