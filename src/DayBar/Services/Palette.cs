@@ -47,7 +47,7 @@ public static class Palette
     // ── 字体颜色候选：与 macOS 的 Palette.textChoices 同名同序同色（每项都有浅/深一对）──
     public static readonly string[] TextChoiceNames =
     {
-        "墨黑", "红", "橙", "黄", "绿", "青", "蓝", "紫", "粉", "棕", "中灰", "浅灰",
+        "墨黑", "藏蓝", "朱红", "暖橙", "松绿", "黛紫", "中灰", "浅灰", "黄", "青", "粉", "棕",
     };
 
     // 存储索引保持与历史版本一致（旧配置里的 textColorIndex 不会因为重排换色）：
