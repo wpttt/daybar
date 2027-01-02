@@ -56,8 +56,8 @@ struct AppearancePreviewTool {
         let cases: [(String, Double, Int, String)] = [
             ("default", 1.0, 0, "默认（1.0× / 墨黑）"),
             ("scale150", 1.5, 0, "字体放大到 1.5×"),
-            ("color", 1.0, 2, "配色方案=朱红"),
-            ("both", 1.5, 2, "1.5× + 朱红"),
+            ("color", 1.0, 2, "配色方案=红"),
+            ("both", 1.5, 2, "1.5× + 红"),
         ]
 
         let app = NSApplication.shared
