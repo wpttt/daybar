@@ -818,7 +818,7 @@ swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 -typech
 | 色板名称（朱红→红、暖橙→橙 等） | **已统一**：macOS 端也改成「蓝 / 红 / 橙 / 绿 / 紫」，与 Windows 端 `Palette.TextChoiceNames` 同名。色值与存储索引两端一致，已保存的配置不会换色 |
 | 选中态（chip / 分段按钮 / 开关 / 柱状图 / 热力图 / 今天标记）改用方案色 | 26 处 `Palette.accent` → `Palette.scheme`；语义状态色（同步中）保持固定色 |
 | 页面标题用标题色 | 6 处页面 / 板块标题 → `Palette.title` |
-| 概览「全年任务日历」→「任务分布」+ 年份切换器 | 同名改法。年份切换需要 `tasks.overview` 支持按年 → Core `OverviewStats` 加 `year` 参数（**只增不改**），老客户端不传参数仍是当前年 |
+| 概览「全年任务日历」→「任务分布」+ 年份切换器 | 同名改法。年份切换需要 `tasks.overview` 支持按年 → Core `OverviewStats` 加 `year` 参数（**只增不改**），老客户端不传参数仍是当前年。**面板名后续按用户要求改成「任务热力图」**（见 6.11） |
 | 日历页移除顶部「共 N 项待办 · 逾期 N 项」 | 已移除 |
 | 全部任务「全部分类」去掉前导圆点 | 已改：分类色圆点保留在具体分类上；「全部分类」没有对应颜色，不带圆点 |
 | 设置项标签统一 12pt Medium | 5 处行标签 + Toggle 标签已改 |
@@ -851,5 +851,211 @@ swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 -typech
 正文恢复跟随主题，只有强调色跟着变（与 Windows 端行为一致）。
 色板按索引存储、索引没动，所以不会换色，只是同一个色从「染字」变成「染强调」。
 
+### 6.11 第三轮界面完善（用户 2027-01-02 提的 7 项）
+
+> 全部改动在**本地分支** `chore/macos-color-names` 上，**未推送、未开 PR**：
+> 按用户要求「改完先给本机手动验证步骤，验证通过并明确要求后再提交 PR」。
+
+| # | 需求 | 处理 |
+|---|---|---|
+| 1 | 概览：年份数字不要千分位；周日为每周首日；面板名「任务分布」→「任务热力图」；副标题到「概览」与到面板上边缘等距 | 年份改 `Text(verbatim:)`（`Text("\(year) 年")` 走 `LocalizedStringKey`，整数被按 locale 加千分位）；热力图 `offset` 由 `(weekday + 5) % 7` 改 `weekday - 1`、左侧星期标签「一/三/五」→「日/二/四」；面板改名；`header` 的 `VStack` spacing `2 → 14`（= 外层 spacing，等距） |
+| 2 | 日历：选中日在四个角时红框被圆角切掉一个角、贴边那条线变细 | 选中框内缩 2pt + 四角格子取同心圆角 `10 − 2 = 8`（`UnevenRoundedRectangle`），圆心与月格圆角重合 |
+| 3 | 全部任务：(1) 具体项目要前置图标；(2) 勾选圆圈到左边界与到标题等距；(3)「显示已完成」移到最右、计数放到项目筛选排最右端 | (1) 非「全部项目」的 chip 前加 `folder` 图标（覆盖 6.10「去掉 folder 图标」那条）；(2) 展开按钮从「圆圈与标题之间」挪到**标题后面**（原来无子任务时还要 18pt 透明占位，圆圈到标题永远多 18pt），行左内边距与圆圈→标题间距统一成一个常量 `checkGap`；(3) 已改 |
+| 4 | 已完成列表太挤，参考 Windows 端 `DonePage` 重排 | 弃用系统 `List`，改成与「全部任务」同一套自绘扁平行 + 1px 分隔线：勾选框 → 标题（带删除线）→ 分类圆点 → 优先级 → 完成时间（右对齐，`DayBarFormat.stamp`），整行可点开编辑器、有 hover 底色 |
+| 5 | 设置页文案与悬停改造（4 小项） | 见下 |
+| 6 | 侧栏收起/展开动画卡顿、展开时右上角闪现多余按钮 | **未改代码**，见下 |
+| 7 | 窗口标题「DayBar 桌面日历」→「DayBar」 | `AppMain.swift` 的 `WorkbenchWindow.title` 与 `build.sh` 的 `CFBundleDisplayName` 一起改；`existing()` / `keepSingle()` 加 `sheetParent == nil` 过滤（标题变短后 sheet 窗口也可能带同名标题，不排除会把正在用的 sheet 关掉） |
+
+**第 5 项（设置页）明细**：
+
+- (1) 顶部文案「所有修改自动保存。」→「所有修改将自动保存。」
+- (2) 「外观」下面的灰色说明文字删掉，内容并进标题旁的悬停提示，改为用户给的新文案。
+- (3) 卡片名「提醒与日历共享」→「提醒与共享」，灰色说明文字删掉；「到期提醒」一行改成
+  **标题 → 悬停小 i → 间隔 → 开关**（小 i 紧跟标题、离开关一段距离，避免悬停时误触开关）；
+  四个按钮旁的小 i 图标全部删掉，悬停说明改挂在**按钮本身**（`FlatButton` 新增 `help:` 参数）；
+  **修复「打开数据目录」点击无效**。
+- (4) 「云同步」下面的说明文字删掉，悬停提示改为用户给的新文案。
+
+**「打开数据目录」为什么之前点了没反应**：`DayBarClient.openDataDir()` 只向 agent 要了一下
+`dataDir`（agent 侧 `Commands.cs` 只 `Ok(AgentPaths.DataDir)` 返回路径字符串），
+拿到的路径被直接丢掉，**没有任何打开动作**。现在改名 `dataDirPath()`（只返回路径，
+本文件被主程序与小组件两边编译，打开访达是 AppKit 的事，放设置页里做），
+设置页拿到后用 `NSWorkspace.activateFileViewerSelecting` 打开；拿不到路径或目录不存在时
+在按钮下方给一行红字，不再静默失败。路径仍然问 agent 而不是写死
+`~/Library/Application Support/DayBar`：`--data-dir` 可以把数据目录指到别处。
+
+**第 6 项（侧栏动画）为什么没改**：
+
+用探针实测（`NSSplitView` 分隔线位置每 4–8ms 采样 + 工具栏视图树逐帧比对，
+窗口宽 980 / 1040 / 1100 / 1180 都跑过）：
+
+- 侧栏宽度动画**本身是连续的**：收起/展开各 28–30 次宽度变化、最大帧间隔 9–33ms，
+  没有跳变；我们这侧的布局分支（`OverviewView` 的 820 / 900 断点）在所有测过的宽度下
+  都没有在动画中途翻结构（内容区视图数全程不变）。
+- 动画期间 AppKit 确实会**销毁并重建一个工具栏条目视图**（收起移除 1 个、展开新增 1 个），
+  系统侧栏开关按钮的位置也随侧栏宽度从 x≈132 挪到 x≈96。这是 AppKit 自己在重排统一工具栏，
+  属于系统行为。
+- 试过且**无效**的写法（都不是我们能改的）：`.toolbar(removing: .sidebarToggle)`、
+  `.toolbar(.hidden, for: .windowToolbar)`（挂 detail 或挂 `NavigationSplitView` 上都不生效，
+  工具栏条目数与 `isVisible` 都不变）、`toolbarStyle = .automatic / .expanded`。
+  `window.toolbar = nil` / `isVisible = false` 能让条目抖动归零，但那等于**去掉整个窗口工具栏**，
+  标题栏与侧栏开关按钮一并消失——代价比问题大，不做。
+- **后半条（收起时保留只显示图标的窄侧栏）按用户给的条件跳过**：当前是原生
+  `NavigationSplitView`，收起时侧栏整体消失；要保留窄图标栏必须改成自绘 HStack 布局，
+  属于「非原生重绘」，用户已声明这种情况下跳过、保持现状。
 
 
+
+
+### 6.12 第四轮界面完善（用户 2027-01-02 提的 7 项 + 当轮修订）
+
+第三轮之后用户又提了 7 项细节，第一遍实现后用户复核又给了 7 条修订（方向修正、否决遮罩方案、统一边距与大标题）。下表是**最终生效的状态**，被否决的旧做法见各小节。
+
+| # | 用户要求 | 处理 |
+|---|---|---|
+| 1 | 概览热力图首日保持周日；左侧星期只标一/三/五，且**与对应格子中心对齐**；概览大标题按第 7 项统一去掉 | `YearHeatmap` 星期标签行号 `0/2/4`（日/二/四）→ `1/3/5`（一/三/五）；标签 y 直接取对应行格子中心 `gridTop + row*(cell+cellGap) + cell/2`（`.leading` 锚点的 y 是文本垂直中心，不能再减半个字高）。**像素实测**：标签中心 246.5 / 298.5 / 350.0 对行中心 247 / 298 / 350，误差 ≤1px@2x |
+| 2 | 日历与甘特图的「今天」按钮样式统一（以日历为准），增强按下效果 | 新增 `TodayButtonStyle`（`DayBarStyle.swift`）：日历原样式（方案色字 + 同色 10% 淡底胶囊、无图标）；按下时底色变实心、字色翻成 `onScheme`、整体缩到 94%，80ms 弹回。两处都改用它 |
+| 3 | 全部任务勾选框与已完成视图勾选框水平位置一致 | 用户明确「**已完成的 16pt 不动，把全部任务右移**」。新增 `RowMetrics`（`checkGap = 16` / `checkboxSize = 13`），`AllTasksRow` 与 `DoneRow` 共用。**实测**：两页勾选圈左边缘落在同一根竖线（17–18pt，差值为字形弧度边缘，视觉一致） |
+| 4 | 已完成列表行增加项目信息（浅色文字） | `DoneRow` 在标题后加 `folder` 图标 + 项目名，`Palette.text3`；无项目的行不占位 |
+| 5 | 设置三板块说明展开在标题下方、删悬停图标；到期提醒文案；**逾期机制按新提示修改** | 见下面两小节 |
+| 6 | 六个视图顶栏：**默认隐藏顶栏背景、「DayBar」始终显示**，光标进入才给背景着色，隐藏/着色都是渐变；甘特图去掉最外圈圆角矩形、调整绘图区背景 | 重写 `WorkbenchChrome.swift`（`TitlebarTintView` alpha 0↔1 动画，标题恒 visible）；甘特图外层 `.background(Palette.card, in: RoundedRectangle)` + 描边删掉改铺 `Palette.bg`，绘图区 `.background` 从 `Palette.bg` 改成 `Palette.card`。见「顶栏」小节 |
+| 7 | 侧栏展开时右上角闪现的多余按钮（用户录屏）；**遮罩不算正经办法** | 根因 = SwiftUI 根视图 `minWidth` 与侧栏宽度相加超窗宽，工具栏条目被清空后 AppKit 补溢出指示器。去掉根视图 `minWidth`，改窗口 `contentMinSize = 980×640`，见「溢出按钮」小节 |
+
+**第 5 项（设置页）明细**：
+
+- `SettingsCard` 的 `info` 不再渲染成标题旁的小 i 图标，改为**直接展开在标题下方**（`Palette.text3` 11pt）；
+  三个板块（外观 / 提醒与共享 / 云同步）标题旁的小 i 全部消失。
+  行内的细节解释（「到期提醒」的档位规则）仍保留小 i。
+- 板块名保持 **「提醒与共享」**（用户曾提「任务与提醒 / 任务提醒与数据共享」，后确认是笔误，实际就是「提醒与共享」）；
+  标题下展开的说明只留一句「**任务提醒与数据共享。**」，详细规则由板块内设置项承载。
+- 「到期提醒」悬停文案按用户给定原文替换。
+
+**第 5 项（逾期提醒机制，跨端共享 Core）**：
+
+`TaskReminder` 的逾期规则从「到期后每小时一次、共 5 次」改为
+**「逾期后每天 06:00–21:00 每 3 小时一次（06/09/12/15/18/21 点），一直提醒到任务完成」**。
+
+- 旧常量 `StageOverdueFirst` / `StageOverdueLast` / `OverdueRepeats` 删掉，
+  新增 `StageOverdueBase = 1000` + `OverdueFirstHour` / `OverdueStepHours` / `OverdueSlotsPerDay` / `OverdueLastHour` / `OverdueInterval`。
+- 档位 = `1000 + 距到期日天数 × 6 + 当天第几个槽位`，单调递增（必须大于 `StageDailyBase = 100` 才不撞号）。
+- 逾期档位是**持续**的，不能像前四档那样一次枚举完，改由 `TryLatestOverdueSlot` 只算
+  「不晚于 now、且**严格晚于**到期时刻」的最后一个槽位（最多回看 2 天）。
+- 补发窗口 = 一个提醒间隔（3 小时）：保证同一时刻最多补一条，21:00 那条不会拖到次日 06:00 跟新的一条挤在一起。
+- 文案：逾期 24 小时内给「已逾期 N 小时」，超过给「已逾期 N 天」。
+- `tests/DayBar.Tests/ViewModelAndReminderTests.cs` 同步重写逾期相关用例（`dotnet test` 111/111）。
+
+**第 6 项（顶栏）实测数据**：
+
+改之前六个视图的顶栏底色**有三种**：概览 / 日历 `(248,249,251)`、甘特图 / 已完成 / 设置 `(253,254,254)`、
+全部任务 `(255,255,255)`。原因是 AppKit 的滚动口袋会把内容区顶部的颜色镜像到标题栏——
+内容区顶部是卡片白的视图顶栏就白一条。最终六个视图**全部是 `(248,249,251)`**，与内容区同色。
+
+第一遍实现成了「默认隐藏标题文字，光标进入才显示」并给顶栏铺卡片色，方向与用户要的相反（用户要的是
+**标题始终显示、顶栏背景默认不显示、光标进入才给背景着色渐变**），已重写为：
+
+`WorkbenchChrome` 做三件事，都按**视图类名**找目标（动画期 AppKit 会重建标题栏条目视图，
+一次性设置会在重建后失效）：
+
+1. `titlebarAppearsTransparent = true` + `backgroundColor = NSColor(Palette.bg)`，`titleVisibility = .visible`，
+   并在 `sweep()` 里把 `NSToolbarTitleView.alphaValue` 始终断言为 1：默认「DayBar」常显、顶栏无额外底色；
+2. 顶栏上盖一个 `HoverSensorView`（`hitTest` 返回 nil，不拦点击）：光标进入/离开时用
+   `NSAnimationContext`（0.15s easeOut）把 `TitlebarTintView`（绘制 `Palette.card`）的 alpha 在 0↔1 间渐变；窗口失焦时收回；
+3. 断言窗口 `contentMinSize = 980×640`（第 7 项根因修复）。
+
+**端到端实测（真实 bundle 窗口）**：六视图顶栏底色全为 `(248,249,251)` 与内容区同色；标题 alpha 恒 1.0；
+着色 alpha 默认 0.0 → 进入 1.0 → 离开 0.0；像素级确认着色层真的画出（底色 `246→255→246`）。
+
+**踩过的四个坑（都是探针实测才发现的）**：
+
+- **`updateTrackingAreas()` 不会自动触发**：感应层加进视图树后 `trackingAreas` 一直是 0，
+  等于没接线（表现：光标进顶栏没着色）。必须显式 `installTrackingArea()` 一次。
+- **默认模式的 `Timer` 在侧栏动画期间几乎不触发**：动画时 run loop 进 event-tracking 模式，
+  定时器必须 `RunLoop.main.add(timer, forMode: .common)`。
+- **SwiftUI 会在窗口建好后重置窗口属性**（实测约 2.5s 后 `titlebarAppearsTransparent` 又变回 `false`）：
+  只在 `apply` 里设一次不够。所以 `sweep()` 每轮都重新断言窗口属性，另加一个 0.2s 的常驻 keeper 兜底。
+- **窗口不能靠标题 / identifier 找**：实测 SwiftUI 给的 identifier 是 `main-AppWindow-1`（不等于 `"main"`），
+  标题又取决于 Info.plist 与 `onAppear` 时机。改用 `WindowAccessor`（`NSViewRepresentable` + `viewDidMoveToWindow`）让视图自报窗口。
+
+**第 7 项（溢出按钮）根因与修复**：
+
+用户录屏逐帧分析（120fps，352 帧）：右上角那个圆形 `»` 按钮在**帧 283..302（约 167ms）**可见，
+从窗口右缘滑入再消失。探针确认它是 `NSToolbarClippedItemsIndicator`（父链
+`NSView ← ContentHolderView ← NSGlassEffectView ← NSToolbarPlatterView`），
+`NSToolbarClippedItemsIndicatorViewer` 在展开动画 t=160ms 出现、t=318ms 移除。
+
+- **先做过但被用户否决的方案**：轮询藏按钮 + 右上角纯色遮罩 `TitlebarMaskView`。
+  遮罩确实盖住了，但用户明确「遮罩不算正经办法，且它的存在打断侧栏展开动画」，已整套删除。
+- **根因实测**：溢出出现时 `toolbar.visibleItems = 0`、三个 item 的 `isVisible` 全是 false
+  ——SwiftUI 在侧栏动画期间把工具栏整体清空，AppKit 补一个 `NSToolbarClippedItemsIndicator`。
+- **触发阈值实测**：窗口宽 ≥ 1156 不触发；1156 = 980（`AppMain` 根视图 `.frame(minWidth: 980)`）
+  + 176（侧栏宽）。即 SwiftUI 把根视图 `minWidth` 压给了详情列，窄窗口展开侧栏时约束冲突 → 工具栏条目清空。
+- **修复**：`AppMain` 根视图去掉 `.frame(minWidth: 980)`（只保留 `.frame(minHeight: 640)`），
+  改由 `WorkbenchChrome` 设置并持续断言窗口 `contentMinSize = 980×640`。
+  **实测**（GrowProbe 对照三个变体）：980 / 1020 / 1060 / 1100 / 1156 / 1180 / 1240 / 1400
+  八个宽度下溢出按钮全部消失。
+- 附带发现：窗口在 980 宽展开侧栏时会被 AppKit 撑宽到 1156（显示侧栏时保持详情列宽度的标准行为），
+  不是本次引入的问题。
+
+**后续修订（同一轮复核）——边距统一与大标题统一**：
+
+- **六个视图边距**：新增 `PageMetrics.inset = 16`（`DayBarStyle.swift`），六视图左右上边距全部走它
+  （统一前各页 16/20/10/9/12/8 各不相同）；任务行右内边距也以它为基准。
+- **大标题只留设置**：用户问「概览/已完成/设置有大标题、其他三个没有」怎么统一；确认不存在能覆盖六视图的
+  统一标题体系，按用户建议**只保留设置的大标题（22pt bold），删掉概览和已完成的大标题**。
+  - 概览 header 只留一行「今天 · M月d日 · 今日已完成 N 项」（11pt `Palette.text3`）；
+  - 已完成 header 改成工具行「最近完成的在前 + 共 N 项」，与全部任务工具行同高同边距，避免顶部悬空尴尬。
+
+**第三轮复核（2027-01-02 晚）——顶栏只覆盖右侧 + 磨砂随悬停/滚动渐变 + 列表右侧留白**：
+
+用户复核后提出 3 点：
+
+1. **顶栏显示不贯穿侧栏**，只保留右侧主界面顶部（参考本地安装版）；标题「DayBar」始终显示；
+2. **概览 / 日历 / 设置页面上滚时内容与顶栏重叠**：顶栏显示时要带**半透明磨砂**质感，
+   且显示交互改为：光标移入渐变显示、移出渐变消失；页面上滚时渐变显示、滚回顶部渐变消失；
+3. **全部任务 / 已完成列表右端不顶边**（文字与网格线），至少给滚动条留足空间。
+
+实现（重写 `WorkbenchChrome.swift` + `DayBarStyle.swift` 加 `PageMetrics.listInset`）：
+
+- **顶栏层 `TitlebarBarView`**：`NSVisualEffectView(material: .headerView, blendingMode: .withinWindow)`
+  + 一层 `Palette.card` 30% 叠色 + 底部 1px `Palette.line`。水平范围从**侧栏右缘到窗口右缘**
+  （侧栏收起时从 0 铺满）；纵向高度取 `NSTitlebarContainerView` 的 frame（拿不到才退回 52pt）。
+  默认 alpha 0，`NSAnimationContext` 0.18s easeOut 在 0↔1 间渐变。
+- **侧栏边界跟随**：识别侧栏 split item（只认 `NSGlassEffectView`，不认普通 `NSVisualEffectView`，
+  后者详情列里也可能出现）；监听 `NSSplitView.didResizeSubviewsNotification` + 0.6s 的 60fps 跟随定时器。
+- **显示条件**：`hovering || contentScrolled`。`HoverSensorView` 只盖右侧顶栏；滚动监听扫描详情列里
+  宽度过半且顶边顶到标题栏下方的 `NSScrollView`，监听 `contentView.boundsDidChangeNotification`，
+  `clip.bounds.origin.y + contentInsets.top > 2` 视为离顶。
+- **列表两侧留白**：`PageMetrics.listInset = 30`（页面边距 16 + 滚动条留白 14），
+  全部任务 / 已完成的工具行、项目筛选行、行内容、hover 底色、行分隔线、表头分隔线
+  统一左右各 30（第四轮复核后左端也改成 30，与右端对称）。
+  实测 980 宽两个列表分隔线 left=206pt（含侧栏 176 → 留白 30）、right=949.5pt（右缘留白 30.5pt）。
+
+**实测（探针，真实 bundle 窗口）**：
+
+- 渐变不是硬切：probe 读 `layer.presentation()?.opacity` 采样 0.18 → 0.37 → 0.57 → 0.77 → 0.92 → 1.00；
+  滚回顶部 0.88 → 0.67 → 0.46 → 0.26 → 0.10 → 0；深色模式同样正常（bar (38,42,50) 与背景 (26,29,36) 区分）。
+- 侧栏折叠：`split.setPosition(0)` 后 bar 从 (176,708,1004,52) 立即跟到 (0,708,1180,52)；
+  展开回去又回到 176 起。
+- 概览 / 设置滚动触发顶栏：滚动后 pres=1.00，回顶 pres=0.00；全部任务 / 已完成有工具栏隔开，
+  列表本身不顶到标题栏，不触发顶栏。
+- 踩坑：`sweep()` 每 0.2s 调 `refreshVisibility(animated: false)` 会瞬间掐断 0.18s 渐变动画
+  （改为 sweep 不再写 alpha）；滚动监听命中一级 `NSScrollView` 后直接 return，避免每 0.2s 钻进
+  列表行视图（LazyVStack）做全树遍历。
+
+**第四轮复核（2027-01-02 深夜）——顶栏更通透 + 日历自适应顶栏 + 列表两侧对称留白 + 字号悬停清理**：
+
+1. **顶栏叠色 45% → 30%**（`WorkbenchChrome.swift` `TitlebarTintView`），磨砂更通透。
+2. **日历格子按窗口高度自适应 + 接入顶栏滚动逻辑**（`CalendarView.swift`）：
+   - 外层改 `GeometryReader` + `ScrollView`，`available = geo.size.height`（GeometryReader 拿到的高度
+     实测已扣掉顶栏安全区：窗口 692 高给 640、760 高给 708，**不能**再减 `safeAreaInsets.top`，
+     否则多出 52pt 底部空白）；内容 `minHeight: available`，月格填满窗口高度、随窗口缩放伸缩。
+   - 新增 `laneCap(forAvailableHeight:)`：按每行实际高度倒推横条泳道上限（3/2/1/0），放不下的条收进「+N」，
+     矮窗口下不再被最小内容高度顶出窗口、与顶栏重叠。实测 980×640（含字号 1.5×）docH = clipH = 640，
+     无滚动余量、无重叠；万一字号/窗口极端仍超出，`ScrollView` 可滚，`WorkbenchChrome` 的滚动监听
+     会自动把顶栏渐变显示出来。
+3. **全部任务 / 已完成列表两侧对称留白**：`PageMetrics.listTrailing` 改名 `PageMetrics.listInset = 30`，
+   工具行、项目筛选行、表头分隔线、行内容、行分隔线、**行 hover 底色**统一左右各 30
+   （hover 底色改到 `.padding(.horizontal, listInset)` 之内侧、与行内容同宽）。
+   实测 980 宽两个列表分隔线 left=206pt（= 侧栏 176 + 30）、right=949.5pt（距右缘 30.5pt），两端对称。
+4. **设置「字体大小」去掉悬停小 i 与说明**：原文明写「界面与常驻条一起放大」，macOS 无常驻条，
+   该说明不适用，`sliderRow` 调用不再传 `info`。
